@@ -24,7 +24,7 @@ import 'ur_qr.dart';
 /// [scanWithCamera] takes no `BuildContext` (the seam is UI-agnostic), so it
 /// pushes the scanner route through the global [navigatorKey] installed on the
 /// app's `MaterialApp`.
-class CameraQrScanner implements QrScanner {
+class CameraQrScanner implements QrScanner, FramedQrScanner {
   CameraQrScanner({
     required GlobalKey<NavigatorState> navigatorKey,
     QrScanner? fileDelegate,
@@ -41,24 +41,20 @@ class CameraQrScanner implements QrScanner {
   bool get isFileLoadAvailable => _fileDelegate.isFileLoadAvailable;
 
   @override
-  Future<String?> scanWithCamera({String title = ''}) async {
-    final navigator = _navigatorKey.currentState;
-    if (navigator == null) {
-      throw const QrScannerException.coded(AppErrorCode.qrCameraOpenFailed);
-    }
-    return navigator.push<String>(
-      MaterialPageRoute<String>(
-        fullscreenDialog: true,
-        builder: (context) => _CameraScannerScreen(title: title),
-      ),
-    );
-  }
+  Future<String?> scanWithCamera({String title = ''}) =>
+      _open(_CameraScannerScreen(title: title));
 
   @override
-  Future<String?> scanUrWithCamera({
+  Future<String?> scanUrWithCamera({String title = '', String? expectedType}) =>
+      _open(_CameraScannerScreen(title: title, expectedUrType: expectedType));
+
+  @override
+  Future<String?> scanFramesWithCamera({
+    required String? Function(String) accept,
     String title = '',
-    String? expectedType,
-  }) async {
+  }) => _open(_CameraScannerScreen(title: title, accept: accept));
+
+  Future<String?> _open(_CameraScannerScreen screen) async {
     final navigator = _navigatorKey.currentState;
     if (navigator == null) {
       throw const QrScannerException.coded(AppErrorCode.qrCameraOpenFailed);
@@ -66,8 +62,7 @@ class CameraQrScanner implements QrScanner {
     return navigator.push<String>(
       MaterialPageRoute<String>(
         fullscreenDialog: true,
-        builder: (context) =>
-            _CameraScannerScreen(title: title, expectedUrType: expectedType),
+        builder: (context) => screen,
       ),
     );
   }
@@ -78,6 +73,16 @@ class CameraQrScanner implements QrScanner {
   @override
   Future<String?> loadUrFromFiles({String? expectedType}) =>
       _fileDelegate.loadUrFromFiles(expectedType: expectedType);
+
+  @override
+  Future<String?> loadFramesFromFiles(String? Function(String) accept) async {
+    final delegate = _fileDelegate;
+    if (delegate is FramedQrScanner) {
+      return (delegate as FramedQrScanner).loadFramesFromFiles(accept);
+    }
+    final result = await delegate.loadFromFile();
+    return result == null ? null : accept(result);
+  }
 }
 
 /// Creates the production camera controller with settings tuned for dense QR
@@ -101,11 +106,16 @@ MobileScannerController createCameraQrScannerController() {
 /// Full-screen camera scanner. Pops with the first decoded QR text, or null
 /// when the user backs out (the AppBar back button).
 class _CameraScannerScreen extends StatefulWidget {
-  const _CameraScannerScreen({required this.title, this.expectedUrType});
+  const _CameraScannerScreen({
+    required this.title,
+    this.expectedUrType,
+    this.accept,
+  });
 
   /// Short label for what's being scanned (e.g. `wc: URI`), shown as a hint.
   final String title;
   final String? expectedUrType;
+  final String? Function(String)? accept;
 
   @override
   State<_CameraScannerScreen> createState() => _CameraScannerScreenState();
@@ -135,8 +145,11 @@ class _CameraScannerScreenState extends State<_CameraScannerScreen> {
       if (value != null && value.isNotEmpty) {
         final assembler = _urAssembler;
         if (assembler == null) {
+          final accept = widget.accept;
+          final payload = accept == null ? value : accept(value);
+          if (payload == null) return;
           _handled = true;
-          Navigator.of(context).pop(value);
+          Navigator.of(context).pop(payload);
           return;
         }
         try {

@@ -13,6 +13,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_assets.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_transfer_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 import 'package:ton_dart/ton_dart.dart' hide TonAccount;
@@ -43,6 +44,48 @@ Future<Uint8List> _sign(Uint8List hash) async {
 }
 
 void main() {
+  test(
+    'dApp submission signs the reviewed batch and guards the seqno',
+    () async {
+      final fixture = _Fixture();
+      final address = _account.network.friendly(TonAddress(_recipient));
+      final request = TonTransactionRequest.parse(
+        account: _account,
+        payload: {
+          'network': '-3',
+          'messages': [
+            {'address': address, 'amount': '150000000'},
+            {'address': address, 'amount': '250000000'},
+          ],
+        },
+      );
+      final quote = await fixture.service.prepareDapp(request);
+      expect(quote.request.total, BigInt.from(400000000));
+      expect(fixture.broadcasts, 0);
+      final boc = await fixture.service.submitDapp(quote, _sign);
+      expect(fixture.broadcasts, 1);
+      final envelope = Message.deserialize(Cell.fromBase64(boc).beginParse());
+      final body = envelope.body.beginParse()..skip(128);
+      expect(OutActionsV5.deserialize(body).actions, hasLength(2));
+      expect(
+        await _account.verify(quote.request.hash, body.loadBuffer(64)),
+        isTrue,
+      );
+      await expectLater(
+        fixture.service.prepareDapp(request),
+        throwsA(
+          isA<TransactionFailure>().having(
+            (failure) => failure.errorCode,
+            'code',
+            AppErrorCode.tonTransferPending,
+          ),
+        ),
+      );
+      fixture.seqno++;
+      expect((await fixture.service.prepareDapp(request)).request.seqno, 2);
+    },
+  );
+
   test(
     'Mainnet derives its own V5R1 address and uses only Mainnet endpoints',
     () async {

@@ -38,6 +38,16 @@ abstract interface class QrScanner {
   Future<String?> loadUrFromFiles({String? expectedType});
 }
 
+/// Collects protocol frames until [accept] returns a complete QR string.
+abstract interface class FramedQrScanner {
+  Future<String?> scanFramesWithCamera({
+    required String? Function(String) accept,
+    String title,
+  });
+
+  Future<String?> loadFramesFromFiles(String? Function(String) accept);
+}
+
 class QrScannerException implements Exception, CodedError {
   /// A failure whose text comes from outside the app; shown as is.
   const QrScannerException(String message)

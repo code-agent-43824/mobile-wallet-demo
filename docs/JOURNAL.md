@@ -1,5 +1,15 @@
 # Журнал решений
 
+## 2026-11-29 — Векторы подписи dApp и Keeper Signer
+
+- Официальный пример проверяет `signData` с длинами и временем big-endian. Помощник Dart SDK
+  кодирует их little-endian. Локальная сборка хеша сверена с независимыми векторами text, binary и
+  cell. У `ton_proof` сохранена раскладка little-endian для длины домена и времени.
+  [Проверка SignData](https://docs.ton.org/applications/ton-connect/how-to/sign-data)
+- Запрос из `@ton/ton` декодируется с исходным хешем и порядком сообщений. В Dart SDK построитель
+  списка действий разворачивает входной список. Обёртка сохраняет порядок предпросмотра.
+  Keeper передаёт тело V5R1 по `tonsign://` и принимает подпись по `tonkeeper://publish`.
+  [Формат Keeper](https://docs.tonapi.io/tonkeeper/signer)
 ## 2026-11-28 — Чтение Jetton и подтверждение TEP-74
 
 - TonAPI возвращает количество Jetton в минимальных единицах. В реальном запросе к Mainnet

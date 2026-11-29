@@ -12,6 +12,7 @@ import 'ton_account.dart';
 import 'ton_assets.dart';
 import 'ton_center_client.dart';
 import 'ton_network.dart';
+import 'ton_requests.dart';
 
 part 'ton_jetton_transfer.dart';
 part 'ton_snapshot_cache.dart';
@@ -51,10 +52,8 @@ class TonTransferQuote {
     required this.amount,
     required this.nativeAmount,
     required this.fee,
-    required this.seqno,
-    required this.validUntil,
     required _JettonTransfer? jetton,
-    required Cell request,
+    required TonWalletRequest request,
     required StateInit? init,
   }) : _jetton = jetton,
        _request = request,
@@ -65,20 +64,23 @@ class TonTransferQuote {
   final BigInt amount;
   final BigInt nativeAmount;
   final BigInt fee;
-  final int seqno;
-  final int validUntil;
+  int get seqno => _request.seqno;
+  int get validUntil => _request.validUntil;
   final _JettonTransfer? _jetton;
-  final Cell _request;
+  final TonWalletRequest _request;
   final StateInit? _init;
 
   TonJetton? get jetton => _jetton?.asset;
 
-  Uint8List get signingHash => Uint8List.fromList(_request.hash());
+  Uint8List get signingHash => Uint8List.fromList(_request.hash);
+}
 
-  Cell _body(List<int> signature) => beginCell()
-      .storeSlice(_request.beginParse())
-      .storeBuffer(signature)
-      .endCell();
+final class TonDappTransferQuote {
+  const TonDappTransferQuote._(this.request, this.fee, this._init);
+
+  final TonWalletRequest request;
+  final BigInt fee;
+  final StateInit? _init;
 }
 
 class TonTransferService {
@@ -101,6 +103,9 @@ class TonTransferService {
 
   String _submissionKey(TonAccount account) =>
       'wallet.ton_${account.network.name}.submission.${account.rawAddress}';
+
+  String _dappSubmissionKey(TonAccount account) =>
+      '${_submissionKey(account)}.dapp';
 
   Future<TonSnapshot?> cached(TonAccount account) => _cache.read(account);
 
@@ -239,32 +244,18 @@ class TonTransferService {
       ),
       body: route?.body ?? beginCell().endCell(),
     );
-    final request = beginCell()
-        .storeUint32(WalletV5AuthType.external.tag)
-        .store(account.wallet.state!.context)
-        .storeUint32(validUntil)
-        .storeUint32(seqno)
-        .store(
-          OutActionsV5(
-            actions: [
-              OutActionSendMsg(
-                mode:
-                    SendModeConst.payGasSeparately | SendModeConst.ignoreErrors,
-                outMessage: message,
-              ),
-            ],
-          ),
-        )
-        .endCell();
-    final fee = await _client.estimateFee(
-      sender: account.rawAddress,
-      network: network,
-      unsignedBody: beginCell()
-          .storeSlice(request.beginParse())
-          .storeBuffer(Uint8List(64))
-          .endCell(),
-      init: init,
+    final request = TonWalletRequest.create(
+      account: account,
+      seqno: seqno,
+      validUntil: validUntil,
+      messages: [
+        TonOutgoingMessage(
+          message,
+          SendModeConst.payGasSeparately | SendModeConst.ignoreErrors,
+        ),
+      ],
     );
+    final fee = await _estimate(request, init);
     _requireFunds(sender.balance, nativeAmount, fee);
     return TonTransferQuote._(
       account: account,
@@ -272,12 +263,106 @@ class TonTransferService {
       amount: value,
       nativeAmount: nativeAmount,
       fee: fee,
-      seqno: seqno,
-      validUntil: validUntil,
       jetton: route,
       request: request,
       init: init,
     );
+  }
+
+  Future<TonDappTransferQuote> prepareDapp(TonTransactionRequest input) async {
+    if (input.validUntil case final int deadline when _nowSeconds >= deadline) {
+      throw expiredTonRequest;
+    }
+    final account = input.account;
+    await _assertNoPending(account);
+    final sender = await _client.wallet(
+      account.rawAddress,
+      forSigning: true,
+      network: account.network,
+    );
+    if (!sender.active && !sender.canDeploy) {
+      throw const TransactionFailure.coded(AppErrorCode.tonAccountUnavailable);
+    }
+    final deadline = _nowSeconds + 180;
+    final request = TonWalletRequest.create(
+      account: account,
+      seqno: sender.active ? sender.seqno! : 0,
+      validUntil: min(input.validUntil ?? deadline, deadline),
+      messages: input.messages,
+    );
+    request.checkDeadline(_nowSeconds);
+    final init = sender.active ? null : account.wallet.state!.initialState();
+    final fee = await _estimate(request, init);
+    _requireFunds(sender.balance, request.total, fee);
+    request.checkDeadline(_nowSeconds);
+    return TonDappTransferQuote._(request, fee, init);
+  }
+
+  Future<BigInt> _estimate(TonWalletRequest request, StateInit? init) =>
+      _client.estimateFee(
+        sender: request.account.rawAddress,
+        network: request.account.network,
+        unsignedBody: request.attachSignature(Uint8List(64)),
+        init: init,
+      );
+
+  Future<TonWalletState> _checkQuote(
+    TonWalletRequest request,
+    StateInit? init,
+  ) async {
+    request.checkDeadline(_nowSeconds);
+    final account = request.account;
+    await _assertNoPending(account);
+    final state = await _client.wallet(
+      account.rawAddress,
+      forSigning: true,
+      network: account.network,
+    );
+    if ((state.active ? state.seqno : 0) != request.seqno ||
+        state.active != (init == null) ||
+        (!state.active && !state.canDeploy)) {
+      throw expiredTonRequest;
+    }
+    return state;
+  }
+
+  Cell _envelope(TonAccount account, StateInit? init, Cell body) => Message(
+    info: CommonMessageInfoExternalIn(
+      dest: account.wallet.address,
+      importFee: BigInt.zero,
+    ),
+    init: init,
+    body: body,
+  ).serialize();
+
+  Future<String> submitDapp(
+    TonDappTransferQuote quote,
+    TonHashSigner sign,
+  ) async {
+    if (_signing) {
+      throw const TransactionFailure.coded(AppErrorCode.tonTransferPending);
+    }
+    _signing = true;
+    try {
+      final request = quote.request;
+      final account = request.account;
+      final state = await _checkQuote(request, quote._init);
+      _requireFunds(state.balance, request.total, quote.fee);
+      request.checkDeadline(_nowSeconds);
+      final signature = await signTonHash(account, request.hash, sign);
+      request.checkDeadline(_nowSeconds);
+      final body = request.attachSignature(signature);
+      final boc = _envelope(account, quote._init, body).toBase64();
+      // Keep a guard even when the gateway's response is ambiguous.
+      await _store.write(
+        _dappSubmissionKey(account),
+        jsonEncode({'seqno': request.seqno, 'validUntil': request.validUntil}),
+      );
+      await _client.broadcast(boc, network: account.network);
+      return boc;
+    } finally {
+      _signing = false;
+    }
   }
 
   Future<bool> _nativeBounce(TonAddress destination, TonNetwork network) async {
@@ -298,27 +383,13 @@ class TonTransferService {
 
   /// True means the gateway accepted the BoC. Chain confirmation is polled
   /// separately. A timeout can still leave the message in flight.
-  Future<bool> submit(
-    TonTransferQuote quote,
-    Future<Uint8List> Function(Uint8List hash) sign,
-  ) async {
+  Future<bool> submit(TonTransferQuote quote, TonHashSigner sign) async {
     if (_signing) {
       throw const TransactionFailure.coded(AppErrorCode.tonTransferPending);
     }
     _signing = true;
     try {
-      _checkExpiry(quote);
-      await _assertNoPending(quote.account);
-      final state = await _client.wallet(
-        quote.account.rawAddress,
-        forSigning: true,
-        network: quote.account.network,
-      );
-      if ((state.active ? state.seqno : 0) != quote.seqno ||
-          state.active != (quote._init == null) ||
-          (!state.active && !state.canDeploy)) {
-        throw const TransactionFailure.coded(AppErrorCode.tonQuoteExpired);
-      }
+      final state = await _checkQuote(quote._request, quote._init);
       _requireFunds(state.balance, quote.nativeAmount, quote.fee);
       final jetton = quote._jetton;
       if (jetton != null) {
@@ -328,22 +399,16 @@ class TonTransferService {
           jetton.senderWallet,
           quote.amount,
         );
-        _checkExpiry(quote);
       }
-      final signature = await sign(quote.signingHash);
-      _checkExpiry(quote);
-      if (!await quote.account.verify(quote.signingHash, signature)) {
-        throw const TransactionFailure.coded(AppErrorCode.tonSignatureInvalid);
-      }
-      final body = quote._body(signature);
-      final envelope = Message(
-        info: CommonMessageInfoExternalIn(
-          dest: quote.account.wallet.address,
-          importFee: BigInt.zero,
-        ),
-        init: quote._init,
-        body: body,
+      quote._request.checkDeadline(_nowSeconds);
+      final signature = await signTonHash(
+        quote.account,
+        quote.signingHash,
+        sign,
       );
+      quote._request.checkDeadline(_nowSeconds);
+      final body = quote._request.attachSignature(signature);
+      final envelope = _envelope(quote.account, quote._init, body);
       // Store the lookup identity before the request. A crash or an ambiguous
       // response must not trigger a second payment.
       await _store.write(
@@ -367,7 +432,7 @@ class TonTransferService {
       );
       try {
         await _client.broadcast(
-          envelope.serialize().toBase64(),
+          envelope.toBase64(),
           network: quote.account.network,
         );
         return true;
@@ -386,6 +451,20 @@ class TonTransferService {
   }
 
   Future<void> _assertNoPending(TonAccount account) async {
+    final dapp = await _store.read(_dappSubmissionKey(account));
+    if (dapp != null) {
+      final pending = jsonDecode(dapp) as Map<String, dynamic>;
+      if (_waitingStatus(pending) == TonTransferStatus.pending) {
+        final state = await _client.wallet(
+          account.rawAddress,
+          forSigning: true,
+          network: account.network,
+        );
+        if (!state.active || state.seqno! <= (pending['seqno'] as int)) {
+          throw const TransactionFailure.coded(AppErrorCode.tonTransferPending);
+        }
+      }
+    }
     final recorded = await _readSubmission(account);
     if (recorded == null) return;
     final transactions = await _client.transactions(
@@ -461,12 +540,6 @@ class TonTransferService {
       _nowSeconds > (recorded['validUntil'] as int) + 90
       ? TonTransferStatus.unknown
       : TonTransferStatus.pending;
-
-  void _checkExpiry(TonTransferQuote quote) {
-    if (_nowSeconds >= quote.validUntil) {
-      throw const TransactionFailure.coded(AppErrorCode.tonQuoteExpired);
-    }
-  }
 
   static void _requireFunds(BigInt balance, BigInt amount, BigInt fee) {
     if (balance < amount + fee) {

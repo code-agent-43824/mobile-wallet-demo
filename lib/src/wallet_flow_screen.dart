@@ -43,9 +43,12 @@ import 'key_storage/secure_key_value_store.dart';
 import 'key_storage/ton_mnemonic.dart';
 import 'qr/qr_scanner.dart';
 import 'qr/ur_qr.dart';
+import 'ton/keeper_sign_request.dart';
+import 'ton/ton_account.dart';
 import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
 import 'ton/ton_network.dart';
+import 'ton/ton_requests.dart';
 import 'ton/ton_transfer_service.dart';
 import 'ton/ton_wallet_controller.dart';
 import 'transactions/erc20_calldata.dart';
@@ -71,6 +74,7 @@ part 'wallet_flow_screen_tabs.dart';
 part 'wallet_flow_screen_connections.dart';
 part 'wallet_flow_screen_confirm.dart';
 part 'wallet_flow_screen_ton.dart';
+part 'wallet_flow_screen_ton_requests.dart';
 
 enum WalletFlowStage {
   loading,
@@ -144,6 +148,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             biometricAuth: widget.biometricAuthGateway,
             adapter: widget.rutokenNativeAdapter,
             client: widget.tonClient,
+            scanner: widget.qrScanner,
           ),
         ),
       );

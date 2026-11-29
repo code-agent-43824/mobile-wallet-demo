@@ -30,6 +30,15 @@ final class TonAccount {
   String get address => wallet.address.address;
   String get rawAddress => wallet.address.toRawAddress();
 
+  Cell get stateInit =>
+      beginCell().store(wallet.state!.initialState()).endCell();
+
+  int get walletId => beginCell()
+      .store(wallet.state!.context)
+      .endCell()
+      .beginParse()
+      .loadUint32();
+
   TonAccount onNetwork(TonNetwork target) =>
       target == network ? this : TonAccount(publicKey, network: target);
 

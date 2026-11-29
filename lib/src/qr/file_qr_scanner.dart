@@ -122,7 +122,7 @@ class ZxingQrImageDecoder implements QrImageDecoder {
 /// picking goes through `file_selector` (official, Windows-supported), kept
 /// injectable via [pickImageBytes] and [pickManyImageBytes] so tests don't
 /// touch the platform.
-class FileQrScanner implements QrScanner {
+class FileQrScanner implements QrScanner, FramedQrScanner {
   FileQrScanner({
     QrImageDecoder decoder = const ZxingQrImageDecoder(),
     Future<Uint8List?> Function()? pickImageBytes,
@@ -152,6 +152,26 @@ class FileQrScanner implements QrScanner {
     String? expectedType,
   }) async {
     throw const QrScannerException.coded(AppErrorCode.qrCameraUnavailable);
+  }
+
+  @override
+  Future<String?> scanFramesWithCamera({
+    required String? Function(String) accept,
+    String title = '',
+  }) async {
+    throw const QrScannerException.coded(AppErrorCode.qrCameraUnavailable);
+  }
+
+  @override
+  Future<String?> loadFramesFromFiles(String? Function(String) accept) async {
+    final images = await _pickManyImageBytes();
+    if (images.isEmpty) return null;
+    for (final image in images) {
+      final frame = await _decode(image);
+      final result = frame == null ? null : accept(frame);
+      if (result != null) return result;
+    }
+    throw const QrScannerException.coded(AppErrorCode.qrImageNotRecognized);
   }
 
   /// The production decoder runs on a background isolate: a large picture

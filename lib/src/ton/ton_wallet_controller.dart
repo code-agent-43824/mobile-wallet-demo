@@ -9,6 +9,7 @@ import '../transactions/transaction_service.dart';
 import 'ton_account.dart';
 import 'ton_assets.dart';
 import 'ton_network.dart';
+import 'ton_requests.dart';
 import 'ton_transfer_service.dart';
 
 enum TonSetupMethod {
@@ -61,6 +62,7 @@ class TonWalletController extends ChangeNotifier {
   bool biometricsAvailable = false;
   bool biometricsEnabled = false;
   bool _disposed = false;
+  bool _authorizing = false;
   int _refreshId = 0;
 
   bool get cardAvailable => _card != null;
@@ -233,48 +235,79 @@ class TonWalletController extends ChangeNotifier {
     String? pin,
     void Function(bool waiting)? onCardPrompt,
   }) async {
-    void verifySelection() {
-      if (!identical(wallet, selection) ||
-          wallet.account.publicKeyHex != quote.account.publicKeyHex ||
-          quote.account.network != network) {
-        throw const TransactionFailure.coded(AppErrorCode.txSenderMismatch);
-      }
-    }
-
-    verifySelection();
-    final card = wallet.card;
-    final accepted = await _transfers.submit(quote, (hash) async {
-      verifySelection();
-      if (card == null) {
-        final signature = await _phone.sign(
-          account: quote.account,
-          hash: hash,
-          pin: pin,
-        );
-        verifySelection();
-        return signature;
-      }
-      if (pin == null) {
-        throw const TransactionFailure.coded(AppErrorCode.cardPinEmpty);
-      }
-      onCardPrompt?.call(true);
-      try {
-        final signature = await _card!.sign(
-          profile: card,
-          pin: pin,
-          hash: hash,
-        );
-        verifySelection();
-        return signature;
-      } finally {
-        onCardPrompt?.call(false);
-      }
-    });
+    _checkSelection(wallet, quote.account);
+    final accepted = await _transfers.submit(
+      quote,
+      signerFor(wallet, quote.account, pin: pin, onCardPrompt: onCardPrompt),
+    );
     if (identical(wallet, selection) && quote.account.network == network) {
       awaitingTransfer = true;
       unawaited(refresh());
     }
     return accepted;
+  }
+
+  Future<TonDappTransferQuote> prepareDapp(TonTransactionRequest request) {
+    _checkSelection(selection, request.account);
+    return _transfers.prepareDapp(request);
+  }
+
+  Future<String> submitDapp(
+    TonDappTransferQuote quote,
+    TonHashSigner authorize,
+  ) async {
+    final wallet = selection;
+    _checkSelection(wallet, quote.request.account);
+    final boc = await _transfers.submitDapp(quote, authorize);
+    if (identical(selection, wallet) &&
+        quote.request.account.network == network) {
+      unawaited(refresh());
+    }
+    return boc;
+  }
+
+  TonHashSigner signerFor(
+    TonWalletSelection wallet,
+    TonAccount account, {
+    String? pin,
+    void Function(bool waiting)? onCardPrompt,
+  }) => (hash) async {
+    _checkSelection(wallet, account);
+    if (_authorizing) {
+      throw const TransactionFailure.coded(AppErrorCode.tonTransferPending);
+    }
+    _authorizing = true;
+    final card = wallet.card;
+    try {
+      final Uint8List signature;
+      if (card == null) {
+        signature = await _phone.sign(account: account, hash: hash, pin: pin);
+      } else {
+        if (pin == null) {
+          throw const TransactionFailure.coded(AppErrorCode.cardPinEmpty);
+        }
+        onCardPrompt?.call(true);
+        try {
+          signature = await _card!.sign(profile: card, pin: pin, hash: hash);
+        } finally {
+          onCardPrompt?.call(false);
+        }
+      }
+      _checkSelection(wallet, account);
+      return signature;
+    } finally {
+      _authorizing = false;
+    }
+  };
+
+  void _checkSelection(TonWalletSelection? wallet, TonAccount account) {
+    if (_disposed ||
+        wallet == null ||
+        !identical(wallet, selection) ||
+        wallet.account.publicKeyHex != account.publicKeyHex ||
+        account.network != network) {
+      throw wrongTonAccount;
+    }
   }
 
   Future<void> setBiometrics({

@@ -13,8 +13,11 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_assets.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'package:ton_dart/ton_dart.dart' show beginCell, TonAddress;
 
 import 'fixtures/ton_test_vectors.dart';
@@ -258,6 +261,63 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('${l10n.tonWalletFee} · 0.005 GRAM'), findsOneWidget);
+      expect(broadcasts, 1);
+
+      await tester.tap(find.text(l10n.actionClose));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.tonAirGap));
+      await tester.pumpAndSettle();
+      final offlineAccount = TonAccount(
+        hex.decode(
+          'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
+        ),
+        network: TonNetwork.mainnet,
+      );
+      final offlinePayment = TonTransactionRequest.parse(
+        account: offlineAccount,
+        payload: {
+          'messages': [
+            {'address': _mainnetOwner.address, 'amount': '12345'},
+          ],
+        },
+      );
+      final offlineRequest = TonWalletRequest.create(
+        account: offlineAccount,
+        seqno: 3,
+        validUntil: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 180,
+        messages: offlinePayment.messages,
+      );
+      final link = Uri(
+        scheme: 'tonsign',
+        host: 'v1',
+        path: '/',
+        queryParameters: {
+          'pk': offlineAccount.publicKeyHex,
+          'tn': '-239',
+          'v': 'v5r1',
+          'body': offlineRequest.body.toHex(),
+        },
+      ).toString();
+      await tester.enterText(
+        find.widgetWithText(TextField, l10n.tonKeeperLink),
+        link,
+      );
+      await tester.tap(find.text(l10n.transferPreviewAction));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.tonOfflineReview), findsOneWidget);
+      expect(
+        find.text(l10n.wcAmountLine('0.000012345', 'GRAM')),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, l10n.pinLabel),
+        '123456',
+      );
+      await tester.tap(find.text(l10n.tonOfflineSign));
+      await _pumpUntil(
+        tester,
+        () async => find.text(l10n.tonKeeperSignature).evaluate().isNotEmpty,
+      );
       expect(broadcasts, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     },

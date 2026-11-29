@@ -12,6 +12,10 @@ enum TonNetwork {
 
   bool get isTestnet => this == testnet;
 
+  String get globalId => chainId.id.toString();
+
+  String get caipId => 'ton:$globalId';
+
   bool accepts(TonAddress address) =>
       !address.isFriendly || address.isTestOnly == isTestnet;
 

@@ -6,12 +6,14 @@ class _TonWalletPage extends StatefulWidget {
     required this.biometricAuth,
     required this.adapter,
     required this.client,
+    required this.scanner,
   });
 
   final SecureKeyValueStore store;
   final BiometricAuthGateway biometricAuth;
   final RutokenNativeAdapter? adapter;
   final TonCenterClient? client;
+  final QrScanner scanner;
 
   @override
   State<_TonWalletPage> createState() => _TonWalletPageState();
@@ -168,6 +170,21 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           ),
                         ],
                       ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _tonShowSheet(
+                            context,
+                            _TonAirGapSheet(
+                              wallet: _wallet,
+                              selection: selected,
+                              scanner: widget.scanner,
+                            ),
+                          ),
+                          icon: const Icon(Icons.qr_code_2),
+                          label: Text(l10n.tonAirGap),
+                        ),
+                      ),
                       if (jettons == null && !_wallet.refreshing)
                         _ErrorBanner(message: l10n.tonJettonsUnavailable),
                       if (jettons?.fromCache == true)
@@ -317,8 +334,6 @@ class _TonWalletPageState extends State<_TonWalletPage> {
   void _receive(TonWalletSelection selected) {
     final l10n = AppLocalizations.of(context);
     final address = _wallet.accountFor(selected).address;
-    // TON's address is case-sensitive. The UR encoder uppercases its payloads.
-    final matrix = Encoder.encode(address, ErrorCorrectionLevel.m).matrix!;
     _tonShowSheet(
       context,
       _TonSheet(
@@ -326,28 +341,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
         children: [
           Text(_tonNetworkLabel(l10n, _wallet.network)),
           SelectableText(address),
-          Center(
-            child: Semantics(
-              image: true,
-              label: l10n.receiveTitle,
-              child: Container(
-                color: Colors.white,
-                padding: const EdgeInsets.all(16),
-                child: SizedBox.square(
-                  dimension: 180,
-                  child: CustomPaint(
-                    painter: _QrPainter([
-                      for (var y = 0; y < matrix.height; y++)
-                        [
-                          for (var x = 0; x < matrix.width; x++)
-                            matrix.get(x, y) == 1,
-                        ],
-                    ]),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          _TonQr(value: address, label: l10n.receiveTitle),
           OutlinedButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: address));
