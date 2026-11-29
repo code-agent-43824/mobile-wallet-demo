@@ -5,6 +5,8 @@ import 'package:reown_walletkit/reown_walletkit.dart';
 
 import '../blockchain/network_config.dart';
 import '../errors/app_error.dart';
+import '../ton/ton_network.dart';
+import '../ton/ton_requests.dart';
 import 'wallet_connect_service.dart';
 import 'wallet_connect_v2.dart';
 import 'wc_config.dart';
@@ -19,7 +21,7 @@ import 'wc_config.dart';
 /// Only the integration is here; it can't be unit-tested without a live relay,
 /// so correctness of the *flows* is covered by the fake + the inbound coordinator
 /// tests, and this path is validated by on-device dogfooding.
-class ReownWalletConnectService implements WalletConnectService {
+class ReownWalletConnectService implements TonWalletConnectService {
   ReownWalletConnectService({String? projectId, PairingMetadata? metadata})
     : _projectId = projectId ?? wcProjectId,
       _metadata = metadata ?? _defaultMetadata;
@@ -27,15 +29,16 @@ class ReownWalletConnectService implements WalletConnectService {
   /// Wraps an already created [kit], skipping [init]'s relay connection, so
   /// tests can stand in for the dApp side.
   @visibleForTesting
-  ReownWalletConnectService.withKit(IReownWalletKit kit)
+  ReownWalletConnectService.withKit(IReownWalletKit kit, {bool listen = false})
     : _projectId = 'test',
       _metadata = _defaultMetadata,
-      _kit = kit,
-      _initStarted = true;
+      _kit = kit {
+    if (listen) _subscribe(kit);
+  }
 
   static const PairingMetadata _defaultMetadata = PairingMetadata(
     name: 'Wallet Demo',
-    description: 'Flutter EVM wallet demo — WalletConnect v2 wallet side.',
+    description: 'Flutter Ethereum and TON wallet demo.',
     url: 'https://github.com/code-agent-43824/mobile-wallet-demo',
     icons: <String>['https://avatars.githubusercontent.com/u/37784886'],
   );
@@ -44,7 +47,9 @@ class ReownWalletConnectService implements WalletConnectService {
   final PairingMetadata _metadata;
 
   IReownWalletKit? _kit;
-  bool _initStarted = false;
+  Future<void>? _initializing;
+  bool _disposed = false;
+  bool _subscribed = false;
 
   final StreamController<WalletConnectSessionProposal> _proposals =
       StreamController<WalletConnectSessionProposal>.broadcast();
@@ -52,6 +57,10 @@ class ReownWalletConnectService implements WalletConnectService {
       StreamController<WalletConnectRequest>.broadcast();
   final StreamController<List<WalletConnectSession>> _sessions =
       StreamController<List<WalletConnectSession>>.broadcast();
+  final _tonChanges = StreamController<void>.broadcast();
+  final _tonPairings = <String>{};
+  final _tonProposalIds = <int>{};
+  final _tonRequests = <WalletConnectRequest>[];
 
   /// Keeps the original reown proposal data (by id) so [approveSession] can
   /// build the response namespaces (chains/methods/events) faithfully.
@@ -61,28 +70,34 @@ class ReownWalletConnectService implements WalletConnectService {
   bool get isAvailable => _projectId.isNotEmpty;
 
   @override
-  Future<void> init() async {
-    if (_initStarted) {
-      return;
-    }
-    _initStarted = true;
+  Future<void> init() =>
+      _kit != null ? Future<void>.value() : _initializing ??= _initialize();
+
+  Future<void> _initialize() async {
     try {
       final kit = await ReownWalletKit.createInstance(
         projectId: _projectId,
         metadata: _metadata,
       );
-      kit.onSessionProposal.subscribe(_onProposal);
-      kit.onSessionRequest.subscribe(_onRequest);
-      kit.onSessionConnect.subscribe(_onSessionConnect);
-      kit.onSessionDelete.subscribe(_onSessionDelete);
+      if (_disposed) return;
+      _subscribe(kit);
       _kit = kit;
       _emitSessions();
-    } catch (error) {
+    } catch (_) {
       // Relay unreachable / init failure: stay constructed but inert. The UI
       // shows availability from [isAvailable]; pair/respond then surface a clear
       // error rather than crashing the (unawaited) init.
-      _initStarted = false;
+    } finally {
+      _initializing = null;
     }
+  }
+
+  void _subscribe(IReownWalletKit kit) {
+    kit.onSessionProposal.subscribe(_onProposal);
+    kit.onSessionRequest.subscribe(_onRequest);
+    kit.onSessionConnect.subscribe(_onSessionConnect);
+    kit.onSessionDelete.subscribe(_onSessionDelete);
+    _subscribed = true;
   }
 
   IReownWalletKit _requireKit() {
@@ -109,6 +124,30 @@ class ReownWalletConnectService implements WalletConnectService {
   }
 
   @override
+  Future<void> pairTon(String uri) async {
+    final parsed = Uri.tryParse(uri.trim());
+    final identity = parsed?.path.split('@');
+    if (parsed == null ||
+        parsed.scheme != 'wc' ||
+        identity == null ||
+        identity.length != 2 ||
+        identity[0].isEmpty ||
+        identity[1] != '2') {
+      throw const WalletConnectServiceException.coded(
+        AppErrorCode.wcInvalidUri,
+      );
+    }
+    await init();
+    _tonPairings.add(identity.first);
+    try {
+      await _requireKit().pair(uri: parsed);
+    } catch (_) {
+      _tonPairings.remove(identity.first);
+      rethrow;
+    }
+  }
+
+  @override
   Stream<WalletConnectSessionProposal> get sessionProposals =>
       _proposals.stream;
 
@@ -116,6 +155,24 @@ class ReownWalletConnectService implements WalletConnectService {
   Future<WalletConnectSession> approveSession({
     required WalletConnectSessionProposal proposal,
     required List<String> accounts,
+  }) => _approve(proposal, accounts);
+
+  @override
+  Future<WalletConnectSession> approveTonSession({
+    required WalletConnectSessionProposal proposal,
+    required String account,
+    required String publicKey,
+    required String stateInit,
+  }) => _approve(
+    proposal,
+    [account],
+    properties: {'ton_getPublicKey': publicKey, 'ton_getStateInit': stateInit},
+  );
+
+  Future<WalletConnectSession> _approve(
+    WalletConnectSessionProposal proposal,
+    List<String> accounts, {
+    Map<String, String>? properties,
   }) async {
     final data = _pendingProposals[proposal.id];
     if (data == null) {
@@ -126,8 +183,10 @@ class ReownWalletConnectService implements WalletConnectService {
     final response = await _requireKit().approveSession(
       id: proposal.id,
       namespaces: _approvedNamespaces(data, accounts),
+      sessionProperties: properties,
     );
     _pendingProposals.remove(proposal.id);
+    _tonProposalIds.remove(proposal.id);
     final session = response.session;
     _emitSessions();
     if (session == null) {
@@ -144,6 +203,7 @@ class ReownWalletConnectService implements WalletConnectService {
     String? reason,
   }) async {
     _pendingProposals.remove(proposal.id);
+    if (_tonProposalIds.remove(proposal.id)) _emitTon();
     final kit = _kit;
     if (kit == null) {
       return;
@@ -163,8 +223,33 @@ class ReownWalletConnectService implements WalletConnectService {
     if (kit == null) {
       return const <WalletConnectSession>[];
     }
-    return kit.getActiveSessions().values.map(_mapSession).toList();
+    return kit
+        .getActiveSessions()
+        .values
+        .where((value) => !_isTonSession(value))
+        .map(_mapSession)
+        .toList();
   }
+
+  @override
+  Stream<void> get tonChanges => _tonChanges.stream;
+
+  @override
+  List<WalletConnectSessionProposal> get tonProposals => [
+    for (final id in _tonProposalIds)
+      if (_pendingProposals[id] case final ProposalData proposal)
+        _mapProposal(id, proposal),
+  ];
+
+  @override
+  List<WalletConnectSession> get tonSessions =>
+      (_kit?.getActiveSessions().values ?? const <SessionData>[])
+          .where(_isTonSession)
+          .map(_mapSession)
+          .toList();
+
+  @override
+  List<WalletConnectRequest> get tonRequests => List.unmodifiable(_tonRequests);
 
   @override
   Stream<List<WalletConnectSession>> get sessionsChanges => _sessions.stream;
@@ -177,6 +262,7 @@ class ReownWalletConnectService implements WalletConnectService {
     required WalletConnectRequest request,
     required Object result,
   }) async {
+    _removeTonRequest(request);
     final JsonRpcResponse response = JsonRpcResponse(
       id: request.id,
       jsonrpc: '2.0',
@@ -194,6 +280,7 @@ class ReownWalletConnectService implements WalletConnectService {
     required int code,
     required String message,
   }) async {
+    _removeTonRequest(request);
     final JsonRpcResponse response = JsonRpcResponse(
       id: request.id,
       jsonrpc: '2.0',
@@ -270,34 +357,107 @@ class ReownWalletConnectService implements WalletConnectService {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    final kit = _kit;
+    if (kit != null && _subscribed) {
+      kit.onSessionProposal.unsubscribe(_onProposal);
+      kit.onSessionRequest.unsubscribe(_onRequest);
+      kit.onSessionConnect.unsubscribe(_onSessionConnect);
+      kit.onSessionDelete.unsubscribe(_onSessionDelete);
+    }
     await _proposals.close();
     await _requests.close();
     await _sessions.close();
+    await _tonChanges.close();
   }
 
   // --- reown event handlers ---
 
   void _onProposal(SessionProposalEvent event) {
     _pendingProposals[event.id] = event.params;
-    if (!_proposals.isClosed) {
+    if (_tonPairings.remove(event.params.pairingTopic) ||
+        _proposesTonOnly(event.params)) {
+      if (!_validTonOrigin(event)) {
+        final proposal = _mapProposal(event.id, event.params);
+        unawaited(
+          rejectSession(
+            proposal: proposal,
+            reason: 'The dApp origin could not be verified.',
+          ).catchError((Object _) {}),
+        );
+        return;
+      }
+      _tonProposalIds.add(event.id);
+      _emitTon();
+    } else if (!_proposals.isClosed) {
       _proposals.add(_mapProposal(event.id, event.params));
     }
   }
 
+  static bool _validTonOrigin(SessionProposalEvent event) {
+    final context = event.verifyContext;
+    if (context == null) return true;
+    if (context.validation.invalid ||
+        context.validation.scam ||
+        context.isScam == true) {
+      return false;
+    }
+    if (!context.validation.valid) return true;
+    final origin = Uri.tryParse(context.origin);
+    final declared = Uri.tryParse(event.params.proposer.metadata.url);
+    return origin != null &&
+        declared != null &&
+        origin.scheme == 'https' &&
+        declared.scheme == 'https' &&
+        origin.host == declared.host &&
+        origin.port == declared.port;
+  }
+
   void _onRequest(SessionRequestEvent event) {
-    if (!_requests.isClosed) {
-      _requests.add(_mapRequest(event));
+    final request = _mapRequest(event);
+    if (request.chainId.startsWith('ton:')) {
+      if (!_tonRequests.any(
+        (value) => value.id == request.id && value.topic == request.topic,
+      )) {
+        _tonRequests.add(request);
+        _emitTon();
+      }
+    } else if (!_requests.isClosed) {
+      _requests.add(request);
     }
   }
 
   void _onSessionConnect(SessionConnect event) => _emitSessions();
 
-  void _onSessionDelete(SessionDelete event) => _emitSessions();
+  void _onSessionDelete(SessionDelete event) {
+    _tonRequests.removeWhere((request) => request.topic == event.topic);
+    _emitSessions();
+  }
 
   void _emitSessions() {
     if (!_sessions.isClosed) {
       _sessions.add(activeSessions);
     }
+    _emitTon();
+  }
+
+  void _emitTon() {
+    if (!_tonChanges.isClosed) _tonChanges.add(null);
+  }
+
+  void _removeTonRequest(WalletConnectRequest request) {
+    if (_tonRequests.remove(request)) _emitTon();
+  }
+
+  static bool _isTonSession(SessionData data) =>
+      data.namespaces.keys.any((key) => key == 'ton' || key.startsWith('ton:'));
+
+  static bool _proposesTonOnly(ProposalData data) {
+    final namespaces = data.requiredNamespaces.isEmpty
+        ? data.optionalNamespaces
+        : data.requiredNamespaces;
+    return namespaces.isNotEmpty &&
+        namespaces.keys.every((key) => key == 'ton' || key.startsWith('ton:'));
   }
 
   // --- mapping helpers ---
@@ -393,19 +553,39 @@ class WalletConnectNamespacePolicy {
     required Map<String, RequiredNamespace> optionalNamespaces,
     required List<String> accounts,
   }) {
-    final supportedChains = <String>{
-      for (final config in evmNetworkConfigs.values) 'eip155:${config.chainId}',
-    };
-    final supportedMethods = WalletConnectV2RequestCodec.supportedMethods;
+    final ton =
+        accounts.isNotEmpty &&
+        accounts.every((account) => account.startsWith('ton:'));
+    final supportedChains = ton
+        ? {
+            for (final network in TonNetwork.values)
+              if (accounts.any(
+                (account) => account.startsWith('${network.caipId}:'),
+              ))
+                network.caipId,
+          }
+        : <String>{
+            for (final config in evmNetworkConfigs.values)
+              'eip155:${config.chainId}',
+          };
+    final supportedMethods = ton
+        ? TonDappMethod.values.map((method) => method.walletConnect).toSet()
+        : WalletConnectV2RequestCodec.supportedMethods;
     final approved = <String, _ApprovedNamespace>{};
 
     requiredNamespaces.forEach((key, namespace) {
-      final chains = _namespaceChains(key, namespace);
+      final chains = _namespaceChains(
+        key,
+        namespace,
+        defaultTonChains: ton ? supportedChains : const {},
+      );
       final unsupportedChains = chains.difference(supportedChains);
       final unsupportedMethods = namespace.methods
           .where((method) => !supportedMethods.contains(method))
           .toList();
-      if (unsupportedChains.isNotEmpty || unsupportedMethods.isNotEmpty) {
+      if (unsupportedChains.isNotEmpty ||
+          unsupportedMethods.isNotEmpty ||
+          (ton && (chains.isEmpty || namespace.events.isNotEmpty))) {
         throw WalletConnectServiceException.coded(
           AppErrorCode.wcUnsupportedNamespaces,
           <String, Object>{
@@ -419,7 +599,7 @@ class WalletConnectNamespacePolicy {
         );
       }
       approved
-          .putIfAbsent(key, _ApprovedNamespace.new)
+          .putIfAbsent(ton ? 'ton' : key, _ApprovedNamespace.new)
           .add(
             chains: chains,
             methods: namespace.methods,
@@ -431,6 +611,7 @@ class WalletConnectNamespacePolicy {
       final chains = _namespaceChains(
         key,
         namespace,
+        defaultTonChains: ton ? supportedChains : const {},
       ).intersection(supportedChains);
       final methods = namespace.methods
           .where(supportedMethods.contains)
@@ -439,10 +620,20 @@ class WalletConnectNamespacePolicy {
         return;
       }
       approved
-          .putIfAbsent(key, _ApprovedNamespace.new)
-          .add(chains: chains, methods: methods, events: namespace.events);
+          .putIfAbsent(ton ? 'ton' : key, _ApprovedNamespace.new)
+          .add(
+            chains: chains,
+            methods: methods,
+            events: ton ? const [] : namespace.events,
+          );
     });
 
+    if (ton && approved.isEmpty) {
+      throw const WalletConnectServiceException.coded(
+        AppErrorCode.wcUnsupportedNamespaces,
+        {'chains': 'ton', 'methods': '—'},
+      );
+    }
     return <String, Namespace>{
       for (final entry in approved.entries)
         entry.key: Namespace(
@@ -460,8 +651,19 @@ class WalletConnectNamespacePolicy {
     };
   }
 
-  Set<String> _namespaceChains(String key, RequiredNamespace namespace) =>
-      (namespace.chains ?? <String>[if (key.contains(':')) key]).toSet();
+  Set<String> _namespaceChains(
+    String key,
+    RequiredNamespace namespace, {
+    required Set<String> defaultTonChains,
+  }) =>
+      (namespace.chains ??
+              <String>[
+                if (key.contains(':'))
+                  key
+                else if (key == 'ton')
+                  ...defaultTonChains,
+              ])
+          .toSet();
 }
 
 class _ApprovedNamespace {

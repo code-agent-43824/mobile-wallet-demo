@@ -7,6 +7,7 @@ class _TonWalletPage extends StatefulWidget {
     required this.adapter,
     required this.client,
     required this.scanner,
+    required this.walletConnect,
   });
 
   final SecureKeyValueStore store;
@@ -14,6 +15,7 @@ class _TonWalletPage extends StatefulWidget {
   final RutokenNativeAdapter? adapter;
   final TonCenterClient? client;
   final QrScanner scanner;
+  final TonWalletConnectService? walletConnect;
 
   @override
   State<_TonWalletPage> createState() => _TonWalletPageState();
@@ -22,6 +24,7 @@ class _TonWalletPage extends StatefulWidget {
 class _TonWalletPageState extends State<_TonWalletPage> {
   late final TonCenterClient _client;
   late final TonWalletController _wallet;
+  late final TonConnectService _tonConnect;
   late final Timer _poll;
 
   @override
@@ -29,6 +32,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     super.initState();
     final adapter = widget.adapter;
     _client = widget.client ?? TonCenterClient();
+    _tonConnect = TonConnectService(store: widget.store);
     _wallet = TonWalletController(
       phone: PhoneTonVault(
         store: widget.store,
@@ -53,6 +57,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
   void dispose() {
     _poll.cancel();
     _wallet.dispose();
+    _tonConnect.dispose();
     if (widget.client == null) _client.close();
     super.dispose();
   }
@@ -170,20 +175,35 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           ),
                         ],
                       ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => _tonShowSheet(
-                            context,
-                            _TonAirGapSheet(
-                              wallet: _wallet,
-                              selection: selected,
-                              scanner: widget.scanner,
+                      Wrap(
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => _tonShowSheet(
+                              context,
+                              _TonConnectionsSheet(
+                                wallet: _wallet,
+                                selection: selected,
+                                scanner: widget.scanner,
+                                service: _tonConnect,
+                                walletConnect: widget.walletConnect,
+                              ),
                             ),
+                            icon: const Icon(Icons.link),
+                            label: Text(l10n.tonConnections),
                           ),
-                          icon: const Icon(Icons.qr_code_2),
-                          label: Text(l10n.tonAirGap),
-                        ),
+                          TextButton.icon(
+                            onPressed: () => _tonShowSheet(
+                              context,
+                              _TonAirGapSheet(
+                                wallet: _wallet,
+                                selection: selected,
+                                scanner: widget.scanner,
+                              ),
+                            ),
+                            icon: const Icon(Icons.qr_code_2),
+                            label: Text(l10n.tonAirGap),
+                          ),
+                        ],
                       ),
                       if (jettons == null && !_wallet.refreshing)
                         _ErrorBanner(message: l10n.tonJettonsUnavailable),

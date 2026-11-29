@@ -3,6 +3,10 @@
 Flutter-демо кошелька Ethereum и TON с хранилищем телефона и Рутокеном.
 Для Ethereum предусмотрены WalletConnect и MetaMask-совместимый AirGap.
 Выберите TON на начальном экране или в списке сетей, затем выберите Mainnet или Testnet.
+В «Подключениях TON» вставьте ссылку TON Connect или отсканируйте QR. На Android и iOS с настроенным
+WalletConnect этот раздел также принимает ссылки и QR WalletConnect v2.
+Для прямого подключения тестовый dApp использует мост `https://connect.ton.org/bridge`.
+В «TON AirGap» откройте запрос `tonsign://`, проверьте детали и отсканируйте QR подписи в Tonkeeper.
 Объём продукта и критерии этапов описаны в дорожной карте.
 
 Текущее состояние и версия — в [STATUS](docs/STATUS.md), ближайшие действия — в

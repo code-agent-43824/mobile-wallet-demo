@@ -11,6 +11,15 @@ import 'ton_network.dart';
 
 typedef TonHashSigner = Future<Uint8List> Function(Uint8List hash);
 
+enum TonDappMethod {
+  transaction(TonRpcMethod.sendTransaction, 'ton_sendMessage'),
+  data(TonRpcMethod.signData, 'ton_signData');
+
+  const TonDappMethod(this.tonConnect, this.walletConnect);
+  final String tonConnect;
+  final String walletConnect;
+}
+
 const invalidTonRequest = TransactionFailure.coded(
   AppErrorCode.tonRequestInvalid,
 );

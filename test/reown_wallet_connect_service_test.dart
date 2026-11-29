@@ -64,6 +64,82 @@ class _Unused implements TransactionBroadcaster, NonceProvider {
       throw UnimplementedError('${invocation.memberName}');
 }
 
+class _TonDappKit extends _SignClientDappKit {
+  _TonDappKit() : super(_sepoliaSession());
+
+  final _proposal = Event<SessionProposalEvent>();
+  final _request = Event<SessionRequestEvent>();
+  final _connect = Event<SessionConnect>();
+  final _delete = Event<SessionDelete>();
+
+  @override
+  Event<SessionProposalEvent> get onSessionProposal => _proposal;
+  @override
+  Event<SessionRequestEvent> get onSessionRequest => _request;
+  @override
+  Event<SessionConnect> get onSessionConnect => _connect;
+  @override
+  Event<SessionDelete> get onSessionDelete => _delete;
+
+  Map<String, String>? properties;
+  late SessionData tonSession;
+
+  @override
+  Future<PairingInfo> pair({required Uri uri}) async {
+    final topic = uri.path.split('@').first;
+    onSessionProposal.broadcast(
+      SessionProposalEvent(
+        6,
+        ProposalData(
+          id: 6,
+          expiry: 4102444800,
+          relays: [Relay('irn')],
+          proposer: session.peer,
+          requiredNamespaces: const {},
+          optionalNamespaces: const {
+            'ton': RequiredNamespace(
+              chains: ['ton:-239', 'ton:-3'],
+              methods: ['ton_sendMessage', 'ton_signData'],
+              events: [],
+            ),
+          },
+          pairingTopic: topic,
+        ),
+      ),
+    );
+    return PairingInfo(
+      topic: topic,
+      expiry: 4102444800,
+      relay: Relay('irn'),
+      active: true,
+    );
+  }
+
+  @override
+  Future<ApproveResponse> approveSession({
+    required int id,
+    required Map<String, Namespace> namespaces,
+    Map<String, String>? sessionProperties,
+    String? relayProtocol,
+    ProposalRequestsResponses? proposalRequestsResponses,
+  }) async {
+    expect(id, 6);
+    properties = sessionProperties;
+    tonSession = session.copyWith(
+      topic: 'ton-topic',
+      namespaces: namespaces,
+      sessionProperties: sessionProperties,
+    );
+    return ApproveResponse(topic: tonSession.topic, session: tonSession);
+  }
+
+  @override
+  Map<String, SessionData> getActiveSessions() => {
+    session.topic: session,
+    if (properties != null) tonSession.topic: tonSession,
+  };
+}
+
 SessionData _sepoliaSession() {
   const metadata = PairingMetadata(
     name: 'dApp',
@@ -92,6 +168,60 @@ SessionData _sepoliaSession() {
 }
 
 void main() {
+  test(
+    'TON pairing uses the SDK namespace, state-init properties and isolated request queue',
+    () async {
+      final kit = _TonDappKit();
+      final service = ReownWalletConnectService.withKit(kit, listen: true);
+      addTearDown(service.dispose);
+      const tonAccount =
+          'ton:-3:0QC2w3H-ofk4DSeQynfr5fUiDdiVjxYoi8PGzW9Zd7X-sz0t';
+      await service.pairTon(
+        'wc:pairing-topic@2?relay-protocol=irn&symKey=demo',
+      );
+      final proposal = service.tonProposals.single;
+      await service.approveTonSession(
+        proposal: proposal,
+        account: tonAccount,
+        publicKey: 'public-key',
+        stateInit: 'account-init',
+      );
+      final namespace = kit.tonSession.namespaces['ton']!;
+      expect(namespace.accounts, [tonAccount]);
+      expect(namespace.chains, ['ton:-3']);
+      expect(namespace.methods, ['ton_sendMessage', 'ton_signData']);
+      expect(kit.properties, {
+        'ton_getPublicKey': 'public-key',
+        'ton_getStateInit': 'account-init',
+      });
+      expect(service.activeSessions.single.topic, _topic);
+      expect(service.tonSessions.single.topic, 'ton-topic');
+      final evmRequest = service.requests.first;
+      kit.onSessionRequest.broadcast(
+        SessionRequestEvent(7, 'ton-topic', 'ton_signData', 'ton:-3', {
+          'type': 'text',
+          'text': 'Authenticate',
+        }, TransportType.relay),
+      );
+      kit.onSessionRequest.broadcast(
+        SessionRequestEvent(8, _topic, 'personal_sign', 'eip155:11155111', [
+          '0x00',
+          _address,
+        ], TransportType.relay),
+      );
+      expect((await evmRequest).id, 8);
+      final request = service.tonRequests.single;
+      expect(request.id, 7);
+      expect((request.params.single as Map)['text'], 'Authenticate');
+      await service.respondResult(
+        request: request,
+        result: {'signature': 'confirmed'},
+      );
+      expect(kit.responses.single.result, {'signature': 'confirmed'});
+      expect(service.tonRequests, isEmpty);
+    },
+  );
+
   test('a chain switch is answered although the dApp never acknowledges '
       'chainChanged', () async {
     final kit = _SignClientDappKit(_sepoliaSession());

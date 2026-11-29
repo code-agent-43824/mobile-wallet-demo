@@ -82,6 +82,25 @@ class WalletConnectRequest {
   final List<Object?> params;
 }
 
+/// Shares the Reown client with the EVM wallet while routing TON requests to
+/// the TON account and its approval screen.
+abstract interface class TonWalletConnectService
+    implements WalletConnectService {
+  Stream<void> get tonChanges;
+  List<WalletConnectSessionProposal> get tonProposals;
+  List<WalletConnectSession> get tonSessions;
+  List<WalletConnectRequest> get tonRequests;
+
+  Future<void> pairTon(String uri);
+
+  Future<WalletConnectSession> approveTonSession({
+    required WalletConnectSessionProposal proposal,
+    required String account,
+    required String publicKey,
+    required String stateInit,
+  });
+}
+
 class WalletConnectServiceException implements Exception, CodedError {
   /// A failure whose text comes from outside the app; shown as is.
   const WalletConnectServiceException(String message)

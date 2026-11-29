@@ -4,6 +4,35 @@ import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart
 import 'package:reown_walletkit/reown_walletkit.dart';
 
 void main() {
+  test('required TON chains cannot switch the selected account', () {
+    const policy = WalletConnectNamespacePolicy();
+    const account = 'ton:-3:0QC2w3H-ofk4DSeQynfr5fUiDdiVjxYoi8PGzW9Zd7X-sz0t';
+    expect(
+      () => policy.build(
+        requiredNamespaces: const {
+          'ton:-239': RequiredNamespace(methods: ['ton_signData'], events: []),
+        },
+        optionalNamespaces: const {},
+        accounts: const [account],
+      ),
+      throwsA(
+        isA<WalletConnectServiceException>().having(
+          (error) => error.message,
+          'message',
+          contains('ton:-239'),
+        ),
+      ),
+    );
+    final namespaces = policy.build(
+      requiredNamespaces: const {
+        'ton': RequiredNamespace(methods: ['ton_signData'], events: []),
+      },
+      optionalNamespaces: const {},
+      accounts: const [account],
+    );
+    expect(namespaces['ton']!.chains, ['ton:-3']);
+  });
+
   test('filters unsupported optional chains and methods from approval', () {
     const address = '0x1111111111111111111111111111111111111111';
     final result = const WalletConnectNamespacePolicy().build(

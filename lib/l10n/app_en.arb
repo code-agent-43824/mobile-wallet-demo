@@ -975,5 +975,16 @@
   "tonForwardAmount": "Forwarded amount",
   "tonUnknownBody": "The contract call could not be decoded. Review the message body before signing.",
   "tonMessageBody": "Message body",
-  "tonDeployContract": "Contract deployment"
+  "tonDeployContract": "Contract deployment",
+  "tonConnections": "TON connections",
+  "tonConnectLink": "TON Connect link",
+  "tonDappLink": "TON Connect or WalletConnect link",
+  "tonConnectAction": "Connect dApp",
+  "tonConnectApproval": "Review dApp connection",
+  "tonProofLabel": "Account ownership challenge",
+  "tonDataReview": "Review data signing request",
+  "tonSignDataAction": "Sign data",
+  "tonUnknownData": "This data could not be decoded. Review the content before signing.",
+  "tonRejectRequest": "Decline request",
+  "tonDisconnect": "Disconnect"
 }

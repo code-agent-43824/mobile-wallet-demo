@@ -47,6 +47,7 @@ import 'ton/keeper_sign_request.dart';
 import 'ton/ton_account.dart';
 import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
+import 'ton/ton_connect_service.dart';
 import 'ton/ton_network.dart';
 import 'ton/ton_requests.dart';
 import 'ton/ton_transfer_service.dart';
@@ -75,6 +76,7 @@ part 'wallet_flow_screen_connections.dart';
 part 'wallet_flow_screen_confirm.dart';
 part 'wallet_flow_screen_ton.dart';
 part 'wallet_flow_screen_ton_requests.dart';
+part 'wallet_flow_screen_ton_connections.dart';
 
 enum WalletFlowStage {
   loading,
@@ -140,6 +142,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   Future<void> _openTonWallet() async {
     if (!mounted || _tonRouteOpen) return;
     _tonRouteOpen = true;
+    final relay = widget.walletConnectService;
     try {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
@@ -149,6 +152,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             adapter: widget.rutokenNativeAdapter,
             client: widget.tonClient,
             scanner: widget.qrScanner,
+            walletConnect: relay is TonWalletConnectService ? relay : null,
           ),
         ),
       );

@@ -465,5 +465,16 @@
   "tonForwardAmount": "Пересылаемая сумма",
   "tonUnknownBody": "Вызов контракта не распознан. Проверьте тело сообщения перед подписью.",
   "tonMessageBody": "Тело сообщения",
-  "tonDeployContract": "Развёртывание контракта"
+  "tonDeployContract": "Развёртывание контракта",
+  "tonConnections": "Подключения TON",
+  "tonConnectLink": "Ссылка TON Connect",
+  "tonDappLink": "Ссылка TON Connect или WalletConnect",
+  "tonConnectAction": "Подключить dApp",
+  "tonConnectApproval": "Проверка подключения dApp",
+  "tonProofLabel": "Запрос проверки владения адресом",
+  "tonDataReview": "Проверка запроса подписи данных",
+  "tonSignDataAction": "Подписать данные",
+  "tonUnknownData": "Данные не расшифрованы. Проверьте содержимое перед подписью.",
+  "tonRejectRequest": "Отклонить запрос",
+  "tonDisconnect": "Отключить"
 }
