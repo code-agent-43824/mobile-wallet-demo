@@ -18,6 +18,15 @@ Entry template:
 
 ---
 
+## 2026-11-30 — Выпуск v1.66.0 — main — завершено
+
+- Прогон 342 собрал и опубликовал v1.66.0 с коммита `29f9bf7`. Проверены тег и совпадение
+  размеров и SHA-256 всех восьми файлов с артефактами сборки.
+  [Релиз v1.66.0](https://github.com/code-agent-43824/mobile-wallet-demo/releases/tag/v1.66.0)
+- Прошли смоуки Android x86_64, iOS-симулятора, Windows x64/arm64, Linux x64/arm64 и macOS
+  x64/arm64. Ограничения Android ARM и неподписанной сборки iOS указаны в таблице выпуска.
+  [Прогон 342](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/46423562614)
+
 ## 2026-11-30 — Проверка запуска APK в выпуске v1.66.0 — main — завершено
 
 - На Android x86_64 запуск APK отмечен с ошибкой из-за записи об остановке Google Play Services

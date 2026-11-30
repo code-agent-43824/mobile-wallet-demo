@@ -1,8 +1,6 @@
 # Передача работы
 
-Версия для v1.66.0 поднята. Проверить выпускной прогон GitHub Actions и опубликованные файлы.
-
-Разработка TON Connect, WalletConnect v2 для TON и TON AirGap завершена. Двусторонний перевод
+В v1.66.0 выпущены сохранение сети, TON Connect, WalletConnect v2 для TON и TON AirGap. Двусторонний перевод
 Jetton программными кошельками подтверждён в TON Testnet. Адрес токена и ссылки на транзакции
 записаны в `docs/device-test-matrix.md`. По `docs/PLAN.md` ждут проверки живой перевод GRAM из
 приложения, системное хранилище Android/iOS, обмен QR с Tonkeeper и подпись Рутокена.
