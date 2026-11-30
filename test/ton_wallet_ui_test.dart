@@ -17,6 +17,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_assets.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'package:ton_dart/ton_dart.dart' show beginCell, TonAddress;
 
@@ -30,6 +31,102 @@ final _mainnetOwner = TonAddress(
 );
 
 void main() {
+  testWidgets(
+    'TON starts on Mainnet and restores an explicit network after restart',
+    (tester) async {
+      final store = _NetworkStore();
+      await tester.runAsync(
+        () => PhoneTonVault(store: store, pbkdf2Iterations: 1).importMnemonic(
+          mnemonic: tonTestMnemonic,
+          pin: '123456',
+          expectedAddress: _address,
+        ),
+      );
+      final reads = <(String, String?)>[];
+      final client = TonCenterClient(
+        requestInterval: Duration.zero,
+        client: MockClient((request) async {
+          final url = request.url;
+          if (url.path.endsWith('/getAddressInformation')) {
+            reads.add((url.host, url.queryParameters['address']));
+            return http.Response(
+              '{"ok":true,"result":{"state":"nonexist","balance":"0"}}',
+              200,
+            );
+          }
+          if (url.path.endsWith('/jettons/history')) {
+            return http.Response('{"operations":[]}', 200);
+          }
+          if (url.path.endsWith('/jettons')) {
+            return http.Response('{"balances":[]}', 200);
+          }
+          throw StateError('Unexpected TON RPC request');
+        }),
+      );
+      addTearDown(client.close);
+
+      Future<void> openApp() async {
+        reads.clear();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          MobileWalletDemoApp(
+            store: store,
+            tonClient: client,
+            locale: const Locale('ru'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('TON'));
+        await tester.pumpAndSettle();
+      }
+
+      final selector = find.byType(DropdownButton<TonNetwork>);
+      final mainnetRead = ('toncenter.com', _mainnetOwner.toRawAddress());
+      final testnetRead = (
+        'testnet.toncenter.com',
+        TonAddress(_address).toRawAddress(),
+      );
+      await openApp();
+      final l10n = AppLocalizations.of(tester.element(selector));
+      expect(
+        tester.widget<DropdownButton<TonNetwork>>(selector).value,
+        TonNetwork.mainnet,
+      );
+      expect(reads, [mainnetRead]);
+      expect(await store.read(TonNetworkPreference.storageKey), isNull);
+
+      store.rejectSave = true;
+      await _selectNetwork(tester, l10n.tonNetwork);
+      expect(
+        tester.widget<DropdownButton<TonNetwork>>(selector).value,
+        TonNetwork.mainnet,
+      );
+      expect(find.text(l10n.tonNetworkPreferenceUnavailable), findsOneWidget);
+      expect(reads, [mainnetRead]);
+
+      store.rejectSave = false;
+      await _selectNetwork(tester, l10n.tonNetwork);
+      expect(await store.read(TonNetworkPreference.storageKey), 'testnet');
+      expect(reads, [mainnetRead, testnetRead]);
+
+      await openApp();
+      expect(
+        tester.widget<DropdownButton<TonNetwork>>(selector).value,
+        TonNetwork.testnet,
+      );
+      expect(reads, [testnetRead]);
+      await _selectNetwork(tester, l10n.tonMainnet);
+      expect(await store.read(TonNetworkPreference.storageKey), 'mainnet');
+
+      await openApp();
+      expect(reads, [mainnetRead]);
+      await store.write(TonNetworkPreference.storageKey, 'unknown');
+      await openApp();
+      expect(reads, [mainnetRead]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'TON card generation requires acknowledging custody on the card',
     (tester) async {
@@ -62,7 +159,7 @@ void main() {
       await tester.tap(find.text('TON'));
       await tester.pumpAndSettle();
       final l10n = AppLocalizations.of(
-        tester.element(find.text('TON Testnet').first),
+        tester.element(find.text('TON Mainnet').first),
       );
       await tester.tap(find.text(l10n.tonCard));
       await tester.pumpAndSettle();
@@ -169,6 +266,7 @@ void main() {
               };
             case 'sendBoc':
               broadcasts++;
+              expect(request.url.host, 'testnet.toncenter.com');
               expect((jsonDecode(request.body) as Map)['boc'], isA<String>());
               result = {'@type': 'ok'};
             default:
@@ -190,8 +288,9 @@ void main() {
       await tester.tap(find.text('TON'));
       await tester.pumpAndSettle();
       final l10n = AppLocalizations.of(
-        tester.element(find.text('TON Testnet').first),
+        tester.element(find.text('TON Mainnet').first),
       );
+      await _selectNetwork(tester, l10n.tonNetwork);
       await tester.tap(find.text(l10n.tonImportPhone));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), tonTestMnemonic);
@@ -234,10 +333,7 @@ void main() {
 
       await tester.tap(find.text(l10n.actionClose));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(l10n.tonNetwork));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l10n.tonMainnet).last);
-      await tester.pumpAndSettle();
+      await _selectNetwork(tester, l10n.tonMainnet);
       expect(find.text('2.5 JET'), findsOneWidget);
       await tester.tap(find.text(l10n.actionSend));
       await tester.pumpAndSettle();
@@ -322,6 +418,25 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+}
+
+class _NetworkStore extends InMemorySecureKeyValueStore {
+  bool rejectSave = false;
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (rejectSave && key == TonNetworkPreference.storageKey) {
+      throw StateError('Network preference write failed');
+    }
+    await super.write(key, value);
+  }
+}
+
+Future<void> _selectNetwork(WidgetTester tester, String label) async {
+  await tester.tap(find.byType(DropdownButton<TonNetwork>));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
 }
 
 class _TonCard implements RutokenTonAdapter {

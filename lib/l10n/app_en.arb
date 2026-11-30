@@ -951,6 +951,7 @@
   "errTonRestoreAddressMismatch": "This phrase gives a different Wallet V5R1 address on the selected network.",
   "tonOpenWallet": "TON",
   "tonMainnet": "TON Mainnet",
+  "tonNetworkPreferenceUnavailable": "Could not load or save the selected TON network.",
   "tonJettons": "Jetton",
   "tonJettonsUnavailable": "Jetton balances and history are temporarily unavailable.",
   "tonJettonsCached": "Showing cached Jetton balances and history.",

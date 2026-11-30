@@ -49,6 +49,7 @@ import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
 import 'ton/ton_connect_service.dart';
 import 'ton/ton_network.dart';
+import 'ton/ton_network_preference.dart';
 import 'ton/ton_requests.dart';
 import 'ton/ton_transfer_service.dart';
 import 'ton/ton_wallet_controller.dart';
@@ -132,6 +133,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
     with WidgetsBindingObserver {
   late final WalletFlowController _controller;
   late final ChainDataController _chainData;
+  late final _tonNetworkPreference = TonNetworkPreference(widget.store);
 
   /// Which tab of the redesigned shell is showing. Pure presentation state, so
   /// it lives here rather than in the domain controller.
@@ -148,6 +150,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
         MaterialPageRoute(
           builder: (_) => _TonWalletPage(
             store: widget.store,
+            networkPreference: _tonNetworkPreference,
             biometricAuth: widget.biometricAuthGateway,
             adapter: widget.rutokenNativeAdapter,
             client: widget.tonClient,

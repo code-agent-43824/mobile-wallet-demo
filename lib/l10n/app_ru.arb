@@ -441,6 +441,7 @@
   "errTonRestoreAddressMismatch": "Эта фраза даёт другой адрес Wallet V5R1 в выбранной сети.",
   "tonOpenWallet": "TON",
   "tonMainnet": "TON Mainnet",
+  "tonNetworkPreferenceUnavailable": "Не удалось загрузить или сохранить выбор сети TON.",
   "tonJettons": "Jetton",
   "tonJettonsUnavailable": "Балансы и история Jetton временно недоступны.",
   "tonJettonsCached": "Показаны сохранённые балансы и история Jetton.",

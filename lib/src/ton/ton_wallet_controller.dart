@@ -9,6 +9,7 @@ import '../transactions/transaction_service.dart';
 import 'ton_account.dart';
 import 'ton_assets.dart';
 import 'ton_network.dart';
+import 'ton_network_preference.dart';
 import 'ton_requests.dart';
 import 'ton_transfer_service.dart';
 
@@ -41,22 +42,27 @@ class TonWalletController extends ChangeNotifier {
     required PhoneTonVault phone,
     required RutokenTonVault? card,
     required TonTransferService transfers,
+    required TonNetworkPreference networkPreference,
   }) : _phone = phone,
        _card = card,
-       _transfers = transfers;
+       _transfers = transfers,
+       _networkPreference = networkPreference;
 
   final PhoneTonVault _phone;
   final RutokenTonVault? _card;
   final TonTransferService _transfers;
+  final TonNetworkPreference _networkPreference;
 
   TonWalletSelection? phone;
   List<TonWalletSelection> cards = const [];
   TonWalletSelection? selection;
-  TonNetwork network = TonNetwork.testnet;
+  TonNetwork _network = TonNetworkPreference.defaultNetwork;
+  TonNetwork get network => _network;
   TonSnapshot? snapshot;
   TonJettonSnapshot? jettons;
   Object? error;
   bool loading = true;
+  bool networkPreferenceUnavailable = false;
   bool refreshing = false;
   bool awaitingTransfer = false;
   bool biometricsAvailable = false;
@@ -71,6 +77,11 @@ class TonWalletController extends ChangeNotifier {
       wallet.account.onNetwork(network);
 
   Future<void> load() async {
+    try {
+      _network = await _networkPreference.read();
+    } catch (_) {
+      networkPreferenceUnavailable = true;
+    }
     // A failure in one vault must still let the other wallet open.
     try {
       final account = await _phone.getAccount();
@@ -98,9 +109,22 @@ class TonWalletController extends ChangeNotifier {
     _reloadSelection();
   }
 
-  void selectNetwork(TonNetwork selected) {
-    if (network == selected) return;
-    network = selected;
+  Future<void> selectNetwork(TonNetwork selected) async {
+    if (_disposed || loading || network == selected) return;
+    loading = true;
+    _changed();
+    try {
+      await _networkPreference.save(selected);
+    } catch (_) {
+      loading = false;
+      networkPreferenceUnavailable = true;
+      _changed();
+      return;
+    }
+    if (_disposed) return;
+    loading = false;
+    networkPreferenceUnavailable = false;
+    _network = selected;
     _reloadSelection();
   }
 

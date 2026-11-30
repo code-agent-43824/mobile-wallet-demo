@@ -3,6 +3,7 @@ part of 'wallet_flow_screen.dart';
 class _TonWalletPage extends StatefulWidget {
   const _TonWalletPage({
     required this.store,
+    required this.networkPreference,
     required this.biometricAuth,
     required this.adapter,
     required this.client,
@@ -11,6 +12,7 @@ class _TonWalletPage extends StatefulWidget {
   });
 
   final SecureKeyValueStore store;
+  final TonNetworkPreference networkPreference;
   final BiometricAuthGateway biometricAuth;
   final RutokenNativeAdapter? adapter;
   final TonCenterClient? client;
@@ -34,6 +36,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     _client = widget.client ?? TonCenterClient();
     _tonConnect = TonConnectService(store: widget.store);
     _wallet = TonWalletController(
+      networkPreference: widget.networkPreference,
       phone: PhoneTonVault(
         store: widget.store,
         biometricAuth: widget.biometricAuth,
@@ -47,7 +50,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     );
     unawaited(_wallet.load());
     _poll = Timer.periodic(const Duration(seconds: 12), (_) {
-      if (!_wallet.refreshing && _wallet.awaitingTransfer) {
+      if (!_wallet.loading && !_wallet.refreshing && _wallet.awaitingTransfer) {
         unawaited(_wallet.refresh());
       }
     });
@@ -72,7 +75,10 @@ class _TonWalletPageState extends State<_TonWalletPage> {
           ListenableBuilder(
             listenable: _wallet,
             builder: (context, _) => IconButton(
-              onPressed: _wallet.selection == null || _wallet.refreshing
+              onPressed:
+                  _wallet.loading ||
+                      _wallet.selection == null ||
+                      _wallet.refreshing
                   ? null
                   : _wallet.refresh,
               icon: const Icon(Icons.refresh),
@@ -100,21 +106,33 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(NocturneSpacing.gutter),
                   children: [
-                    DropdownButtonFormField<TonNetwork>(
-                      key: ValueKey(_wallet.network),
-                      initialValue: _wallet.network,
-                      items: [
-                        for (final network in TonNetwork.values)
-                          DropdownMenuItem(
-                            value: network,
-                            child: Text(_tonNetworkLabel(l10n, network)),
-                          ),
-                      ],
-                      onChanged: (network) {
-                        if (network != null) _wallet.selectNetwork(network);
-                      },
+                    InputDecorator(
+                      decoration: const InputDecoration(),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<TonNetwork>(
+                          value: _wallet.network,
+                          isDense: true,
+                          isExpanded: true,
+                          items: [
+                            for (final network in TonNetwork.values)
+                              DropdownMenuItem(
+                                value: network,
+                                child: Text(_tonNetworkLabel(l10n, network)),
+                              ),
+                          ],
+                          onChanged: (network) {
+                            if (network != null) {
+                              unawaited(_wallet.selectNetwork(network));
+                            }
+                          },
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 12),
+                    if (_wallet.networkPreferenceUnavailable)
+                      _ErrorBanner(
+                        message: l10n.tonNetworkPreferenceUnavailable,
+                      ),
                     if (_wallet.error case final Object failure)
                       _ErrorBanner(message: _tonError(l10n, failure)),
                     if (selected != null) ...[
