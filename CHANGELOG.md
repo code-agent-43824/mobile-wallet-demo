@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.66.0] - 2026-11-30
+
+### Added
+
+- TON Connect с подключением по ссылке или QR, восстановлением сессий, `ton_proof`, подписью
+  данных и подтверждением переводов.
+- WalletConnect v2 для TON на Android и iOS с настроенным Reown. Поддерживаются
+  `ton_sendMessage` и `ton_signData`.
+- TON AirGap для Wallet V5R1. Приложение читает QR Keeper Signer, показывает детали перевода
+  и возвращает подпись по QR для Tonkeeper.
+
+### Changed
+
+- TON Mainnet открывается по умолчанию. Приложение запоминает явный выбор Mainnet или Testnet
+  и восстанавливает его при следующем открытии.
+
 ## [1.65.0] - 2026-11-28
 
 ### Added
