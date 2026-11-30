@@ -11,6 +11,8 @@ Result values: `PASS`, `FAIL`, `PARTIAL`, `RETEST`, `BLOCKED`, or `NOT RUN`.
 
 | Area | Platform | Version / date | Result | Evidence / remaining gap |
 | --- | --- | --- | --- | --- |
+| Чтение двух адресов TON Testnet и оценка комиссии GRAM | TON Center и TonAPI, Linux x64 | `3a019fe` / 2026-11-30 | PASS | На обоих адресах из `testwallets-sepolia.md` прочитаны баланс и история GRAM. Списки Jetton и их переводов пусты. Комиссия неподписанного перевода 0,01 GRAM с первого адреса на второй составила 0,000514875 GRAM. |
+| Программный кошелёк TON, переводы GRAM и Jetton | Flutter и TON Sandbox, Linux x64 | `3a019fe` / 2026-11-30 | PASS | Свежая TON-мнемоника зашифрована в тестовом хранилище. Повторно открытый PhoneTonVault сохранил адрес и подписал переводы с PIN. В локальной TVM подтверждены 0,01 GRAM на первый адрес и 1,250001 Jetton на второй, проверены развёртывание кошелька Jetton и балансы. Живой перевод в Testnet и системное хранилище Android/iOS ждут проверки. |
 | TON Wallet V5R1 restore, QR and GRAM transfer | Android / iOS phone vault | 2026-11-27 | NOT RUN | Widget test covers the flow with a fake endpoint. Verify a real Testnet transfer and restore after restart. |
 | TON Ed25519 generate, restore, sign, cancel and NFC loss | Android arm64 / Rutoken | 2026-11-27 | NOT RUN | Record card model, firmware, app build and GRAM Testnet confirmation. Compare the restored address and verify rejected signatures on the wrong card. |
 | WalletConnect pair/disconnect + `personal_sign` | mobile owner device | v1.29 / 2026-06-16 | PASS | Owner dogfood recorded in worklog; exact device/OS not recorded. |
