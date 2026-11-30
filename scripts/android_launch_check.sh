@@ -56,22 +56,24 @@ adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 
 echo "== Watching for ${WATCH_SECONDS}s =="
 crashed=0
-ever_started=0
+app_pid=""
 fatal_re="FATAL EXCEPTION|AndroidRuntime: FATAL|has died|signal (11|6)|SIGSEGV|SIGABRT|UnsatisfiedLinkError|beginning of crash"
 for i in $(seq 1 "$WATCH_SECONDS"); do
-  pid="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
-  if [ -n "$pid" ]; then
-    ever_started=1
-  elif [ "$ever_started" = "1" ]; then
-    echo "  ~${i}s: process gone after starting → likely crash"
+  pid="$(adb shell pidof -s "$PKG" 2>/dev/null | tr -d '\r')"
+  if [ -n "$app_pid" ] && [ "$pid" != "$app_pid" ]; then
+    echo "  ~${i}s: app process $app_pid stopped or was replaced"
     crashed=1
     break
   fi
-  if adb logcat -b crash -d 2>/dev/null | grep -qE "$fatal_re" \
-     || adb logcat -d 2>/dev/null | grep -qE "$fatal_re"; then
-    echo "  ~${i}s: fatal marker in logcat"
-    crashed=1
-    break
+  if [ -n "$pid" ]; then
+    app_pid="$pid"
+    # Match fatal markers in the process launched for this package.
+    if adb logcat -b main -b system -b crash -d --pid="$app_pid" 2>/dev/null |
+        grep -E "$fatal_re" >/dev/null; then
+      echo "  ~${i}s: fatal marker from app process $app_pid"
+      crashed=1
+      break
+    fi
   fi
   sleep 1
 done
@@ -95,7 +97,7 @@ else
 fi
 echo "==============================================="
 
-if [ "$ever_started" = "0" ]; then
+if [ -z "$app_pid" ]; then
   echo "RESULT: app process never appeared — launch failed." >&2
   exit 1
 fi
