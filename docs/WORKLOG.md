@@ -9,6 +9,10 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
+## 2026-12-07 — TON: удаление кошелька, раскладка на Duo, выпуск — branch main — in progress
+- Plan: сверка репозитория после работы над TON (24 коммита другого агента, v1.65.0–v1.66.0) показала: удаление кошелька не трогает TON-фразу; экраны TON не входят в тест раскладки Duo; `HANDOFF.md` частично устарел; последний CI (343) красный только из-за отменённой без раннера сборки iOS для устройства. Владелец поручил починить и выпустить. Шаги — в `PLAN.md`.
+- Next / open: удаление TON → тест раскладки TON → `HANDOFF.md` → выпуск → проверка релиза.
+
 ## YYYY-MM-DD — <title> — branch <branch> — <planned | in progress | done>
 - Plan: …
 - Done: …
