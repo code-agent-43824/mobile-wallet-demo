@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.67.0] - 2026-12-07
+
 ### Added
 
 - TON: удаление кошелька телефона — «Опасная зона» внизу страницы TON с тем же предупреждением и флажком,
