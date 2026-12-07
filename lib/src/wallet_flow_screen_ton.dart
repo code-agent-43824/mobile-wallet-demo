@@ -300,6 +300,13 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           ),
                         ),
                     ],
+                    // Only the phone keeps a TON key that can be erased; a
+                    // card's key stays on the card.
+                    if (_wallet.phone case final TonWalletSelection phone
+                        when identical(selected, phone)) ...[
+                      const SizedBox(height: NocturneSpacing.x8 * 2),
+                      _DangerZone(onDeleteWallet: () => _deletePhone(phone)),
+                    ],
                   ],
                 ),
               ),
@@ -308,6 +315,44 @@ class _TonWalletPageState extends State<_TonWalletPage> {
         },
       ),
     );
+  }
+
+  /// Deletes the phone's TON wallet after the same two-step warning as the
+  /// Ethereum one. Its dApp sessions go with it: TON Connect and WalletConnect
+  /// sessions on this address, on either network.
+  Future<void> _deletePhone(TonWalletSelection phone) async {
+    final address = _wallet.accountFor(phone).address;
+    if (!await _confirmWalletDeletion(context, address)) return;
+    final raw = phone.account.rawAddress;
+    try {
+      await _tonConnect.init();
+      for (final session
+          in _tonConnect.sessions
+              .where((session) => session.rawAddress == raw)
+              .toList()) {
+        await _tonConnect.disconnect(session);
+      }
+    } on Object {
+      // Offline bridge: the session is gone here; the dApp drops it later.
+    }
+    final walletConnect = widget.walletConnect;
+    if (walletConnect != null) {
+      final accounts = {
+        for (final network in TonNetwork.values)
+          '${network.caipId}:${phone.account.onNetwork(network).address}',
+      };
+      for (final session
+          in walletConnect.tonSessions
+              .where((session) => session.accounts.any(accounts.contains))
+              .toList()) {
+        try {
+          await walletConnect.disconnect(topic: session.topic);
+        } on Object {
+          // As above: the relay may be unreachable.
+        }
+      }
+    }
+    await _wallet.deletePhone();
   }
 
   Widget _setupActions(AppLocalizations l10n) => Wrap(

@@ -8,6 +8,13 @@ class _TonSnapshotCache {
   String _key(TonAccount account, String kind) =>
       'wallet.ton.$kind.v1.${account.network.name}.${account.rawAddress}';
 
+  /// Drops the cached GRAM and Jetton reads of [account].
+  Future<void> forget(TonAccount account) async {
+    for (final kind in const ['snapshot', 'jettons']) {
+      await _store.delete(_key(account, kind));
+    }
+  }
+
   Future<TonSnapshot?> read(TonAccount account) async {
     try {
       final stored = await _read(account, 'snapshot');

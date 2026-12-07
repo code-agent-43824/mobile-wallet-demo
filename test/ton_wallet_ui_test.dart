@@ -127,6 +127,94 @@ void main() {
     },
   );
 
+  testWidgets('the TON phone wallet can be deleted from its danger zone', (
+    tester,
+  ) async {
+    final store = InMemorySecureKeyValueStore();
+    await tester.runAsync(
+      () => PhoneTonVault(store: store, pbkdf2Iterations: 1).importMnemonic(
+        mnemonic: tonTestMnemonic,
+        pin: '123456',
+        expectedAddress: _address,
+      ),
+    );
+    // What the wallet left behind on both networks: cached reads and a
+    // transfer awaiting confirmation. Wallet V5R1 has a different address on
+    // each network.
+    final raws = {
+      TonNetwork.testnet: TonAddress(_address).toRawAddress(),
+      TonNetwork.mainnet: _mainnetOwner.toRawAddress(),
+    };
+    final leftovers = <String>[
+      for (final MapEntry(key: network, value: raw) in raws.entries) ...[
+        'wallet.ton.snapshot.v1.${network.name}.$raw',
+        'wallet.ton.jettons.v1.${network.name}.$raw',
+        'wallet.ton_${network.name}.submission.$raw',
+      ],
+    ];
+    for (final key in leftovers) {
+      await store.write(key, '{}');
+    }
+    final client = TonCenterClient(
+      requestInterval: Duration.zero,
+      client: MockClient((request) async {
+        final url = request.url;
+        if (url.path.endsWith('/getAddressInformation')) {
+          return http.Response(
+            '{"ok":true,"result":{"state":"nonexist","balance":"0"}}',
+            200,
+          );
+        }
+        if (url.path.endsWith('/getTransactions')) {
+          return http.Response('{"ok":true,"result":[]}', 200);
+        }
+        if (url.path.endsWith('/jettons/history')) {
+          return http.Response('{"operations":[]}', 200);
+        }
+        if (url.path.endsWith('/jettons')) {
+          return http.Response('{"balances":[]}', 200);
+        }
+        return http.Response('{"ok":true,"result":[]}', 200);
+      }),
+    );
+    addTearDown(client.close);
+    await tester.binding.setSurfaceSize(const Size(430, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        store: store,
+        tonClient: client,
+        locale: const Locale('ru'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TON'));
+    await tester.pumpAndSettle();
+
+    final delete = find.text('Удалить кошелёк с телефона');
+    await tester.scrollUntilVisible(delete, 200);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('будут потеряны навсегда'), findsOneWidget);
+    await tester.tap(
+      find.text('Я сохранил seed-фразу или согласен потерять средства'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить навсегда'));
+    await tester.pumpAndSettle();
+
+    expect(await store.read(PhoneTonVault.storageKey), isNull);
+    for (final key in leftovers) {
+      expect(await store.read(key), isNull, reason: key);
+    }
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(DropdownButton<TonNetwork>)),
+    );
+    expect(find.text(l10n.tonCreatePhone), findsOneWidget);
+    expect(delete, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'TON card generation requires acknowledging custody on the card',
     (tester) async {

@@ -103,6 +103,19 @@ class TonWalletController extends ChangeNotifier {
     await refresh();
   }
 
+  /// Deletes the phone wallet: its encrypted phrase, biometric key, cached
+  /// reads and pending transfers. A registered card, if any, takes its place.
+  Future<void> deletePhone() async {
+    final wallet = phone;
+    if (_disposed || wallet == null) return;
+    await _phone.delete();
+    await _transfers.forget(wallet.account);
+    phone = null;
+    biometricsEnabled = false;
+    selection = cards.firstOrNull;
+    _reloadSelection();
+  }
+
   void select(TonWalletSelection wallet) {
     if (identical(selection, wallet)) return;
     selection = wallet;

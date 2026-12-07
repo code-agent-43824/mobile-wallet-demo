@@ -68,6 +68,10 @@ final class PhoneTonVault {
     return account;
   }
 
+  /// Erases the encrypted TON phrase and its biometric key. Without the
+  /// phrase saved elsewhere the wallet cannot be restored.
+  Future<void> delete() => _vault.clear();
+
   Future<bool> isBiometricUnlockAvailable() =>
       _vault.isBiometricUnlockAvailable();
 
