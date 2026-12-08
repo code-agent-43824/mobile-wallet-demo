@@ -1,8 +1,7 @@
 # Передача работы
 
-**В работе:** ничего. Bitcoin (testnet4 и Mainnet, AirGap PSBT, WalletConnect `bip122`) в `main`
-(`docs/PLAN.md`; решения и форматы — `docs/JOURNAL.md` 2026-12-08), не выпущен: релиз — по слову владельца.
-Ждёт проверок на устройствах: страница Bitcoin на телефоне и iPhone Duo, перевод и подпись PSBT картой
+**В работе:** ничего. Bitcoin (testnet4 и Mainnet, AirGap PSBT, WalletConnect `bip122`) выпущен в v1.68.0
+(прогон 373; `docs/PLAN.md`; решения и форматы — `docs/JOURNAL.md` 2026-12-08). Ждёт проверок на устройствах: страница Bitcoin на телефоне и iPhone Duo, перевод и подпись PSBT картой
 Рутокен (путь карты покрыт только юнит-тестами), камера AirGap, подключение живого dApp по WalletConnect;
 значок ждущих запросов на вкладке «Связи» (на iOS — у системной панели) и переход из «Связей» к TON и Bitcoin.
 

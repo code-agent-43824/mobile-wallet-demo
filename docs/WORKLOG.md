@@ -9,6 +9,11 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
+## 2026-12-08 — Выпуск v1.68.0 — branch main — done
+- Plan: владелец поручил выпустить релиз: версия 1.68.0+82 в `pubspec.yaml` и `app_version.dart`, раздел CHANGELOG; выпускной прогон собирает, проверяет смоуками и публикует.
+- Done: `85e3268` — версия 1.68.0+82. Прогон 373 зелёный: проверки, сборки и смоуки всех целей (Android arm64-v8a и x86_64, iOS-симулятор iPhone Duo, Windows x64/arm64, Linux x64/arm64, macOS x64/arm64); релиз `v1.68.0` с 8 артефактами, тег на `85e3268`. В прогоне 372 сборка macOS не стартовала — раннер не выделен (нехватка мощностей GitHub), к коду не относится.
+- Next / open: проверки владельца на устройствах (`HANDOFF.md`).
+
 ## 2026-12-08 — Bitcoin и TON вровень с ETH: PSBT в «ожидающих», запросы во «Связях» — branch main — done
 - Plan: владелец выбрал два пробела из сверки Bitcoin с ETH и TON (`PLAN.md`). (1) Отправленный кошельком PSBT (AirGap и `signPsbt` с `broadcast`) не попадал в «ожидающие»: нет отслеживания и «Ускорить». `BitcoinPendingSend` получает счёт и необязательный план; план из PSBT строится, только когда замена собирается тем же `BitcoinTransferBuilder.bump` (свои входы, один получатель, одна сдача, сигнал RBF). (2) Запросы TON и Bitcoin видны только на странице своей сети; у ETH они копятся во вкладке «Связи». Контроллер считает ждущие запросы всех трёх каналов, вкладка «Связи» показывает значок, во «Связях» — блок TON/Bitcoin с переходом.
 - Done: (1) отправленный PSBT ждёт на странице Bitcoin: `BitcoinPendingSend` — счёт и необязательный план; план из PSBT (`replaceablePlan`) — когда замену соберёт `BitcoinTransferBuilder.bump`; AirGap и WalletConnect отдают отправку странице через `onSent`. Размер транзакции считается по BIP141 сам: `getVSize` у `bitcoin_base` занижает на 1 vB (`JOURNAL.md`).
