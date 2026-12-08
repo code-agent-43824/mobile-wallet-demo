@@ -330,9 +330,11 @@
   обе стороны сгиба, колонка в одной половине, оставить. Владелец сам проверит самые неудачные экраны и
   скажет, что править.
 
-- [ ] **AGP 9.3.1 и Gradle 9.5.0** — версии шаблона Flutter 3.50; ниже них сборка Android предупреждает
-  (ниже AGP 9.1.1 — падает, поэтому поднят патч 9.1.1). Проверить совместимость с Kotlin 2.4.0 и
-  `builtInKotlin=false` (см. `CLAUDE.md`).
+- [~] **AGP 9.3.1, Gradle 9.5.0 и Kotlin 2.4.20** — версии шаблона Flutter 3.50.2 (стабильная с декабря);
+  ниже AGP 9.3.1 и Gradle 9.5.0 сборка Android предупреждает. Вместе с ними — зависимости Dart в пределах
+  текущих ограничений (`flutter pub upgrade`). Мажорные (`flutter_secure_storage` 11, `cupertino_icons` 2)
+  и обходы для Reown (`package_info_plus`, `connectivity_plus`, `builtInKotlin=false`) не трогаем: Reown
+  1.5.2 и `walletconnect_pay` 1.1.0 ограничения не сняли. Android локально не собрать — проверяет CI.
 - [ ] **Переход на `material_ui` / `cupertino_ui`** — решение владельца. Flutter 3.50 пометил
   `package:flutter/material.dart` устаревшим в пользу пакетов flutter.dev `material_ui` 1.11 и
   `cupertino_ui` 1.1. Пока импорты оставлены с `// ignore: deprecated_member_use`, а сгенерированные
