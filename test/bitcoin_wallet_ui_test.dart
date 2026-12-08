@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:blockchain_utils/blockchain_utils.dart'
+    show StringUtils, StringEncoding;
+
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -9,6 +13,7 @@ import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
@@ -98,6 +103,34 @@ Future<void> _confirmWithPin(WidgetTester tester, String result) async {
   await _tap(tester, find.text('Подтвердить'));
   expect(find.text(result), findsOneWidget);
   await _tap(tester, find.text('Продолжить'));
+}
+
+/// An unsigned PSBT, as a coordinator would build it, spending one 50 000
+/// sat coin of [account]: 30 000 sat away, 19 800 sat back, 200 sat fee.
+String _coordinatorPsbt(BitcoinAccount account) {
+  final builder = btc.PsbtBuilderV0.create();
+  final ours = account.segwitAddress;
+  builder.addInput(
+    btc.PsbtTransactionInput.witnessV0(
+      outIndex: 0,
+      txId: 'd' * 64,
+      amount: BigInt.from(50000),
+      scriptPubKey: ours.toScriptPubKey(),
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput(
+      amount: BigInt.from(30000),
+      address: btc.P2wpkhAddress.fromAddress(
+        address: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+        network: btc.BitcoinNetwork.testnet4,
+      ),
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput(amount: BigInt.from(19800), address: ours),
+  );
+  return StringUtils.decode(builder.toBytes(), encoding: StringEncoding.base64);
 }
 
 void main() {
@@ -207,6 +240,36 @@ void main() {
         findsNothing,
         reason: 'the testnet4 send stays with testnet4',
       );
+
+      // AirGap: a coordinator's PSBT for this address, reviewed, signed on
+      // the shared sheet, answered by QR and — every input being the
+      // wallet's — broadcast.
+      await _tap(tester, find.text('Bitcoin Mainnet'));
+      await _tap(tester, find.text('Bitcoin testnet4'));
+      final keys =
+          jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
+              as Map<String, dynamic>;
+      final account = BitcoinAccount(
+        chain: BitcoinChain.testnet4,
+        publicKeyHex: keys.values.single as String,
+      );
+      await _tap(tester, find.text('AirGap: подпись PSBT'));
+      expect(find.text('Данные для координатора'), findsOneWidget);
+      final psbt = _coordinatorPsbt(account);
+      await tester.enterText(find.byType(TextField).last, psbt);
+      await _tap(tester, find.text('Проверить перевод'));
+      expect(find.text('С вашего адреса: 0.0005 tBTC'), findsOneWidget);
+      expect(find.text('Комиссия: 0.000002 tBTC'), findsOneWidget);
+      expect(find.text('0.000198 tBTC · сдача на ваш адрес'), findsOneWidget);
+      await _tap(tester, find.text('Подписать'));
+      await _confirmWithPin(tester, 'PSBT подписан.');
+      expect(find.text('Покажите этот QR координатору.'), findsOneWidget);
+      final before = explorer.broadcasts.length;
+      await _tap(tester, find.text('Отправить в сеть'));
+      expect(explorer.broadcasts, hasLength(before + 1));
+      expect(explorer.broadcasts.last, startsWith('02000000000101'));
+      expect(find.text('Отправлено: ${explorer.txid}'), findsOneWidget);
+      await _tap(tester, find.byType(BackButton));
 
       // Leaving the page stops its confirmation polling.
       await tester.pumpWidget(const SizedBox.shrink());

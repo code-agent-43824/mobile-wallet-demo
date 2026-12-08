@@ -188,6 +188,12 @@ void main() {
     );
   });
 
+  test('describes the single address for watch-only coordinators', () {
+    // BIP-380's example and embit's checksum of the wallet's descriptor.
+    expect(debugDescriptorChecksum('raw(deadbeef)'), 'raw(deadbeef)#89f8spxm');
+    expect(bitcoinDescriptor(_account), 'wpkh($_publicKey)#hxmqgut4');
+  });
+
   group('QR', () {
     test('reads and writes the BCR-2020-006 ur:psbt vector', () {
       final read = BitcoinPsbtUr.decode(_bcrUr.toUpperCase());

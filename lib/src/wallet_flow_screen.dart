@@ -53,6 +53,8 @@ import 'bitcoin/bitcoin_explorer_client.dart';
 import 'bitcoin/bitcoin_key_access.dart';
 import 'bitcoin/bitcoin_local_data.dart';
 import 'bitcoin/bitcoin_network.dart';
+import 'bitcoin/bitcoin_psbt.dart';
+import 'bitcoin/bitcoin_psbt_ur.dart';
 import 'bitcoin/bitcoin_transfer.dart';
 import 'ton/ton_connect_service.dart';
 import 'ton/ton_network.dart';
@@ -84,6 +86,7 @@ part 'wallet_flow_screen_connections.dart';
 part 'wallet_flow_screen_confirm.dart';
 part 'wallet_flow_screen_ton.dart';
 part 'wallet_flow_screen_bitcoin.dart';
+part 'wallet_flow_screen_bitcoin_airgap.dart';
 part 'wallet_flow_screen_ton_requests.dart';
 part 'wallet_flow_screen_ton_connections.dart';
 
@@ -163,6 +166,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             controller: _controller,
             store: widget.store,
             client: widget.bitcoinClient,
+            scanner: widget.qrScanner,
           ),
         ),
       );

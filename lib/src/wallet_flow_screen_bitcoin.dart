@@ -10,11 +10,13 @@ class _BitcoinWalletPage extends StatefulWidget {
     required this.controller,
     required this.store,
     required this.client,
+    required this.scanner,
   });
 
   final WalletFlowController controller;
   final SecureKeyValueStore store;
   final BitcoinExplorerClient? client;
+  final QrScanner scanner;
 
   @override
   State<_BitcoinWalletPage> createState() => _BitcoinWalletPageState();
@@ -157,30 +159,17 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     }
   }
 
-  /// One operation with the wallet's key, on the shared confirmation sheet:
-  /// the phone's PIN, or a card's PIN and tap.
   Future<T?> _confirm<T>({
     required String reason,
     required String Function() successBody,
     required Future<T> Function(BitcoinKeyAccess access) use,
-  }) async {
-    T? result;
-    await _confirmOperation(
-      context,
-      controller: _controller,
-      reason: reason,
-      biometricsOffered: _controller.canUnlockWithBiometrics,
-      run: (pin, useBiometrics) async {
-        result = await _controller.runBitcoinOperation(
-          pin: pin,
-          useBiometrics: useBiometrics,
-          use: use,
-        );
-      },
-      successBody: successBody,
-    );
-    return result;
-  }
+  }) => _bitcoinConfirm(
+    context,
+    _controller,
+    reason: reason,
+    successBody: successBody,
+    use: use,
+  );
 
   Future<void> _enable() async {
     final wallet = _controller.summary?.address;
@@ -306,6 +295,21 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     } on Object {
       // The next tick asks again.
     }
+  }
+
+  Future<void> _openAirGap(BitcoinAccount account) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _BitcoinAirGapPage(
+          controller: _controller,
+          account: account,
+          client: _client,
+          scanner: widget.scanner,
+        ),
+      ),
+    );
+    // A PSBT broadcast there changes what this page shows.
+    if (mounted) await _refresh();
   }
 
   void _receive(BitcoinAccount account) {
@@ -450,6 +454,12 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: NocturneSpacing.x3),
+                          OutlinedButton.icon(
+                            onPressed: () => _openAirGap(account),
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: Text(l10n.btcAirGap),
+                          ),
                           if (pending != null) ...[
                             const SizedBox(height: NocturneSpacing.x4),
                             Text(l10n.btcTxPending),
@@ -514,6 +524,34 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
             ),
     );
   }
+}
+
+/// One operation with the wallet's Bitcoin key on the shared confirmation
+/// sheet — the phone's PIN, or a card's PIN and tap; null when cancelled or
+/// failed (the sheet shows why).
+Future<T?> _bitcoinConfirm<T>(
+  BuildContext context,
+  WalletFlowController controller, {
+  required String reason,
+  required String Function() successBody,
+  required Future<T> Function(BitcoinKeyAccess access) use,
+}) async {
+  T? result;
+  await _confirmOperation(
+    context,
+    controller: controller,
+    reason: reason,
+    biometricsOffered: controller.canUnlockWithBiometrics,
+    run: (pin, useBiometrics) async {
+      result = await controller.runBitcoinOperation(
+        pin: pin,
+        useBiometrics: useBiometrics,
+        use: use,
+      );
+    },
+    successBody: successBody,
+  );
+  return result;
 }
 
 String _btcChainLabel(AppLocalizations l10n, BitcoinChain chain) =>

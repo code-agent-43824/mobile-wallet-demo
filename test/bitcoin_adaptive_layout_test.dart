@@ -3,6 +3,11 @@
 // as in adaptive_layout_test.dart (docs/JOURNAL.md, 2026-11-25). A RenderFlex
 // overflow anywhere fails the test, so walking the screens is the check.
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
+import 'dart:convert';
+
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:blockchain_utils/blockchain_utils.dart'
+    show StringUtils, StringEncoding;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,8 +15,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
@@ -78,24 +85,68 @@ BitcoinExplorerClient _explorer() => BitcoinExplorerClient(
   }),
 );
 
+/// The screen's main list: the tallest scrollable in view (text rows such as
+/// SelectableText hold small scrollables of their own).
+Finder _mainList(WidgetTester tester) {
+  final lists = find.byType(Scrollable).evaluate().toList()
+    ..sort((a, b) => (b.size?.height ?? 0).compareTo(a.size?.height ?? 0));
+  // By element: the list's widget is rebuilt while it scrolls.
+  final list = lists.first;
+  return find.byElementPredicate((element) => identical(element, list));
+}
+
 Future<void> _tapShown(
   WidgetTester tester,
   Finder finder, {
   double scrollBy = 120,
 }) async {
   // A list builds only what is on screen; scroll it until the target is.
+  // Programmatically: a drag could land on a multi-line field and scroll
+  // that instead.
   if (finder.evaluate().isEmpty) {
-    await tester.scrollUntilVisible(
-      finder,
-      scrollBy,
-      scrollable: find.byType(Scrollable).last,
-    );
+    final position = tester.state<ScrollableState>(_mainList(tester)).position;
+    while (finder.evaluate().isEmpty) {
+      final next = (position.pixels + scrollBy).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (next == position.pixels) break;
+      position.jumpTo(next);
+      await tester.pumpAndSettle();
+    }
   }
   final target = finder.last;
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
   await tester.tap(target);
   await tester.pumpAndSettle();
+}
+
+/// A coordinator's unsigned PSBT spending one coin of [account].
+String _coordinatorPsbt(BitcoinAccount account) {
+  final builder = btc.PsbtBuilderV0.create();
+  final ours = account.segwitAddress;
+  builder.addInput(
+    btc.PsbtTransactionInput.witnessV0(
+      outIndex: 0,
+      txId: 'd' * 64,
+      amount: BigInt.from(50000),
+      scriptPubKey: ours.toScriptPubKey(),
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput(
+      amount: BigInt.from(30000),
+      scriptPubKey: btc.P2wpkhAddress.fromAddress(
+        address: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+        network: btc.BitcoinNetwork.testnet4,
+      ).toScriptPubKey(),
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput(amount: BigInt.from(19800), address: ours),
+  );
+  return StringUtils.decode(builder.toBytes(), encoding: StringEncoding.base64);
 }
 
 void main() {
@@ -110,9 +161,10 @@ void main() {
           _setPose(tester, size, padding);
           tester.platformDispatcher.textScaleFactorTestValue = textScale;
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final store = InMemorySecureKeyValueStore();
           await tester.pumpWidget(
             MobileWalletDemoApp(
-              store: InMemorySecureKeyValueStore(),
+              store: store,
               blockchainProvider: _Chain(),
               bitcoinClient: _explorer(),
               locale: const Locale('ru'),
@@ -187,6 +239,36 @@ void main() {
           }
           expect(warning, findsWidgets);
           await _tapShown(tester, find.text('Закрыть'));
+
+          // AirGap: the coordinator's data, then a PSBT's review.
+          await _tapShown(tester, find.text('AirGap: подпись PSBT'));
+          await _tapShown(tester, find.text('Данные для координатора'));
+          final keys =
+              jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
+                  as Map<String, dynamic>;
+          // The paste field sits below the opened data: scroll to it.
+          final pasteField = find.byType(TextField);
+          final airGapList = _mainList(tester);
+          await tester.scrollUntilVisible(
+            pasteField,
+            120,
+            scrollable: airGapList,
+          );
+          await tester.enterText(
+            pasteField.last,
+            _coordinatorPsbt(
+              BitcoinAccount(
+                chain: BitcoinChain.mainnet,
+                publicKeyHex: keys.values.single as String,
+              ),
+            ),
+          );
+          // Without a keyboard to close, the focused field would keep
+          // scrolling itself back into view.
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          await _tapShown(tester, find.text('Проверить перевод'));
+          await _tapShown(tester, find.text('Подписать'), scrollBy: 120);
           await tester.pumpWidget(const SizedBox.shrink());
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),
