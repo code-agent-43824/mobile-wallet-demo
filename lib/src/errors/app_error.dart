@@ -84,6 +84,7 @@ enum AppErrorCode {
   bitcoinPsbtMalformed,
   bitcoinPsbtNothingToSign,
   bitcoinPsbtSighashUnsupported,
+  bitcoinRequestInvalid,
   tonAccountUnavailable,
   tonJettonUnavailable,
   tonOtherNetwork,

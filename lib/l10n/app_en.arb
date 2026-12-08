@@ -996,6 +996,8 @@
   "@errBitcoinPsbtMalformed": {"placeholders": {"detail": {"type": "String"}}},
   "errBitcoinPsbtNothingToSign": "This PSBT spends nothing from the wallet's Bitcoin address; there is nothing to sign.",
   "errBitcoinPsbtSighashUnsupported": "The PSBT asks for a signature other than SIGHASH_ALL; the wallet does not sign those.",
+  "errBitcoinRequestInvalid": "The Bitcoin request cannot be carried out as asked ({detail}).",
+  "@errBitcoinRequestInvalid": {"placeholders": {"detail": {"type": "String"}}},
   "btcOpenWallet": "Bitcoin",
   "btcEnableBody": "The Bitcoin address comes from this wallet's Ethereum key. Confirm once to derive it.",
   "btcEnableAction": "Turn on Bitcoin",

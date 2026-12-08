@@ -96,6 +96,9 @@ String describeAppError(
     AppErrorCode.bitcoinPsbtNothingToSign => l10n.errBitcoinPsbtNothingToSign,
     AppErrorCode.bitcoinPsbtSighashUnsupported =>
       l10n.errBitcoinPsbtSighashUnsupported,
+    AppErrorCode.bitcoinRequestInvalid => l10n.errBitcoinRequestInvalid(
+      arg('detail'),
+    ),
     AppErrorCode.tonAccountUnavailable => l10n.errTonAccountUnavailable,
     AppErrorCode.tonJettonUnavailable => l10n.errTonJettonUnavailable,
     AppErrorCode.tonOtherNetwork => l10n.errTonOtherNetwork,

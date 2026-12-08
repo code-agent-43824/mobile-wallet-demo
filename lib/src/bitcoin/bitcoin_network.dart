@@ -31,6 +31,14 @@ enum BitcoinChain {
     BitcoinChain.mainnet => 'BTC',
   };
 
+  /// The CAIP-2 id WalletConnect `bip122` names the network by: the first 32
+  /// hex characters of its genesis block hash. CAIP-2 lists Mainnet but not
+  /// testnet4, so that one follows the rule (docs/JOURNAL.md 2026-12-08).
+  String get caipId => switch (this) {
+    BitcoinChain.testnet4 => 'bip122:00000000da84f2bafbbc53dee25a72ae',
+    BitcoinChain.mainnet => 'bip122:000000000019d6689c085ae165831e93',
+  };
+
   btc.BitcoinNetwork get network => switch (this) {
     BitcoinChain.testnet4 => btc.BitcoinNetwork.testnet4,
     BitcoinChain.mainnet => btc.BitcoinNetwork.mainnet,
@@ -52,6 +60,9 @@ class BitcoinAccount {
 
   /// `tb1q…` on testnet4, `bc1q…` on Mainnet.
   String get address => segwitAddress.toAddress(chain.network);
+
+  /// The CAIP-10 account WalletConnect sessions carry.
+  String get caipAccount => '${chain.caipId}:$address';
 }
 
 /// The output descriptor of [account]'s single address, with its BIP-380

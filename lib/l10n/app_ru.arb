@@ -485,6 +485,7 @@
   "errBitcoinPsbtMalformed": "Это не PSBT, который кошелёк может прочитать ({detail}).",
   "errBitcoinPsbtNothingToSign": "В этом PSBT нет монет с адреса Bitcoin кошелька — подписывать нечего.",
   "errBitcoinPsbtSighashUnsupported": "PSBT просит подпись не SIGHASH_ALL — кошелёк такие не подписывает.",
+  "errBitcoinRequestInvalid": "Запрос Bitcoin нельзя выполнить так, как он задан ({detail}).",
   "btcOpenWallet": "Bitcoin",
   "btcEnableBody": "Адрес Bitcoin получается из ключа Ethereum этого кошелька. Подтвердите один раз, чтобы его вычислить.",
   "btcEnableAction": "Включить Bitcoin",
