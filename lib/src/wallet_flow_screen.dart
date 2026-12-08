@@ -33,6 +33,7 @@ import 'errors/app_error.dart';
 import 'key_storage/backend_registry.dart';
 import 'key_storage/custody_backend.dart';
 import 'key_storage/key_storage_backend.dart';
+import 'key_storage/phone_bitcoin_keys.dart';
 import 'key_storage/phone_secure_vault.dart';
 import 'key_storage/phone_ton_vault.dart';
 import 'key_storage/rutoken_biometric_pin_store.dart';

@@ -693,6 +693,8 @@ class WalletFlowController extends ChangeNotifier {
     await _runBusy(_messages.busyDeletingWallet, () async {
       final address = (await _vault.getWalletSummary())?.address;
       await _vault.clear();
+      // Bitcoin comes from the same phrase, so its public keys go too.
+      await PhoneBitcoinKeys(store: _store).delete();
       if (address != null) {
         await SnapshotCache(_store).forget(address);
       }

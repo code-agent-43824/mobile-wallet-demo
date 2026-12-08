@@ -10,6 +10,8 @@ import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/blockchain/snapshot_cache.dart';
+import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_bitcoin_keys.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
@@ -55,6 +57,16 @@ void main() {
     await controller.completeBiometricChoice(false);
     final address = controller.summary!.address;
 
+    // Bitcoin keys come from the same phrase and must go with it.
+    await PhoneBitcoinKeys(store: store).remember(
+      WalletMaterial(
+        address: address,
+        mnemonic:
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+        privateKeyHex: '00',
+      ),
+    );
     final cache = SnapshotCache(store);
     for (final network in EvmNetwork.values) {
       await cache.write(_snapshot(network, address));
@@ -71,6 +83,7 @@ void main() {
     expect(controller.stage, WalletFlowStage.welcome);
     expect(controller.summary, isNull);
     expect(await store.read(PhoneSecureVault.storageKey), isNull);
+    expect(await store.read(PhoneBitcoinKeys.storageKey), isNull);
     for (final network in EvmNetwork.values) {
       expect(
         await cache.read(network: network, address: address),
