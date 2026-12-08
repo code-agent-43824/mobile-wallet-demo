@@ -9,6 +9,10 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
+## 2026-12-08 — Bitcoin testnet4: план и первые шаги — branch main — in progress
+- Plan: владелец поручил начать Bitcoin «тем же путём, что TON» и принял решения (`JOURNAL.md`): общая с Ethereum фраза, P2WPKH, testnet4, один адрес. Шаги — в `PLAN.md`: ключ → адаптер testnet4 → интерфейс → проверка → Рутокен. Каждый шаг — свои коммиты с тестами.
+- Next / open: ключ из общей фразы.
+
 ## 2026-12-08 — Обновление инструментов и зависимостей — branch main — in progress
 - Plan: владелец поручил «поднять то, что нужно», затем начать Bitcoin. Flutter stable — 3.50.2 (Dart 3.14.2); его шаблон Android — Gradle 9.5.0, AGP 9.3.1, Kotlin 2.4.20 (у нас 9.3.1, 9.1.1, 2.4.0). `flutter pub upgrade` в пределах ограничений меняет только `pubspec.lock` (24 пакета, в т. ч. Reown 1.5.2, mobile_scanner 7.5.0, flutter_secure_storage 10.3.4); analyze и 376 тестов зелёные на 3.50.2. Шаги: lock → Android → CI.
 - Next / open: коммиты, сборка Android в CI.
