@@ -229,21 +229,23 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       reason: l10n.btcSignReason,
       successBody: () => l10n.btcSent,
     );
-    if (txid != null) await _sent(BitcoinPendingSend(txid: txid, plan: plan));
+    if (txid != null) {
+      await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
+    }
   }
 
   /// Replaces the waiting send with the same coins at the next-block rate,
   /// at least 1 sat/vB above the old one.
   Future<void> _bump() async {
-    final pending = _pending;
-    if (pending == null) return;
+    final sent = _pending?.plan;
+    if (sent == null) return;
     final l10n = AppLocalizations.of(context);
     try {
-      final options = await _client.feeOptions(pending.plan.account.chain);
-      final rate = options.fast > pending.plan.feeRate + 1
+      final options = await _client.feeOptions(sent.account.chain);
+      final rate = options.fast > sent.feeRate + 1
           ? options.fast
-          : pending.plan.feeRate + 1;
-      final plan = BitcoinTransferBuilder.bump(pending.plan, rate);
+          : sent.feeRate + 1;
+      final plan = BitcoinTransferBuilder.bump(sent, rate);
       if (!mounted) return;
       final txid = await _signAndSend(
         plan,
@@ -255,7 +257,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         successBody: () => l10n.btcBumped,
       );
       if (txid != null) {
-        await _sent(BitcoinPendingSend(txid: txid, plan: plan));
+        await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
       }
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
@@ -283,14 +285,14 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     if (pending == null) return;
     try {
       final confirmed = await _client.isConfirmed(
-        pending.plan.account.chain,
+        pending.account.chain,
         pending.txid,
       );
       if (confirmed != true || !mounted || !identical(_pending, pending)) {
         return;
       }
       _poll?.cancel();
-      await _local.clearPending(pending.plan.account);
+      await _local.clearPending(pending.account);
       if (!mounted) return;
       setState(() {
         _pending = null;
@@ -310,11 +312,18 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
           account: account,
           client: _client,
           scanner: widget.scanner,
+          onSent: _sentElsewhere,
         ),
       ),
     );
     // A PSBT broadcast there changes what this page shows.
     if (mounted) await _refresh();
+  }
+
+  /// A send made on a page opened from here (AirGap, WalletConnect) waits
+  /// here like the page's own, unless the network has been switched since.
+  Future<void> _sentElsewhere(BitcoinPendingSend send) async {
+    if (mounted && identical(_account, send.account)) await _sent(send);
   }
 
   Future<void> _openConnections(
@@ -329,11 +338,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
           client: _client,
           scanner: widget.scanner,
           walletConnect: walletConnect,
-          onSent: (send) async {
-            if (mounted && identical(_account, send.plan.account)) {
-              await _sent(send);
-            }
-          },
+          onSent: _sentElsewhere,
         ),
       ),
     );
@@ -506,7 +511,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                               pending.txid,
                               style: theme.textTheme.bodySmall,
                             ),
-                            if (pending.plan.change > BigInt.zero)
+                            if (pending.plan case final plan?
+                                when plan.change > BigInt.zero)
                               Align(
                                 alignment: AlignmentDirectional.centerStart,
                                 child: TextButton.icon(

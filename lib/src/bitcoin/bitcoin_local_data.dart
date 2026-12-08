@@ -3,15 +3,31 @@ import 'dart:convert';
 import '../key_storage/secure_key_value_store.dart';
 import 'bitcoin_explorer_client.dart';
 import 'bitcoin_network.dart';
+import 'bitcoin_psbt.dart';
 import 'bitcoin_transfer.dart';
 
 /// A send that waits for a block: tracked across restarts, and the plan a
 /// replacement starts from.
 class BitcoinPendingSend {
-  const BitcoinPendingSend({required this.txid, required this.plan});
+  const BitcoinPendingSend({
+    required this.txid,
+    required this.account,
+    this.plan,
+  });
+
+  /// The wallet's own send, which it can always replace.
+  BitcoinPendingSend.planned({
+    required this.txid,
+    required BitcoinTransferPlan plan,
+  }) : account = plan.account,
+       plan = plan;
 
   final String txid;
-  final BitcoinTransferPlan plan;
+  final BitcoinAccount account;
+
+  /// Null for a PSBT the wallet signed but cannot rebuild
+  /// ([BitcoinPsbtReview.replaceablePlan]): tracked, never replaced.
+  final BitcoinTransferPlan? plan;
 }
 
 /// What the Bitcoin page keeps for one address between visits: the last
@@ -88,21 +104,25 @@ final class BitcoinLocalData {
     }
   }
 
+  /// Without a plan only the txid is kept; a record with a plan reads as
+  /// before, so a send saved by an earlier version stays replaceable.
   Future<void> savePending(BitcoinPendingSend send) {
     final plan = send.plan;
     return _store.write(
-      _pendingKey(plan.account),
+      _pendingKey(send.account),
       jsonEncode(<String, Object>{
         'txid': send.txid,
-        'recipient': plan.recipient,
-        'amount': '${plan.amount}',
-        'fee': '${plan.fee}',
-        'change': '${plan.change}',
-        'feeRate': plan.feeRate,
-        'inputs': [
-          for (final coin in plan.inputs)
-            {'txid': coin.txid, 'vout': coin.vout, 'value': '${coin.value}'},
-        ],
+        if (plan != null) ...{
+          'recipient': plan.recipient,
+          'amount': '${plan.amount}',
+          'fee': '${plan.fee}',
+          'change': '${plan.change}',
+          'feeRate': plan.feeRate,
+          'inputs': [
+            for (final coin in plan.inputs)
+              {'txid': coin.txid, 'vout': coin.vout, 'value': '${coin.value}'},
+          ],
+        },
       }),
     );
   }
@@ -114,18 +134,21 @@ final class BitcoinLocalData {
       final data = jsonDecode(raw) as Map<String, dynamic>;
       return BitcoinPendingSend(
         txid: data['txid'] as String,
-        plan: BitcoinTransferPlan(
-          account: account,
-          recipient: data['recipient'] as String,
-          amount: BigInt.parse(data['amount'] as String),
-          fee: BigInt.parse(data['fee'] as String),
-          change: BigInt.parse(data['change'] as String),
-          feeRate: (data['feeRate'] as num).toDouble(),
-          inputs: [
-            for (final coin in data['inputs'] as List<dynamic>)
-              _utxo({...coin as Map<String, dynamic>, 'confirmed': true}),
-          ],
-        ),
+        account: account,
+        plan: data['recipient'] == null
+            ? null
+            : BitcoinTransferPlan(
+                account: account,
+                recipient: data['recipient'] as String,
+                amount: BigInt.parse(data['amount'] as String),
+                fee: BigInt.parse(data['fee'] as String),
+                change: BigInt.parse(data['change'] as String),
+                feeRate: (data['feeRate'] as num).toDouble(),
+                inputs: [
+                  for (final coin in data['inputs'] as List<dynamic>)
+                    _utxo({...coin as Map<String, dynamic>, 'confirmed': true}),
+                ],
+              ),
       );
     } on Object {
       return null;

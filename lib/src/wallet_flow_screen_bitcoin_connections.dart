@@ -261,6 +261,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
     final l10n = AppLocalizations.of(context);
     final client = widget.client;
     final chain = _account.chain;
+    // What the sheet broadcast, for the Bitcoin page to wait on.
+    BitcoinPendingSend? sent;
     final (
       String reason,
       String Function() done,
@@ -279,6 +281,11 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
           if (!psbt.broadcast) return {'psbt': signed};
           final transaction = BitcoinPsbt.finalize(signed);
           final txid = await client.broadcast(chain, transaction.rawHex);
+          sent = BitcoinPendingSend(
+            txid: txid,
+            account: _account,
+            plan: psbt.review.replaceablePlan(vsize: transaction.vsize),
+          );
           return {'psbt': signed, 'txid': txid};
         },
       ),
@@ -292,6 +299,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
             access.signer(),
           );
           final txid = await client.broadcast(chain, signed.rawHex);
+          sent = BitcoinPendingSend.planned(txid: txid, plan: plan);
           return {'txid': txid};
         },
       ),
@@ -310,10 +318,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
         await _wc.respondResult(request: review.request, result: result);
       }
       if (mounted) setState(() => _review = null);
-      if (result case {'txid': final String txid}) {
-        if (review.plan case final BitcoinTransferPlan plan) {
-          await widget.onSent(BitcoinPendingSend(txid: txid, plan: plan));
-        }
+      if (sent case final BitcoinPendingSend send) {
+        await widget.onSent(send);
         await _wc.announceBitcoinAddresses(
           topic: review.session.topic,
           chainId: chain.caipId,

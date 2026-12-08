@@ -5,6 +5,7 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_psbt.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_psbt_ur.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/qr/ur_qr.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
@@ -109,6 +110,17 @@ final _account = BitcoinAccount(
   publicKeyHex: _publicKey,
 );
 
+/// [bytes] with the one occurrence of hex [from] changed to [to].
+List<int> _replaceOnce(List<int> bytes, String from, String to) {
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  expect(from.allMatches(hex), hasLength(1));
+  final changed = hex.replaceFirst(from, to);
+  return [
+    for (var i = 0; i < changed.length; i += 2)
+      int.parse(changed.substring(i, i + 2), radix: 16),
+  ];
+}
+
 Matcher _failsWith(AppErrorCode code) =>
     throwsA(isA<TransactionFailure>().having((f) => f.errorCode, 'code', code));
 
@@ -158,6 +170,48 @@ void main() {
     final finalTx = BitcoinPsbt.finalize(signed);
     expect(finalTx.rawHex, _soloRaw);
     expect(finalTx.txid, _soloTxid);
+  });
+
+  test('a PSBT the wallet can rebuild waits as a replaceable send', () async {
+    final review = BitcoinPsbt.read(_soloUnsigned, _account);
+    expect(review.signalsReplacement, isTrue);
+    final signed = await BitcoinPsbt.sign(
+      review,
+      privateKeySigner(_privateKey),
+    );
+    final finalTx = BitcoinPsbt.finalize(signed);
+    expect(finalTx.vsize, 141);
+    final plan = review.replaceablePlan(vsize: finalTx.vsize)!;
+    expect(plan.account, same(_account));
+    expect(plan.recipient, _theirs);
+    expect(plan.amount, BigInt.from(30000));
+    expect(plan.change, BigInt.from(19800));
+    expect(plan.fee, BigInt.from(200));
+    expect(plan.feeRate, closeTo(200 / 141, 1e-9));
+    expect(
+      plan.inputs.map((coin) => (coin.txid, coin.vout, coin.value.toInt())),
+      [(review.inputs.single.txid, 0, 50000)],
+    );
+    // The replacement: same coin and payee, the fee taken from the change.
+    final bump = BitcoinTransferBuilder.bump(plan, 5);
+    expect(bump.amount, plan.amount);
+    expect(bump.fee > plan.fee, isTrue);
+    expect(bump.change, plan.change - (bump.fee - plan.fee));
+  });
+
+  test('a PSBT the wallet cannot rebuild is tracked only', () {
+    // Someone else's input: the wallet cannot spend it again.
+    expect(
+      BitcoinPsbt.read(_mixedUnsigned, _account).replaceablePlan(vsize: 208),
+      isNull,
+    );
+    // No replace-by-fee signal: nodes may refuse a replacement.
+    final unsigned = base64Encode(
+      _replaceOnce(base64Decode(_soloUnsigned), 'fdffffff', 'ffffffff'),
+    );
+    final noSignal = BitcoinPsbt.read(unsigned, _account);
+    expect(noSignal.signalsReplacement, isFalse);
+    expect(noSignal.replaceablePlan(vsize: 141), isNull);
   });
 
   test('refuses what the wallet does not sign', () {

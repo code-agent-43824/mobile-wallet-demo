@@ -106,7 +106,8 @@ Future<void> _confirmWithPin(WidgetTester tester, String result) async {
 }
 
 /// An unsigned PSBT, as a coordinator would build it, spending one 50 000
-/// sat coin of [account]: 30 000 sat away, 19 800 sat back, 200 sat fee.
+/// sat coin of [account]: 30 000 sat away, 19 800 sat back, 200 sat fee,
+/// replaceable (BIP125).
 String _coordinatorPsbt(BitcoinAccount account) {
   final builder = btc.PsbtBuilderV0.create();
   final ours = account.segwitAddress;
@@ -114,6 +115,7 @@ String _coordinatorPsbt(BitcoinAccount account) {
     btc.PsbtTransactionInput.witnessV0(
       outIndex: 0,
       txId: 'd' * 64,
+      sequence: btc.BitcoinOpCodeConst.replaceByFeeSequence,
       amount: BigInt.from(50000),
       scriptPubKey: ours.toScriptPubKey(),
     ),
@@ -270,6 +272,26 @@ void main() {
       expect(explorer.broadcasts.last, startsWith('02000000000101'));
       expect(find.text('Отправлено: ${explorer.txid}'), findsOneWidget);
       await _tap(tester, find.byType(BackButton));
+
+      // It waits on the page in place of the earlier send, and the wallet
+      // can rebuild it: one payee, change back, the RBF signal.
+      final waiting =
+          jsonDecode(
+                (await store.read(
+                  'wallet.bitcoin.pending.v1.testnet4.${account.address}',
+                ))!,
+              )
+              as Map<String, dynamic>;
+      expect(
+        waiting['recipient'],
+        'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+      );
+      expect((waiting['inputs'] as List).single['txid'], 'd' * 64);
+      expect(
+        find.text('Последний перевод ждёт подтверждения.'),
+        findsOneWidget,
+      );
+      expect(find.text('Ускорить'), findsOneWidget);
 
       // Leaving the page stops its confirmation polling.
       await tester.pumpWidget(const SizedBox.shrink());

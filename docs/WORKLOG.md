@@ -11,8 +11,8 @@ Entry template:
 ```
 ## 2026-12-08 — Bitcoin и TON вровень с ETH: PSBT в «ожидающих», запросы во «Связях» — branch main — in progress
 - Plan: владелец выбрал два пробела из сверки Bitcoin с ETH и TON (`PLAN.md`). (1) Отправленный кошельком PSBT (AirGap и `signPsbt` с `broadcast`) не попадал в «ожидающие»: нет отслеживания и «Ускорить». `BitcoinPendingSend` получает счёт и необязательный план; план из PSBT строится, только когда замена собирается тем же `BitcoinTransferBuilder.bump` (свои входы, один получатель, одна сдача, сигнал RBF). (2) Запросы TON и Bitcoin видны только на странице своей сети; у ETH они копятся во вкладке «Связи». Контроллер считает ждущие запросы всех трёх каналов, вкладка «Связи» показывает значок, во «Связях» — блок TON/Bitcoin с переходом.
-- Done: —
-- Next / open: код и тесты по шагам.
+- Done: (1) отправленный PSBT ждёт на странице Bitcoin: `BitcoinPendingSend` — счёт и необязательный план; план из PSBT (`replaceablePlan`) — когда замену соберёт `BitcoinTransferBuilder.bump`; AirGap и WalletConnect отдают отправку странице через `onSent`. Размер транзакции считается по BIP141 сам: `getVSize` у `bitcoin_base` занижает на 1 vB (`JOURNAL.md`).
+- Next / open: (2) запросы TON и Bitcoin во «Связях».
 
 ## 2026-12-08 — Bitcoin Mainnet, AirGap (PSBT), WalletConnect — branch main — done
 - Plan: владелец поручил добавить Mainnet, AirGap и WalletConnect для Bitcoin в порядке Mainnet → PSBT → `bip122` (`PLAN.md`). В `bitcoin_base` 8.0.0 есть разбор и асинхронная подпись PSBT — подпись карты подключается через свой подписант. Форматы экспорта и спецификация Reown проверяются по первоисточникам до кода. Каждый шаг — свои коммиты с тестами.

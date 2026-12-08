@@ -267,6 +267,36 @@ void main() {
     expect(explorer.broadcasts.single, startsWith('02000000000101'));
     expect(kit.events, hasLength(2), reason: 'addresses announced again');
 
+    // A PSBT the dApp asks to broadcast: sent, and waiting on the Bitcoin
+    // page in place of the transfer; with no RBF signal it is never bumped.
+    final broadcast = kit.ask('signPsbt', {
+      'account': account.address,
+      'psbt': _dappPsbt(account),
+      'signInputs': [
+        {'address': account.address, 'index': 0},
+      ],
+      'broadcast': true,
+    });
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Подпись PSBT'));
+    expect(
+      find.text('После подписи перевод сразу уйдёт в сеть.'),
+      findsOneWidget,
+    );
+    await _tap(tester, find.text('Подписать и отправить'));
+    await _confirmWithPin(tester, 'Перевод отправлен.');
+    expect((kit.answer(broadcast).result as Map)['txid'], explorer.txid);
+    expect(explorer.broadcasts, hasLength(2));
+    expect(kit.events, hasLength(3));
+    expect(
+      jsonDecode(
+        (await store.read(
+          'wallet.bitcoin.pending.v1.testnet4.${account.address}',
+        ))!,
+      ),
+      {'txid': explorer.txid},
+    );
+
     // Refused before review, and rejected by the user.
     final bip322 = kit.ask('signMessage', {
       'account': account.address,
@@ -292,9 +322,10 @@ void main() {
     expect(kit.open, isEmpty);
     expect(find.text('Подключений и запросов нет.'), findsOneWidget);
 
-    // The dApp's transfer is tracked on the Bitcoin page like its own.
+    // The dApp's last send is tracked on the Bitcoin page like its own.
     await _tap(tester, find.byType(BackButton));
     expect(find.text('Последний перевод ждёт подтверждения.'), findsOneWidget);
+    expect(find.text('Ускорить'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await service.dispose();
   });

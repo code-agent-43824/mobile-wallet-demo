@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart';
 
 import '../errors/app_error.dart';
 import '../transactions/transaction_service.dart';
+import 'bitcoin_explorer_client.dart';
 import 'bitcoin_network.dart';
 import 'bitcoin_transfer.dart';
 
@@ -58,12 +61,16 @@ class BitcoinPsbtReview {
     required this.account,
     required this.inputs,
     required this.outputs,
+    required this.signalsReplacement,
     required btc.PsbtBuilder builder,
   }) : _builder = builder;
 
   final BitcoinAccount account;
   final List<BitcoinPsbtInput> inputs;
   final List<BitcoinPsbtOutput> outputs;
+
+  /// Some input's sequence is below 0xfffffffe: replace-by-fee (BIP125).
+  final bool signalsReplacement;
   final btc.PsbtBuilder _builder;
 
   /// What the wallet's own inputs put in.
@@ -89,6 +96,44 @@ class BitcoinPsbtReview {
 
   /// Every input is the wallet's: once signed, the transaction is complete.
   bool get onlyOurs => inputs.every((input) => input.ours);
+
+  /// This PSBT's send as the plan a replacement starts from
+  /// ([BitcoinTransferBuilder.bump]), with [vsize] of the signed transaction
+  /// for its fee rate. Only when the wallet can rebuild it: every input its
+  /// own, one payee with an address, at most one output back to the wallet
+  /// (the bump takes its fee from there) and the replace-by-fee signal.
+  /// Null otherwise.
+  BitcoinTransferPlan? replaceablePlan({required int vsize}) {
+    final fee = this.fee;
+    final payees = outputs.where((output) => !output.ours).toList();
+    final back = outputs.where((output) => output.ours).toList();
+    if (!onlyOurs ||
+        !signalsReplacement ||
+        fee == null ||
+        payees.length != 1 ||
+        back.length > 1) {
+      return null;
+    }
+    final recipient = payees.single.address;
+    if (recipient == null) return null;
+    return BitcoinTransferPlan(
+      account: account,
+      recipient: recipient,
+      amount: payees.single.amount,
+      fee: fee,
+      change: back.isEmpty ? BigInt.zero : back.single.amount,
+      feeRate: fee.toDouble() / vsize,
+      inputs: [
+        for (final input in inputs)
+          BitcoinUtxo(
+            txid: input.txid,
+            vout: input.vout,
+            value: input.amount!,
+            confirmed: true,
+          ),
+      ],
+    );
+  }
 }
 
 /// PSBT (BIP174) for the wallet's single P2WPKH address: read, sign the
@@ -189,6 +234,11 @@ abstract final class BitcoinPsbt {
       account: account,
       inputs: List.unmodifiable(inputs),
       outputs: List.unmodifiable(outputs),
+      signalsReplacement: txInputs.any(
+        (input) =>
+            IntUtils.fromBytes(input.sequence, byteOrder: Endian.little) <
+            0xfffffffe,
+      ),
       builder: builder,
     );
   }
@@ -229,12 +279,20 @@ abstract final class BitcoinPsbt {
   }
 
   /// Finalises a fully signed PSBT and returns the raw transaction, hex,
-  /// with its txid.
-  static ({String rawHex, String txid}) finalize(String base64) {
+  /// with its txid and virtual size.
+  static ({String rawHex, String txid, int vsize}) finalize(String base64) {
     try {
       final builder = btc.PsbtBuilder.fromBase64<btc.PsbtBuilder>(base64);
       final tx = builder.finalizeAll();
-      return (rawHex: tx.serialize(), txid: tx.txId());
+      // BIP141 weight: the stripped size counts four times, the segwit
+      // marker, flag and witnesses once. `getVSize` leaves out the marker
+      // and flag, one vbyte short of embit and Bitcoin Core.
+      final weight = tx.toBytes(allowWitness: false).length * 3 + tx.getSize();
+      return (
+        rawHex: tx.serialize(),
+        txid: tx.txId(),
+        vsize: (weight + 3) ~/ 4,
+      );
     } on Object catch (failure) {
       throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
         'detail': '$failure',

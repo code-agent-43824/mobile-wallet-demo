@@ -8,6 +8,7 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_local_data.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
@@ -157,6 +158,40 @@ void main() {
       ),
     );
     expect((await local.cachedState(account))!.fromCache, isTrue);
+
+    // A waiting send keeps its plan; one the wallet cannot rebuild (a PSBT
+    // with several payees) only its txid. A planned record is laid out as
+    // before, so a send saved by an earlier version stays replaceable.
+    final plan = BitcoinTransferPlan(
+      account: account,
+      recipient: account.address,
+      amount: BigInt.from(1000),
+      fee: BigInt.from(200),
+      change: BigInt.from(500),
+      feeRate: 1.5,
+      inputs: [
+        BitcoinUtxo(
+          txid: 'a' * 64,
+          vout: 1,
+          value: BigInt.from(1700),
+          confirmed: true,
+        ),
+      ],
+    );
+    await local.savePending(
+      BitcoinPendingSend.planned(txid: 'b' * 64, plan: plan),
+    );
+    final planned = (await local.pending(account))!;
+    expect(planned.txid, 'b' * 64);
+    expect(planned.account, same(account));
+    expect(planned.plan!.change, BigInt.from(500));
+    expect(planned.plan!.inputs.single.value, BigInt.from(1700));
+    await local.savePending(
+      BitcoinPendingSend(txid: 'c' * 64, account: account),
+    );
+    final tracked = (await local.pending(account))!;
+    expect(tracked.txid, 'c' * 64);
+    expect(tracked.plan, isNull);
 
     await keys.forget(walletAddress: _ethAddress);
     expect(await keys.read(walletAddress: _ethAddress), isNull);

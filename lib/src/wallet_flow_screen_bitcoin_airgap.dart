@@ -15,12 +15,16 @@ class _BitcoinAirGapPage extends StatefulWidget {
     required this.account,
     required this.client,
     required this.scanner,
+    required this.onSent,
   });
 
   final WalletFlowController controller;
   final BitcoinAccount account;
   final BitcoinExplorerClient client;
   final QrScanner scanner;
+
+  /// Hands a broadcast transaction to the Bitcoin page to wait for a block.
+  final Future<void> Function(BitcoinPendingSend send) onSent;
 
   @override
   State<_BitcoinAirGapPage> createState() => _BitcoinAirGapPageState();
@@ -81,7 +85,8 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
 
   Future<void> _broadcast() async {
     final signed = _signed;
-    if (signed == null || _busy) return;
+    final review = _review;
+    if (signed == null || review == null || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -93,6 +98,13 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
         transaction.rawHex,
       );
       if (mounted) setState(() => _sentTxid = txid);
+      await widget.onSent(
+        BitcoinPendingSend(
+          txid: txid,
+          account: _account,
+          plan: review.replaceablePlan(vsize: transaction.vsize),
+        ),
+      );
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
     } finally {
