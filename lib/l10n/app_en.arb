@@ -987,5 +987,6 @@
   "tonSignDataAction": "Sign data",
   "tonUnknownData": "This data could not be decoded. Review the content before signing.",
   "tonRejectRequest": "Decline request",
-  "tonDisconnect": "Disconnect"
+  "tonDisconnect": "Disconnect",
+  "errBitcoinApiUnavailable": "Bitcoin is temporarily unavailable. Try again."
 }

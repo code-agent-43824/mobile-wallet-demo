@@ -77,6 +77,7 @@ enum AppErrorCode {
   txNonceNegative,
   txSenderMismatch,
   tonApiUnavailable,
+  bitcoinApiUnavailable,
   tonAccountUnavailable,
   tonJettonUnavailable,
   tonOtherNetwork,

@@ -86,6 +86,7 @@ String describeAppError(
     AppErrorCode.txNonceNegative => l10n.errTxNonceNegative,
     AppErrorCode.txSenderMismatch => l10n.errTxSenderMismatch,
     AppErrorCode.tonApiUnavailable => l10n.errTonApiUnavailable,
+    AppErrorCode.bitcoinApiUnavailable => l10n.errBitcoinApiUnavailable,
     AppErrorCode.tonAccountUnavailable => l10n.errTonAccountUnavailable,
     AppErrorCode.tonJettonUnavailable => l10n.errTonJettonUnavailable,
     AppErrorCode.tonOtherNetwork => l10n.errTonOtherNetwork,

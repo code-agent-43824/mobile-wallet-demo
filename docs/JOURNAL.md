@@ -14,6 +14,9 @@
   уже есть). Поддерживает testnet4, P2WPKH, асинхронную внешнюю подпись (для карты) и PSBT.
 - Узлы (проверены запросом 2026-12-08): testnet4 — mempool.space и mempool.emzy.de; Mainnet — mempool.space и
   blockstream.info (у blockstream.info `testnet` — это testnet3).
+- Живое чтение клиентом (2026-12-08): адреса из вектора BIP84 в testnet4 и Mainnet — по 50 транзакций,
+  ставка 1 сат/vB, ответил mempool.space. Оценку комиссии в Mainnet mempool.space отдаёт с кодом 203, а
+  blockstream.info на частые запросы отвечает 429 — поэтому успешным считается любой код 2xx.
 
 ## 2026-11-30 — Фатальные маркеры в смоуке Android
 

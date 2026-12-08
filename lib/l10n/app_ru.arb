@@ -477,5 +477,6 @@
   "tonSignDataAction": "Подписать данные",
   "tonUnknownData": "Данные не расшифрованы. Проверьте содержимое перед подписью.",
   "tonRejectRequest": "Отклонить запрос",
-  "tonDisconnect": "Отключить"
+  "tonDisconnect": "Отключить",
+  "errBitcoinApiUnavailable": "Сеть Bitcoin временно недоступна. Повторите попытку."
 }
