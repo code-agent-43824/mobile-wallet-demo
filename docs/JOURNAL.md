@@ -1,5 +1,20 @@
 # Журнал решений
 
+## 2026-12-08 — WalletConnect `bip122`: цепочка testnet4 и формат `signMessage`
+
+- Вопрос: какие идентификаторы цепочек и какой формат подписи сообщения ждут dApp на WalletConnect `bip122`.
+- Что проверено: справочник Reown Bitcoin RPC (методы `getAccountAddresses`, `signMessage`, `signPsbt`,
+  `sendTransfer`, событие `bip122_addressesChanged`), CAIP-2/CAIP-10 для `bip122` и эталонный кошелёк Reown
+  (`web-examples`, `Bip122Lib.ts`, ветка main на 2026-12-08). CAIP-2 перечисляет только Mainnet и testnet3;
+  testnet4 нет ни там, ни у Reown. По правилу CAIP-2 (первые 32 hex хеша генезиса) получен идентификатор
+  testnet4; хеш генезиса взят живым запросом к mempool.space. Справочник говорит только «ecdsa или bip322,
+  hex без 0x»; эталонный кошелёк для `ecdsa` подписывает `bitcoinjs-message` с `segwitType: 'p2wpkh'` —
+  компактная подпись BIP-137 (65 байт, заголовок 39+recid) в hex.
+- Вывод: Mainnet и testnet4 — `BitcoinChain.caipId`; `ecdsa` — BIP-137 как у эталона, `bip322` кошелёк
+  отклоняет (не реализован). `sendTransfer` с `memo` отклоняется: справочник называет его hex, эталон кладёт
+  UTF-8 — формат не установлен. `signPsbt` возвращает подписанный, но не финализированный PSBT, кроме
+  `broadcast: true` (эталон финализирует всегда — справочник этого не требует).
+
 ## 2026-12-08 — Bitcoin AirGap: один адрес, без xpub для Sparrow
 
 - Гипотеза: наблюдающий кошелёк вроде Sparrow можно подключить к единственному адресу P2WPKH кошелька, отдав
