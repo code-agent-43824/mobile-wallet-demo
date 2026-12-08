@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.68.0] - 2026-12-08
+
 ### Added
 
 - Bitcoin testnet4 (пилот): адрес Native SegWit ключа Ethereum кошелька — на телефоне и на карте Рутокен.
