@@ -213,34 +213,9 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
   }
 
   List<Widget> _reviewStep(AppLocalizations l10n, BitcoinPsbtReview review) {
-    final symbol = _account.chain.symbol;
-    final fee = review.fee;
     return [
       _SectionTitle(l10n.transferReview),
-      Text(l10n.btcPsbtFromYou(_formatBtc(review.spent), symbol)),
-      if (!review.onlyOurs) ...[
-        const SizedBox(height: NocturneSpacing.x2),
-        _ErrorBanner(message: l10n.btcPsbtForeignInputs),
-      ],
-      const SizedBox(height: NocturneSpacing.x4),
-      for (final output in review.outputs) ...[
-        _SummaryTile(
-          label: output.ours
-              ? '${_formatBtc(output.amount)} $symbol · ${l10n.btcPsbtChangeMark}'
-              : '${_formatBtc(output.amount)} $symbol',
-          value: output.address ?? l10n.btcPsbtNoAddress,
-        ),
-        const SizedBox(height: NocturneSpacing.x2),
-      ],
-      Text(
-        fee == null
-            ? l10n.btcPsbtFeeUnknown
-            : l10n.btcPsbtFee(_formatBtc(fee), symbol),
-      ),
-      if (_account.chain == BitcoinChain.mainnet) ...[
-        const SizedBox(height: NocturneSpacing.x2),
-        _ErrorBanner(message: l10n.btcMainnetWarning),
-      ],
+      ..._btcPsbtSummary(l10n, review),
       const SizedBox(height: NocturneSpacing.x4),
       FilledButton(
         onPressed: _busy ? null : _sign,
@@ -289,4 +264,37 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
       TextButton(onPressed: _restart, child: Text(l10n.btcPsbtNew)),
     ];
   }
+}
+
+/// What a PSBT does to the wallet: what leaves its address, every output
+/// (change marked), the fee when it can be known, and the Mainnet warning.
+List<Widget> _btcPsbtSummary(AppLocalizations l10n, BitcoinPsbtReview review) {
+  final symbol = review.account.chain.symbol;
+  final fee = review.fee;
+  return [
+    Text(l10n.btcPsbtFromYou(_formatBtc(review.spent), symbol)),
+    if (!review.onlyOurs) ...[
+      const SizedBox(height: NocturneSpacing.x2),
+      _ErrorBanner(message: l10n.btcPsbtForeignInputs),
+    ],
+    const SizedBox(height: NocturneSpacing.x4),
+    for (final output in review.outputs) ...[
+      _SummaryTile(
+        label: output.ours
+            ? '${_formatBtc(output.amount)} $symbol · ${l10n.btcPsbtChangeMark}'
+            : '${_formatBtc(output.amount)} $symbol',
+        value: output.address ?? l10n.btcPsbtNoAddress,
+      ),
+      const SizedBox(height: NocturneSpacing.x2),
+    ],
+    Text(
+      fee == null
+          ? l10n.btcPsbtFeeUnknown
+          : l10n.btcPsbtFee(_formatBtc(fee), symbol),
+    ),
+    if (review.account.chain == BitcoinChain.mainnet) ...[
+      const SizedBox(height: NocturneSpacing.x2),
+      _ErrorBanner(message: l10n.btcMainnetWarning),
+    ],
+  ];
 }

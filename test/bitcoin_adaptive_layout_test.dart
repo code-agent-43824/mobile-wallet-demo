@@ -21,6 +21,9 @@ import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
+
+import 'fixtures/bitcoin_dapp_kit.dart';
 
 const List<(String, Size, EdgeInsets)> _duoPoses = [
   ('closed, portrait', Size(466, 678), EdgeInsets.only(right: 84, bottom: 34)),
@@ -100,6 +103,17 @@ Future<void> _tapShown(
   Finder finder, {
   double scrollBy = 120,
 }) async {
+  await _show(tester, finder, scrollBy: scrollBy);
+  await tester.tap(finder.last);
+  await tester.pumpAndSettle();
+}
+
+/// Scrolls [finder] into view; it must be reachable without overflow.
+Future<void> _show(
+  WidgetTester tester,
+  Finder finder, {
+  double scrollBy = 120,
+}) async {
   // A list builds only what is on screen; scroll it until the target is.
   // Programmatically: a drag could land on a multi-line field and scroll
   // that instead.
@@ -115,10 +129,7 @@ Future<void> _tapShown(
       await tester.pumpAndSettle();
     }
   }
-  final target = finder.last;
-  await tester.ensureVisible(target);
-  await tester.pumpAndSettle();
-  await tester.tap(target);
+  await tester.ensureVisible(finder.last);
   await tester.pumpAndSettle();
 }
 
@@ -162,11 +173,14 @@ void main() {
           tester.platformDispatcher.textScaleFactorTestValue = textScale;
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
           final store = InMemorySecureKeyValueStore();
+          final kit = BitcoinDappKit();
+          final relay = ReownWalletConnectService.withKit(kit, listen: true);
           await tester.pumpWidget(
             MobileWalletDemoApp(
               store: store,
               blockchainProvider: _Chain(),
               bitcoinClient: _explorer(),
+              walletConnectService: relay,
               locale: const Locale('ru'),
             ),
           );
@@ -268,8 +282,49 @@ void main() {
           FocusManager.instance.primaryFocus?.unfocus();
           await tester.pumpAndSettle();
           await _tapShown(tester, find.text('Проверить перевод'));
-          await _tapShown(tester, find.text('Подписать'), scrollBy: 120);
+          await _show(tester, find.text('Подписать'));
+          await _tapShown(tester, find.byType(BackButton));
+
+          // WalletConnect: pairing, the approval dialog, then a transfer's
+          // and a message's review and the PIN sheet over them.
+          final mainnet = BitcoinAccount(
+            chain: BitcoinChain.mainnet,
+            publicKeyHex: keys.values.single as String,
+          );
+          await _tapShown(tester, find.text('Подключения WalletConnect'));
+          await _show(tester, find.byType(TextField));
+          await tester.enterText(
+            find.byType(TextField),
+            'wc:pairing-topic@2?relay-protocol=irn&symKey=demo',
+          );
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          await _tapShown(tester, find.text('Подключить dApp'));
+          await _tapShown(tester, find.text('Bitcoin dApp'));
+          await _tapShown(tester, find.text('Подключить dApp'));
+          expect(find.text('Подключено'), findsOneWidget);
+          kit.ask('sendTransfer', {
+            'account': mainnet.address,
+            'recipientAddress': 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+            'amount': '40000',
+          }, chainId: BitcoinDappKit.mainnet);
+          await tester.pumpAndSettle();
+          await _tapShown(tester, find.text('Перевод по запросу dApp'));
+          await _show(tester, find.text('Подписать и отправить'));
+          await _tapShown(tester, find.text('Отмена'));
+          kit.ask('signMessage', {
+            'account': mainnet.address,
+            'message': 'Войти в Bitcoin dApp: ${'длинное сообщение ' * 12}',
+          }, chainId: BitcoinDappKit.mainnet);
+          await tester.pumpAndSettle();
+          await _tapShown(tester, find.text('Подпись сообщения'));
+          await _tapShown(tester, find.text('Подписать'));
+          expect(
+            find.byKey(const ValueKey<String>('pin-key-1')),
+            findsOneWidget,
+          );
           await tester.pumpWidget(const SizedBox.shrink());
+          await relay.dispose();
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       );

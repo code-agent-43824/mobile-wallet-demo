@@ -540,5 +540,19 @@
   "btcPsbtCopy": "Скопировать PSBT (base64)",
   "btcPsbtBroadcast": "Отправить в сеть",
   "btcPsbtSent": "Отправлено: {txid}",
-  "btcPsbtNew": "Новый PSBT"
+  "btcPsbtNew": "Новый PSBT",
+  "btcConnections": "Подключения WalletConnect",
+  "btcWcIntro": "Вставьте ссылку wc: из dApp или отсканируйте её QR. dApp получит адрес выбранной сети; каждую подпись вы подтверждаете отдельно.",
+  "btcWcLink": "Ссылка WalletConnect (wc:…)",
+  "btcWcApproveBody": "{peer} получит адрес и публичный ключ Bitcoin этой сети и сможет просить подписи.",
+  "btcWcConnected": "Подключено",
+  "btcWcNone": "Подключений и запросов нет.",
+  "btcWcMessage": "Подпись сообщения",
+  "btcWcPsbt": "Подпись PSBT",
+  "btcWcTransfer": "Перевод по запросу dApp",
+  "btcWcMessageReason": "Чтобы подписать сообщение, нужен ключ кошелька.",
+  "btcWcMessageSigned": "Сообщение подписано.",
+  "btcWcBroadcastNote": "После подписи перевод сразу уйдёт в сеть.",
+  "btcWcAmount": "Сумма: {amount} {symbol}",
+  "btcWcReject": "Отклонить"
 }

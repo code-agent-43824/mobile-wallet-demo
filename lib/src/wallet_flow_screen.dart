@@ -49,6 +49,7 @@ import 'ton/ton_account.dart';
 import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
 import 'bitcoin/bitcoin_chain_preference.dart';
+import 'bitcoin/bitcoin_dapp.dart';
 import 'bitcoin/bitcoin_explorer_client.dart';
 import 'bitcoin/bitcoin_key_access.dart';
 import 'bitcoin/bitcoin_local_data.dart';
@@ -87,6 +88,7 @@ part 'wallet_flow_screen_confirm.dart';
 part 'wallet_flow_screen_ton.dart';
 part 'wallet_flow_screen_bitcoin.dart';
 part 'wallet_flow_screen_bitcoin_airgap.dart';
+part 'wallet_flow_screen_bitcoin_connections.dart';
 part 'wallet_flow_screen_ton_requests.dart';
 part 'wallet_flow_screen_ton_connections.dart';
 
@@ -159,6 +161,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   Future<void> _openBitcoinWallet() async {
     if (!mounted || _bitcoinRouteOpen) return;
     _bitcoinRouteOpen = true;
+    final relay = widget.walletConnectService;
     try {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
@@ -167,6 +170,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             store: widget.store,
             client: widget.bitcoinClient,
             scanner: widget.qrScanner,
+            walletConnect: relay is BitcoinWalletConnectService ? relay : null,
           ),
         ),
       );

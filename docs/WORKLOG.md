@@ -9,8 +9,12 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
-## 2026-12-08 — Bitcoin Mainnet, AirGap (PSBT), WalletConnect — branch main — planned
+## 2026-12-08 — Bitcoin Mainnet, AirGap (PSBT), WalletConnect — branch main — done
 - Plan: владелец поручил добавить Mainnet, AirGap и WalletConnect для Bitcoin в порядке Mainnet → PSBT → `bip122` (`PLAN.md`). В `bitcoin_base` 8.0.0 есть разбор и асинхронная подпись PSBT — подпись карты подключается через свой подписант. Форматы экспорта и спецификация Reown проверяются по первоисточникам до кода. Каждый шаг — свои коммиты с тестами.
+- Done: `5e8db5c` — Mainnet рядом с testnet4, выбор сети запоминается. `bcb458a` + `d6dd986` — AirGap: PSBT из QR/файла/base64, подпись только своих входов, ответ тем же типом UR, отправка в сеть; данные для координатора с дескриптором `wpkh(…)#…` (владелец выбрал один адрес без xpub, `JOURNAL.md`). `7577eb4` — кодек `bip122` (`getAccountAddresses`, `signMessage` BIP-137, `signPsbt`, `sendTransfer`); `9170c43` — каналы `ton`/`bip122` в сервисе Reown; страница «Подключения WalletConnect» с проверкой и общим листом подтверждения. Тесты: PSBT и подпись сверены с embit, подпись сообщения — с `bitcoinjs-message`, поток страницы, раскладка Duo во всех позах при ×1 и ×2.
+- Живьём: PSBT от embit для Кошелька 1 подписан кодом приложения, финализирован в ту же транзакцию, что у embit, и отправлен в testnet4 (`f269e969…e9bd`).
+- Не проверено: живой dApp через relay WalletConnect (на Linux его нет), камера, Рутокен на устройстве, интерфейс на устройствах; Mainnet только читался.
+- Next / open: проверки владельца на устройствах; релиз — по слову владельца.
 
 ## 2026-12-08 — Bitcoin: ключ Ethereum, Рутокен, кэш, Duo и мелочи — branch main — done
 - Plan: владелец поручил доделать кэш, раскладку на Duo и Рутокен с тем же ключом, что у Ethereum, и «мелочи»; затем — тот же путь `m/44'/60'/0'/0/0` и на телефоне вместо BIP84 (`JOURNAL.md`).

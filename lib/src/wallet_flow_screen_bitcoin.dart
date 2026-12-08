@@ -11,12 +11,17 @@ class _BitcoinWalletPage extends StatefulWidget {
     required this.store,
     required this.client,
     required this.scanner,
+    required this.walletConnect,
   });
 
   final WalletFlowController controller;
   final SecureKeyValueStore store;
   final BitcoinExplorerClient? client;
   final QrScanner scanner;
+
+  /// WalletConnect `bip122`; null where the app has no relay (desktop, or
+  /// no project id).
+  final BitcoinWalletConnectService? walletConnect;
 
   @override
   State<_BitcoinWalletPage> createState() => _BitcoinWalletPageState();
@@ -312,6 +317,30 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     if (mounted) await _refresh();
   }
 
+  Future<void> _openConnections(
+    BitcoinAccount account,
+    BitcoinWalletConnectService walletConnect,
+  ) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _BitcoinConnectionsPage(
+          controller: _controller,
+          account: account,
+          client: _client,
+          scanner: widget.scanner,
+          walletConnect: walletConnect,
+          onSent: (send) async {
+            if (mounted && identical(_account, send.plan.account)) {
+              await _sent(send);
+            }
+          },
+        ),
+      ),
+    );
+    // A signed PSBT may have been broadcast there.
+    if (mounted) await _refresh();
+  }
+
   void _receive(BitcoinAccount account) {
     final l10n = AppLocalizations.of(context);
     _tonShowSheet(
@@ -460,6 +489,16 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                             icon: const Icon(Icons.qr_code_scanner),
                             label: Text(l10n.btcAirGap),
                           ),
+                          if (widget.walletConnect
+                              case final BitcoinWalletConnectService wc
+                              when wc.isAvailable) ...[
+                            const SizedBox(height: NocturneSpacing.x3),
+                            OutlinedButton.icon(
+                              onPressed: () => _openConnections(account, wc),
+                              icon: const Icon(Icons.link),
+                              label: Text(l10n.btcConnections),
+                            ),
+                          ],
                           if (pending != null) ...[
                             const SizedBox(height: NocturneSpacing.x4),
                             Text(l10n.btcTxPending),

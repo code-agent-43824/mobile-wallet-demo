@@ -1061,5 +1061,21 @@
   "btcPsbtBroadcast": "Broadcast",
   "btcPsbtSent": "Sent: {txid}",
   "@btcPsbtSent": {"placeholders": {"txid": {"type": "String"}}},
-  "btcPsbtNew": "New PSBT"
+  "btcPsbtNew": "New PSBT",
+  "btcConnections": "WalletConnect connections",
+  "btcWcIntro": "Paste a wc: link from a dApp or scan its QR. The dApp gets the selected network's address; you confirm every signature separately.",
+  "btcWcLink": "WalletConnect link (wc:…)",
+  "btcWcApproveBody": "{peer} will get this network's Bitcoin address and public key and may ask for signatures.",
+  "@btcWcApproveBody": {"placeholders": {"peer": {"type": "String"}}},
+  "btcWcConnected": "Connected",
+  "btcWcNone": "No connections or requests.",
+  "btcWcMessage": "Sign a message",
+  "btcWcPsbt": "Sign a PSBT",
+  "btcWcTransfer": "Transfer asked by a dApp",
+  "btcWcMessageReason": "To sign the message the wallet's key is needed.",
+  "btcWcMessageSigned": "Message signed.",
+  "btcWcBroadcastNote": "Once signed, the transfer is broadcast at once.",
+  "btcWcAmount": "Amount: {amount} {symbol}",
+  "@btcWcAmount": {"placeholders": {"amount": {"type": "String"}, "symbol": {"type": "String"}}},
+  "btcWcReject": "Reject"
 }
