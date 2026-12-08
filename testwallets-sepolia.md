@@ -30,11 +30,14 @@ drill share usage priority wire clever army hard dentist client infant avoid
 
 ## Bitcoin testnet4
 
-Адрес Native SegWit из той же фразы, что кошелёк выше (`m/84'/1'/0'/0/0`, решение владельца 2026-12-08).
-Приложение показывает его после импорта фразы и «Включить Bitcoin» на странице «Bitcoin (testnet4)».
+Адрес Native SegWit (P2WPKH) ключа Ethereum кошелька — `m/44'/60'/0'/0/0`, как на карте (решение владельца
+2026-12-08). Приложение показывает его после «Включить Bitcoin» на странице «Bitcoin (testnet4)».
 Адреса сверены с embit.
 
 | Тестовый кошелёк | Адрес testnet4 |
 | --- | --- |
-| Кошелёк 1 | `tb1qpq6f2cns7dfwn6czya7qdtjz5c05jl02fyzlpz` |
-| Кошелёк 2 | `tb1qg3gxl29g2jnvy5kkh92wqr3rukhrpnlqtdvkp2` |
+| Кошелёк 1 | `tb1qyzydvc3f5jywqk2carsw43zcn66ka8sl30u3u6` |
+| Кошелёк 2 | `tb1qxxhs9s4v8sr43kyj326fu8tj0vt0g53c7da6f7` |
+
+Прежние адреса BIP84 (`tb1qpq6f2…fyzlpz`, `tb1qg3gxl…dvkp2`) приложение больше не использует; монеты с них
+перенесены 2026-12-08.

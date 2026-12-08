@@ -1,10 +1,13 @@
+import 'package:bip32/bip32.dart' as bip32;
+import 'package:bip39/bip39.dart' as bip39;
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
-import 'package:mobile_wallet_demo/src/key_storage/phone_bitcoin_keys.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
 const _mnemonic =
@@ -14,11 +17,19 @@ const _mnemonic =
 /// BIP173's test address, valid on every test network.
 const _recipient = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
 
+/// The key of the signed fixture below: [_mnemonic] at m/84'/1'/0'/0/0, as
+/// the pilot first derived it. The fixture checks signing, whatever the path
+/// a wallet's key comes from.
+final String _privateKey = hex.encode(
+  bip32.BIP32
+      .fromSeed(bip39.mnemonicToSeed(_mnemonic))
+      .derivePath("m/84'/1'/0'/0/0")
+      .privateKey!,
+);
+
 final _account = BitcoinAccount(
   chain: BitcoinChain.testnet4,
-  publicKeyHex: hex.encode(
-    PhoneBitcoinKeys.derive(_mnemonic, BitcoinChain.testnet4).publicKey,
-  ),
+  publicKeyHex: btc.ECPrivate.fromHex(_privateKey).getPublic().toHex(),
 );
 
 BitcoinUtxo _coin(String fill, int sats, {bool confirmed = true}) =>
@@ -46,7 +57,7 @@ void main() {
 
     final signed = await BitcoinTransferBuilder.sign(
       plan,
-      PhoneBitcoinKeys.signer(_mnemonic, BitcoinChain.testnet4),
+      privateKeySigner(_privateKey),
     );
     // RFC 6979 signatures are deterministic. These bytes were checked with
     // embit (docs/JOURNAL.md 2026-12-08): version 2, sequence 0xfffffffd
@@ -127,4 +138,53 @@ void main() {
       _fails(AppErrorCode.bitcoinInsufficientFunds),
     );
   });
+
+  test('sends everything confirmed, less the fee, with no change', () {
+    final plan = BitcoinTransferBuilder.plan(
+      account: _account,
+      recipient: _recipient,
+      amount: BigInt.zero,
+      feeRate: 2,
+      utxos: [
+        _coin('a', 100000),
+        _coin('b', 50000),
+        _coin('c', 9, confirmed: false),
+      ],
+      sendAll: true,
+    );
+    expect(plan.inputs, hasLength(2));
+    expect(plan.change, BigInt.zero);
+    expect(plan.amount + plan.fee, BigInt.from(150000));
+  });
+
+  test(
+    'a replacement keeps coins and amount and pays more from change',
+    () async {
+      final sent = BitcoinTransferBuilder.plan(
+        account: _account,
+        recipient: _recipient,
+        amount: BigInt.from(40000),
+        feeRate: 2,
+        utxos: [_coin('a', 100000)],
+      );
+      final bumped = BitcoinTransferBuilder.bump(sent, 5);
+      expect(bumped.inputs, sent.inputs);
+      expect(bumped.amount, sent.amount);
+      expect(bumped.recipient, sent.recipient);
+      expect(bumped.fee, BigInt.from(700));
+      expect(bumped.change, sent.change - (bumped.fee - sent.fee));
+      // The fee must grow by at least 1 sat/vB of the new size (BIP125).
+      final barely = BitcoinTransferBuilder.bump(sent, 2.1);
+      expect(barely.fee, sent.fee + BigInt.from(141));
+      final signed = await BitcoinTransferBuilder.sign(
+        bumped,
+        privateKeySigner(_privateKey),
+      );
+      expect(signed.rawHex, contains('fdffffff'));
+      expect(
+        () => BitcoinTransferBuilder.bump(sent, 1000),
+        _fails(AppErrorCode.bitcoinInsufficientFunds),
+      );
+    },
+  );
 }

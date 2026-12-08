@@ -65,8 +65,10 @@ abstract final class BitcoinTransferBuilder {
     required BigInt amount,
     required double feeRate,
     required List<BitcoinUtxo> utxos,
+    bool sendAll = false,
   }) {
     final to = _parse(recipient.trim(), account.chain);
+    if (sendAll) return _planAll(account, recipient.trim(), to, feeRate, utxos);
     if (amount < dust) {
       throw const TransactionFailure.coded(AppErrorCode.bitcoinAmountTooSmall);
     }
@@ -103,6 +105,75 @@ abstract final class BitcoinTransferBuilder {
       );
     }
     throw const TransactionFailure.coded(AppErrorCode.bitcoinInsufficientFunds);
+  }
+
+  /// Every confirmed coin to [recipient], less the fee; no change.
+  static BitcoinTransferPlan _planAll(
+    BitcoinAccount account,
+    String recipient,
+    btc.BitcoinBaseAddress to,
+    double feeRate,
+    List<BitcoinUtxo> utxos,
+  ) {
+    final coins = utxos.where((utxo) => utxo.confirmed).toList();
+    final total = coins.fold(BigInt.zero, (sum, coin) => sum + coin.value);
+    if (coins.isEmpty) {
+      throw const TransactionFailure.coded(
+        AppErrorCode.bitcoinInsufficientFunds,
+      );
+    }
+    final fee = _fee(account, coins, to, dust, false, feeRate);
+    final amount = total - fee;
+    if (amount < dust) {
+      throw const TransactionFailure.coded(AppErrorCode.bitcoinAmountTooSmall);
+    }
+    return BitcoinTransferPlan(
+      account: account,
+      recipient: recipient,
+      amount: amount,
+      fee: fee,
+      change: BigInt.zero,
+      feeRate: feeRate,
+      inputs: List.unmodifiable(coins),
+    );
+  }
+
+  /// A replacement for [sent] at [feeRate] (BIP125): the same coins, the
+  /// same recipient and amount, a higher fee taken from the change. The fee
+  /// rises by at least 1 sat/vB of the new size, the relay's increment.
+  static BitcoinTransferPlan bump(BitcoinTransferPlan sent, double feeRate) {
+    final account = sent.account;
+    final to = _parse(sent.recipient, account.chain);
+    final total = sent.inputs.fold(
+      BigInt.zero,
+      (sum, coin) => sum + coin.value,
+    );
+    final vsize = _vsize(account, sent.inputs, to, sent.amount, true);
+    final byRate = BigInt.from((vsize * feeRate).ceil());
+    // The size estimate rounds weight / 4 down; one vbyte more keeps the
+    // increment at or above 1 sat/vB of the real size.
+    final floor = sent.fee + BigInt.from(vsize + 1);
+    final fee = byRate > floor ? byRate : floor;
+    if (total < sent.amount + fee) {
+      throw const TransactionFailure.coded(
+        AppErrorCode.bitcoinInsufficientFunds,
+      );
+    }
+    var change = total - sent.amount - fee;
+    var finalFee = fee;
+    if (change < dust) {
+      finalFee += change;
+      change = BigInt.zero;
+    }
+    return BitcoinTransferPlan(
+      account: account,
+      recipient: sent.recipient,
+      amount: sent.amount,
+      fee: finalFee,
+      change: change,
+      feeRate: feeRate,
+      inputs: sent.inputs,
+    );
   }
 
   static Future<BitcoinSignedTransfer> sign(
@@ -147,15 +218,22 @@ abstract final class BitcoinTransferBuilder {
     BigInt amount,
     bool withChange,
     double feeRate,
-  ) {
-    final vsize = btc.BitcoinTransactionBuilder.estimateTransactionSize(
-      utxos: _inputs(account, inputs),
-      outputs: _outputs(account, to, amount, withChange ? dust : null),
-      network: account.chain.network,
-      enableRBF: true,
-    );
-    return BigInt.from((vsize * feeRate).ceil());
-  }
+  ) => BigInt.from(
+    (_vsize(account, inputs, to, amount, withChange) * feeRate).ceil(),
+  );
+
+  static int _vsize(
+    BitcoinAccount account,
+    List<BitcoinUtxo> inputs,
+    btc.BitcoinBaseAddress to,
+    BigInt amount,
+    bool withChange,
+  ) => btc.BitcoinTransactionBuilder.estimateTransactionSize(
+    utxos: _inputs(account, inputs),
+    outputs: _outputs(account, to, amount, withChange ? dust : null),
+    network: account.chain.network,
+    enableRBF: true,
+  );
 
   static List<btc.BitcoinOutput> _outputs(
     BitcoinAccount account,

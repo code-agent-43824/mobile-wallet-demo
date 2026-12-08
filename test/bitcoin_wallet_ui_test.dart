@@ -10,7 +10,7 @@ import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
-import 'package:mobile_wallet_demo/src/key_storage/phone_bitcoin_keys.dart';
+import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
@@ -37,9 +37,11 @@ class _FakeBlockchainProvider implements BlockchainProvider {
 class _Explorer {
   final broadcasts = <String>[];
   final txid = 'c' * 64;
+  bool down = false;
 
   BitcoinExplorerClient client() => BitcoinExplorerClient(
     client: MockClient((request) async {
+      if (down) return http.Response('down', 503);
       final path = request.url.path;
       if (request.method == 'POST' && path.endsWith('/tx')) {
         broadcasts.add(request.body);
@@ -86,12 +88,15 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _enterPin(WidgetTester tester) async {
+/// The shared confirmation sheet: the PIN, then its result step.
+Future<void> _confirmWithPin(WidgetTester tester, String result) async {
   for (final digit in '1234'.split('')) {
     await tester.tap(find.byKey(ValueKey<String>('pin-key-$digit')));
     await tester.pump();
   }
   await _tap(tester, find.text('Подтвердить'));
+  expect(find.text(result), findsOneWidget);
+  await _tap(tester, find.text('Продолжить'));
 }
 
 void main() {
@@ -99,7 +104,7 @@ void main() {
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
   testWidgets(
-    'Bitcoin: turned on with the PIN, shows the address and sends a transfer',
+    'Bitcoin: turned on with the PIN, sends, speeds up and falls back to the cache',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -125,11 +130,11 @@ void main() {
       // Bitcoin sits next to TON in the network picker.
       await _tap(tester, find.text('Ethereum Mainnet'));
       await _tap(tester, find.text('Bitcoin (testnet4)'));
-      expect(await store.read(PhoneBitcoinKeys.storageKey), isNull);
+      expect(await store.read(BitcoinKeyStore.storageKey), isNull);
 
       await _tap(tester, find.text('Включить Bitcoin'));
-      await _enterPin(tester);
-      expect(await store.read(PhoneBitcoinKeys.storageKey), isNotNull);
+      await _confirmWithPin(tester, 'Bitcoin включён.');
+      expect(await store.read(BitcoinKeyStore.storageKey), isNotNull);
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -155,7 +160,7 @@ void main() {
       expect(explorer.broadcasts, isEmpty, reason: 'nothing before the PIN');
 
       await _tap(tester, find.text('Подписать и отправить'));
-      await _enterPin(tester);
+      await _confirmWithPin(tester, 'Перевод отправлен.');
       expect(explorer.broadcasts, hasLength(1));
       expect(explorer.broadcasts.single, startsWith('02000000000101'));
       expect(
@@ -163,6 +168,22 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(explorer.txid), findsOneWidget);
+
+      // A waiting send can be sped up: the same coins, a higher fee.
+      await _tap(tester, find.text('Ускорить'));
+      expect(
+        find.textContaining('Ускорить перевод: новая комиссия'),
+        findsOneWidget,
+      );
+      await _confirmWithPin(tester, 'Перевод ускорен.');
+      expect(explorer.broadcasts, hasLength(2));
+
+      // With every explorer down the last read stays, marked, and sending
+      // waits for a fresh one.
+      explorer.down = true;
+      await _tap(tester, find.byTooltip('Повторить'));
+      expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+      expect(find.text('0.001'), findsOneWidget);
 
       // Leaving the page stops its confirmation polling.
       await tester.pumpWidget(const SizedBox.shrink());

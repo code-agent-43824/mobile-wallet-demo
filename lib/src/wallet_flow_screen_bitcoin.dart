@@ -1,9 +1,10 @@
 part of 'wallet_flow_screen.dart';
 
-/// The Bitcoin testnet4 pilot (docs/PLAN.md): the phone wallet's own address,
-/// from the same seed phrase as its Ethereum key (owner decision,
-/// docs/JOURNAL.md 2026-12-08). The address is derived once with the PIN and
-/// kept as a public key; every send asks for the PIN again.
+/// The Bitcoin testnet4 pilot (docs/PLAN.md). Bitcoin uses the active
+/// wallet's Ethereum key — the phone's or a card's (owner decisions,
+/// docs/JOURNAL.md 2026-12-08). Its public key is learnt once, through the
+/// same confirmation sheet as every private-key operation, and every send
+/// asks again.
 class _BitcoinWalletPage extends StatefulWidget {
   const _BitcoinWalletPage({
     required this.controller,
@@ -26,16 +27,21 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
 
   late final BitcoinExplorerClient _client =
       widget.client ?? BitcoinExplorerClient();
-  late final PhoneBitcoinKeys _keys = PhoneBitcoinKeys(store: widget.store);
+  late final BitcoinKeyStore _keys = BitcoinKeyStore(store: widget.store);
+  late final BitcoinLocalData _local = BitcoinLocalData(widget.store);
 
   BitcoinAccount? _account;
   BitcoinAddressState? _state;
+  List<BitcoinActivity> _older = const [];
+  bool _historyEnded = false;
   Object? _error;
   bool _loading = true;
   bool _refreshing = false;
-  String? _lastTxid;
+  BitcoinPendingSend? _pending;
   bool _lastConfirmed = false;
   Timer? _poll;
+
+  WalletFlowController get _controller => widget.controller;
 
   @override
   void initState() {
@@ -51,19 +57,22 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
   }
 
   Future<void> _load() async {
-    final controller = widget.controller;
-    final wallet = controller.isPhoneWalletActive
-        ? controller.summary?.address
+    final wallet = _controller.isBitcoinAvailable
+        ? _controller.summary?.address
         : null;
     final accounts = wallet == null
         ? null
         : await _keys.read(walletAddress: wallet);
+    final account = accounts?[_chain];
+    final pending = account == null ? null : await _local.pending(account);
     if (!mounted) return;
     setState(() {
-      _account = accounts?[_chain];
+      _account = account;
+      _pending = pending;
       _loading = false;
     });
-    if (_account != null) await _refresh();
+    if (pending != null) _startTracking();
+    if (account != null) await _refresh();
   }
 
   Future<void> _refresh() async {
@@ -75,50 +84,110 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     });
     try {
       final state = await _client.addressState(account);
-      if (mounted) setState(() => _state = state);
+      await _local.saveState(account, state);
+      if (mounted) {
+        setState(() {
+          _state = state;
+          _older = const [];
+          _historyEnded = false;
+        });
+      }
     } on Object catch (failure) {
-      if (mounted) setState(() => _error = failure);
+      final cached = await _local.cachedState(account);
+      if (mounted) {
+        setState(() {
+          _error = failure;
+          if (cached != null) _state = cached;
+        });
+      }
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }
   }
 
-  Future<void> _enable() async {
-    final l10n = AppLocalizations.of(context);
-    final accounts = await _withPin(
-      reason: l10n.btcEnableReason,
-      run: _keys.remember,
+  Future<void> _loadOlder() async {
+    final account = _account;
+    final state = _state;
+    if (account == null || state == null) return;
+    final shown = [...state.activity, ..._older];
+    final last = shown.lastWhere(
+      (entry) => entry.confirmed,
+      orElse: () => shown.last,
     );
-    if (accounts == null || !mounted) return;
+    try {
+      final page = await _client.moreActivity(account, last.txid);
+      if (!mounted) return;
+      setState(() {
+        _older = [..._older, ...page];
+        _historyEnded = page.isEmpty;
+      });
+    } on Object catch (failure) {
+      if (mounted) setState(() => _error = failure);
+    }
+  }
+
+  /// One operation with the wallet's key, on the shared confirmation sheet:
+  /// the phone's PIN, or a card's PIN and tap.
+  Future<T?> _confirm<T>({
+    required String reason,
+    required String Function() successBody,
+    required Future<T> Function(BitcoinKeyAccess access) use,
+  }) async {
+    T? result;
+    await _confirmOperation(
+      context,
+      controller: _controller,
+      reason: reason,
+      biometricsOffered: _controller.canUnlockWithBiometrics,
+      run: (pin, useBiometrics) async {
+        result = await _controller.runBitcoinOperation(
+          pin: pin,
+          useBiometrics: useBiometrics,
+          use: use,
+        );
+      },
+      successBody: successBody,
+    );
+    return result;
+  }
+
+  Future<void> _enable() async {
+    final wallet = _controller.summary?.address;
+    if (wallet == null) return;
+    final l10n = AppLocalizations.of(context);
+    final publicKey = await _confirm(
+      reason: l10n.btcEnableReason,
+      successBody: () => l10n.btcEnabled,
+      use: (access) => access.publicKey(),
+    );
+    if (publicKey == null || !mounted) return;
+    final accounts = await _keys.remember(
+      walletAddress: wallet,
+      publicKeyHex: publicKey,
+    );
+    if (!mounted) return;
     setState(() => _account = accounts[_chain]);
     await _refresh();
   }
 
-  /// One PIN sheet around one use of the phrase; null when cancelled.
-  Future<T?> _withPin<T>({
+  /// Signs [plan] and sends it; the explorer's refusal shows on the sheet.
+  Future<String?> _signAndSend(
+    BitcoinTransferPlan plan, {
     required String reason,
-    required Future<T> Function(WalletMaterial material) run,
-  }) {
-    final style = PlatformStyle.of(context);
-    return showModalBottomSheet<T>(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
-      backgroundColor: context.nocturne.surface,
-      shape: RoundedRectangleBorder(borderRadius: style.sheetBorderRadius),
-      builder: (_) => _BitcoinPinSheet<T>(
-        controller: widget.controller,
-        reason: reason,
-        run: run,
-      ),
-    );
-  }
+    required String Function() successBody,
+  }) => _confirm(
+    reason: reason,
+    successBody: successBody,
+    use: (access) async {
+      final signed = await BitcoinTransferBuilder.sign(plan, access.signer());
+      return _client.broadcast(_chain, signed.rawHex);
+    },
+  );
 
   Future<void> _send() async {
     final account = _account;
     final state = _state;
-    if (account == null || state == null) return;
+    if (account == null || state == null || state.fromCache) return;
     final plan = await showModalBottomSheet<BitcoinTransferPlan>(
       context: context,
       isScrollControlled: true,
@@ -130,40 +199,72 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     );
     if (plan == null || !mounted) return;
     final l10n = AppLocalizations.of(context);
-    final signed = await _withPin(
+    final txid = await _signAndSend(
+      plan,
       reason: l10n.btcSignReason,
-      run: (material) => BitcoinTransferBuilder.sign(
-        plan,
-        PhoneBitcoinKeys.signer(material.mnemonic, _chain),
-      ),
+      successBody: () => l10n.btcSent,
     );
-    if (signed == null || !mounted) return;
+    if (txid != null) await _sent(BitcoinPendingSend(txid: txid, plan: plan));
+  }
+
+  /// Replaces the waiting send with the same coins at the next-block rate,
+  /// at least 1 sat/vB above the old one.
+  Future<void> _bump() async {
+    final pending = _pending;
+    if (pending == null) return;
+    final l10n = AppLocalizations.of(context);
     try {
-      final txid = await _client.broadcast(_chain, signed.rawHex);
+      final options = await _client.feeOptions(_chain);
+      final rate = options.fast > pending.plan.feeRate + 1
+          ? options.fast
+          : pending.plan.feeRate + 1;
+      final plan = BitcoinTransferBuilder.bump(pending.plan, rate);
       if (!mounted) return;
-      setState(() {
-        _lastTxid = txid;
-        _lastConfirmed = false;
-      });
-      _poll?.cancel();
-      _poll = Timer.periodic(_pollEvery, (_) => unawaited(_track()));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.btcSent)));
-      await _refresh();
+      final txid = await _signAndSend(
+        plan,
+        reason: l10n.btcBumpReason(
+          _formatBtc(plan.fee),
+          plan.feeRate.toStringAsFixed(1),
+        ),
+        successBody: () => l10n.btcBumped,
+      );
+      if (txid != null) {
+        await _sent(BitcoinPendingSend(txid: txid, plan: plan));
+      }
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
     }
   }
 
+  Future<void> _sent(BitcoinPendingSend send) async {
+    await _local.savePending(send);
+    if (!mounted) return;
+    setState(() {
+      _pending = send;
+      _lastConfirmed = false;
+    });
+    _startTracking();
+    await _refresh();
+  }
+
+  void _startTracking() {
+    _poll?.cancel();
+    _poll = Timer.periodic(_pollEvery, (_) => unawaited(_track()));
+  }
+
   Future<void> _track() async {
-    final txid = _lastTxid;
-    if (txid == null) return;
+    final pending = _pending;
+    if (pending == null) return;
     try {
-      final confirmed = await _client.isConfirmed(_chain, txid);
+      final confirmed = await _client.isConfirmed(_chain, pending.txid);
       if (confirmed != true || !mounted) return;
       _poll?.cancel();
-      setState(() => _lastConfirmed = true);
+      await _local.clearPending(pending.plan.account);
+      if (!mounted) return;
+      setState(() {
+        _pending = null;
+        _lastConfirmed = true;
+      });
       await _refresh();
     } on Object {
       // The next tick asks again.
@@ -201,6 +302,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     final account = _account;
     final state = _state;
     final error = _error;
+    final pending = _pending;
+    final history = [...?state?.activity, ..._older];
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.btcOpenWallet),
@@ -222,8 +325,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(NocturneSpacing.gutter),
                     children: [
-                      if (!widget.controller.isPhoneWalletActive)
-                        Text(l10n.btcPhoneOnly)
+                      if (!_controller.isBitcoinAvailable)
+                        Text(l10n.btcUnavailable)
                       else if (account == null) ...[
                         Text(l10n.btcEnableBody),
                         const SizedBox(height: NocturneSpacing.x6),
@@ -241,6 +344,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                         const SizedBox(height: NocturneSpacing.x4),
                         if (error != null)
                           _ErrorBanner(message: describeError(l10n, error)),
+                        if (state?.fromCache ?? false)
+                          const _OfflineCacheBanner(),
                         if (_refreshing) const LinearProgressIndicator(),
                         if (state != null) ...[
                           _BalanceHero(
@@ -265,29 +370,44 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                             const SizedBox(width: NocturneSpacing.x4),
                             Expanded(
                               child: FilledButton(
-                                onPressed: state == null ? null : _send,
+                                onPressed:
+                                    state == null ||
+                                        state.fromCache ||
+                                        pending != null
+                                    ? null
+                                    : _send,
                                 child: Text(l10n.actionSend),
                               ),
                             ),
                           ],
                         ),
-                        if (_lastTxid case final String txid) ...[
+                        if (pending != null) ...[
                           const SizedBox(height: NocturneSpacing.x4),
-                          Text(
-                            _lastConfirmed
-                                ? l10n.btcTxConfirmed
-                                : l10n.btcTxPending,
-                          ),
+                          Text(l10n.btcTxPending),
                           SelectableText(
-                            txid,
+                            pending.txid,
                             style: theme.textTheme.bodySmall,
                           ),
+                          if (pending.plan.change > BigInt.zero)
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                onPressed: state?.fromCache ?? true
+                                    ? null
+                                    : _bump,
+                                icon: const Icon(Icons.speed),
+                                label: Text(l10n.btcBump),
+                              ),
+                            ),
+                        ] else if (_lastConfirmed) ...[
+                          const SizedBox(height: NocturneSpacing.x4),
+                          Text(l10n.btcTxConfirmed),
                         ],
                         if (state != null) ...[
                           const SizedBox(height: NocturneSpacing.x8),
                           _SectionTitle(l10n.tabActivity),
-                          if (state.activity.isEmpty) Text(l10n.activityEmpty),
-                          for (final entry in state.activity)
+                          if (history.isEmpty) Text(l10n.activityEmpty),
+                          for (final entry in history)
                             ListTile(
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
@@ -306,6 +426,14 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                                           '${l10n.btcInMempool}',
                                 overflow: TextOverflow.ellipsis,
                               ),
+                            ),
+                          // The explorer pages history 25 at a time.
+                          if (history.length >= 25 &&
+                              !_historyEnded &&
+                              !state.fromCache)
+                            TextButton(
+                              onPressed: _loadOlder,
+                              child: Text(l10n.btcMoreHistory),
                             ),
                         ],
                       ],
@@ -339,88 +467,11 @@ BigInt? _parseBtc(String text) {
       BigInt.parse(fraction);
 }
 
-/// The PIN for one use of the phrase, on the shared keypad.
-class _BitcoinPinSheet<T> extends StatefulWidget {
-  const _BitcoinPinSheet({
-    required this.controller,
-    required this.reason,
-    required this.run,
-  });
+enum _FeeSpeed { fast, normal, slow }
 
-  final WalletFlowController controller;
-  final String reason;
-  final Future<T> Function(WalletMaterial material) run;
-
-  @override
-  State<_BitcoinPinSheet<T>> createState() => _BitcoinPinSheetState<T>();
-}
-
-class _BitcoinPinSheetState<T> extends State<_BitcoinPinSheet<T>> {
-  bool _busy = false;
-  Object? _error;
-
-  Future<void> _go({String? pin, bool biometrics = false}) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final result = await widget.controller.withPhoneMaterial(
-        pin: pin,
-        useBiometrics: biometrics,
-        use: widget.run,
-      );
-      if (mounted) Navigator.of(context).pop(result);
-    } on Object catch (failure) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = failure;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final error = _error;
-    return PopScope(
-      canPop: !_busy,
-      child: _SheetSafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(NocturneSpacing.gutter),
-          child: _busy
-              ? const Padding(
-                  padding: EdgeInsets.all(NocturneSpacing.x8),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (error != null) ...[
-                      _ErrorBanner(message: describeError(l10n, error)),
-                      const SizedBox(height: NocturneSpacing.x4),
-                    ],
-                    _PinEntryPanel(
-                      reason: widget.reason,
-                      biometricsOffered:
-                          widget.controller.canUnlockWithBiometrics,
-                      onPin: (pin) => _go(pin: pin),
-                      onBiometrics: () => _go(biometrics: true),
-                      onCancel: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The send form and its review: recipient and amount, then what the send
-/// will do — amount, fee, change — before the PIN is asked.
+/// The send form and its review: recipient, amount or everything, and the
+/// speed; then what the send will do — amount, fee, change — before the
+/// confirmation sheet.
 class _BitcoinSendSheet extends StatefulWidget {
   const _BitcoinSendSheet({
     required this.account,
@@ -439,6 +490,8 @@ class _BitcoinSendSheet extends StatefulWidget {
 class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
   final _recipient = TextEditingController();
   final _amount = TextEditingController();
+  _FeeSpeed _speed = _FeeSpeed.normal;
+  bool _sendAll = false;
   BitcoinTransferPlan? _plan;
   String? _error;
   bool _busy = false;
@@ -452,7 +505,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
 
   Future<void> _review() async {
     final l10n = AppLocalizations.of(context);
-    final amount = _parseBtc(_amount.text);
+    final amount = _sendAll ? BigInt.zero : _parseBtc(_amount.text);
     if (amount == null) {
       setState(() => _error = l10n.btcAmountInvalid);
       return;
@@ -462,13 +515,19 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
       _error = null;
     });
     try {
-      final rate = await widget.client.feeRate(widget.account.chain);
+      final options = await widget.client.feeOptions(widget.account.chain);
+      final rate = switch (_speed) {
+        _FeeSpeed.fast => options.fast,
+        _FeeSpeed.normal => options.normal,
+        _FeeSpeed.slow => options.slow,
+      };
       final plan = BitcoinTransferBuilder.plan(
         account: widget.account,
         recipient: _recipient.text,
         amount: amount,
         feeRate: rate,
         utxos: widget.state.utxos,
+        sendAll: _sendAll,
       );
       if (mounted) setState(() => _plan = plan);
     } on Object catch (failure) {
@@ -495,8 +554,36 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
           ),
           TextField(
             controller: _amount,
+            enabled: !_sendAll,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: l10n.btcAmountLabel),
+            decoration: InputDecoration(
+              labelText: l10n.btcAmountLabel,
+              helperText: _sendAll ? l10n.btcSendAllHint : null,
+              helperMaxLines: 3,
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _sendAll,
+            onChanged: (value) => setState(() => _sendAll = value),
+            title: Text(l10n.btcSendAll),
+          ),
+          Text(l10n.btcSpeed),
+          Wrap(
+            spacing: NocturneSpacing.x3,
+            runSpacing: NocturneSpacing.x2,
+            children: [
+              for (final speed in _FeeSpeed.values)
+                ChoiceChip(
+                  label: Text(switch (speed) {
+                    _FeeSpeed.fast => l10n.btcSpeedFast,
+                    _FeeSpeed.normal => l10n.btcSpeedNormal,
+                    _FeeSpeed.slow => l10n.btcSpeedSlow,
+                  }),
+                  selected: _speed == speed,
+                  onSelected: (_) => setState(() => _speed = speed),
+                ),
+            ],
           ),
           FilledButton(
             onPressed: _busy ? null : _review,

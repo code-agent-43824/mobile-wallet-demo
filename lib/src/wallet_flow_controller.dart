@@ -646,6 +646,8 @@ class WalletFlowController extends ChangeNotifier {
     if (provisioning == null) return;
     await _runBusy(_messages.busyForgettingCard, () async {
       await provisioning.forgetProfile(cardProfileId);
+      // A card's Bitcoin key is its Ethereum key, filed by its address.
+      await BitcoinKeyStore(store: _store).forget(walletAddress: cardProfileId);
       // The card's biometric PIN is scoped to its address, so it has to go with
       // the profile — otherwise a card the phone no longer knows leaves its PIN
       // behind in the secret store.
@@ -681,29 +683,54 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
-  /// Whether the active wallet is the phone's, the one Bitcoin derives from.
-  bool get isPhoneWalletActive =>
-      effectiveBackendId == _vault.backendId && _summary != null;
+  /// Whether the active wallet can hold Bitcoin: the phone's or a card's,
+  /// both with their Ethereum key (docs/JOURNAL.md 2026-12-08).
+  bool get isBitcoinAvailable =>
+      _summary != null &&
+      (effectiveBackendId == _vault.backendId ||
+          activeBackend is RutokenCustodyBackend);
 
-  /// Unlocks the phone wallet for one Bitcoin operation — with the PIN or
-  /// biometrics — and locks it again whatever happens. The phrase reaches
-  /// [use] only; nothing keeps it.
-  Future<T> withPhoneMaterial<T>({
+  /// Runs one Bitcoin operation with the active wallet's key: the phone's,
+  /// unlocked with the PIN or biometrics, or a card's, opened with its PIN
+  /// and a tap. Like every operation it runs busy, and a failure lands in
+  /// [errorMessage]; the result comes back, or null after a failure.
+  Future<T?> runBitcoinOperation<T>({
     String? pin,
     bool useBiometrics = false,
-    required Future<T> Function(WalletMaterial material) use,
+    required Future<T> Function(BitcoinKeyAccess access) use,
   }) async {
-    if (!isPhoneWalletActive) {
-      throw const VaultFailure.coded(AppErrorCode.walletNotInitialized);
+    T? result;
+    final backend = activeBackend;
+    if (backend is RutokenCustodyBackend) {
+      await _runBusy(
+        _messages.tapCardTitle,
+        () async {
+          final session = await backend.openSigningSession(pin: pin ?? '');
+          try {
+            result = await use(CardBitcoinAccess(session));
+          } finally {
+            await session.close();
+          }
+        },
+        awaitingCard: true,
+        onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
+      );
+      return result;
     }
-    final material = useBiometrics
-        ? await _vault.unlockWithBiometrics()
-        : await _vault.unlock(pin: pin ?? '');
-    try {
-      return await use(material);
-    } finally {
-      _vault.lock();
-    }
+    await _runBusy(_messages.busyUnlockingForSignature, () async {
+      if (effectiveBackendId != _vault.backendId || _summary == null) {
+        throw const VaultFailure.coded(AppErrorCode.walletNotInitialized);
+      }
+      final material = useBiometrics
+          ? await _vault.unlockWithBiometrics()
+          : await _vault.unlock(pin: pin ?? '');
+      try {
+        result = await use(PhoneBitcoinAccess(material));
+      } finally {
+        _vault.lock();
+      }
+    });
+    return result;
   }
 
   /// Deletes the phone wallet: the encrypted seed phrase, its biometric key
@@ -718,8 +745,10 @@ class WalletFlowController extends ChangeNotifier {
     await _runBusy(_messages.busyDeletingWallet, () async {
       final address = (await _vault.getWalletSummary())?.address;
       await _vault.clear();
-      // Bitcoin comes from the same phrase, so its public keys go too.
-      await PhoneBitcoinKeys(store: _store).delete();
+      // Bitcoin uses the same key, so its public key goes too.
+      if (address != null) {
+        await BitcoinKeyStore(store: _store).forget(walletAddress: address);
+      }
       if (address != null) {
         await SnapshotCache(_store).forget(address);
       }

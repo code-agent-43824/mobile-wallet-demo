@@ -70,6 +70,10 @@ Code lives under `lib/src/`, split into layers: `auth/`, `blockchain/`, `key_sto
 
 The wallet receives signing requests. WalletConnect uses `WalletConnectV2RequestCodec`, the `WalletConnectService` seam, and the real mobile `ReownWalletConnectService`; requests are queued, capability probes are auto-answered, and transaction calls are simulated/estimated before the summary-bound backend signs and broadcasts. AirGap uses EIP-4527 over BC-UR instead: `Eip4527Codec` + `AccountExportDeriver` export a MetaMask-compatible account xpub, `UrQrEncoder` / `UrQrAssembler` display and scan single/multipart fountain QR, `Eip4527TransactionPreviewDecoder` verifies and displays the exact Mainnet/Sepolia transaction bytes, and `Eip4527InboundCoordinator` returns an `eth-signature` QR after per-operation auth. MetaMask remains responsible for assembling and broadcasting. The obsolete custom `airgap-tx:` codec/coordinator and paste UI were removed in v1.38. The shared UI is the `connections` stage (`wallet_flow_screen_connections.dart`).
 
+### Bitcoin (testnet4 pilot)
+
+Bitcoin uses the wallet's Ethereum key, `m/44'/60'/0'/0/0`, on the phone and on a card alike (owner decisions, `docs/JOURNAL.md` 2026-12-08): one P2WPKH address per network (`bitcoin/bitcoin_network.dart`), built and signed with `bitcoin_base`. `WalletFlowController.runBitcoinOperation` unlocks the phone (`PhoneBitcoinAccess`) or opens a card session (`CardBitcoinAccess`, which recovers the public key from a signature and returns low-s DER) inside `_runBusy`, so the page drives it through the shared `_confirmOperation` sheet. Public keys live in `BitcoinKeyStore` by Ethereum address; `BitcoinLocalData` keeps the last read and a pending send. `BitcoinExplorerClient` falls back across Esplora explorers. The page is `wallet_flow_screen_bitcoin.dart`, opened from the network picker.
+
 ### UI: widget-free controller plus thin screen and part files
 
 `WalletFlowController` owns the state machine, custody/backend instances, dependencies, and domain actions.

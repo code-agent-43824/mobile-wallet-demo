@@ -51,6 +51,7 @@ class BitcoinAddressState {
     required this.utxos,
     required this.activity,
     required this.source,
+    this.fromCache = false,
   });
 
   /// Confirmed balance, in satoshi.
@@ -63,6 +64,23 @@ class BitcoinAddressState {
 
   /// The explorer that answered, for the details sheet.
   final String source;
+
+  /// Read from the last successful answer while every explorer was down.
+  final bool fromCache;
+}
+
+/// Fee rates in sat/vB for the three speeds offered: the next block, about
+/// half an hour (three blocks) and about an hour (six blocks).
+class BitcoinFeeOptions {
+  const BitcoinFeeOptions({
+    required this.fast,
+    required this.normal,
+    required this.slow,
+  });
+
+  final double fast;
+  final double normal;
+  final double slow;
 }
 
 /// Reads and broadcasts through Esplora-compatible explorers
@@ -118,16 +136,52 @@ class BitcoinExplorerClient {
       final estimates =
           await _getJson(Uri.parse('$base/fee-estimates'))
               as Map<String, dynamic>;
-      final targets =
-          estimates.keys.map(int.parse).where((target) => target >= 1).toList()
-            ..sort();
-      final target = targets.firstWhere(
-        (value) => value >= targetBlocks,
-        orElse: () => targets.isEmpty ? targetBlocks : targets.last,
-      );
-      final rate = (estimates['$target'] as num?)?.toDouble() ?? 1;
-      return rate < 1 ? 1.0 : rate;
+      return _rateFor(estimates, targetBlocks);
     });
+  }
+
+  /// The three speeds from one answer.
+  Future<BitcoinFeeOptions> feeOptions(BitcoinChain chain) {
+    return _firstAnswer(chain, (base) async {
+      final estimates =
+          await _getJson(Uri.parse('$base/fee-estimates'))
+              as Map<String, dynamic>;
+      return BitcoinFeeOptions(
+        fast: _rateFor(estimates, 1),
+        normal: _rateFor(estimates, 3),
+        slow: _rateFor(estimates, 6),
+      );
+    });
+  }
+
+  /// Older history than [afterTxid], the last one shown: the explorer pages
+  /// confirmed transactions 25 at a time.
+  Future<List<BitcoinActivity>> moreActivity(
+    BitcoinAccount account,
+    String afterTxid,
+  ) {
+    final address = account.address;
+    return _firstAnswer(account.chain, (base) async {
+      final txs = await _getJson(
+        Uri.parse('$base/address/$address/txs/chain/${_txid(afterTxid)}'),
+      );
+      return <BitcoinActivity>[
+        for (final tx in txs as List<dynamic>)
+          _activity(tx as Map<String, dynamic>, address),
+      ];
+    });
+  }
+
+  static double _rateFor(Map<String, dynamic> estimates, int targetBlocks) {
+    final targets =
+        estimates.keys.map(int.parse).where((target) => target >= 1).toList()
+          ..sort();
+    final target = targets.firstWhere(
+      (value) => value >= targetBlocks,
+      orElse: () => targets.isEmpty ? targetBlocks : targets.last,
+    );
+    final rate = (estimates['$target'] as num?)?.toDouble() ?? 1;
+    return rate < 1 ? 1.0 : rate;
   }
 
   /// Sends a signed transaction; returns its id as the explorer reports it.
