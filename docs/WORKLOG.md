@@ -9,6 +9,11 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
+## 2026-12-08 — Bitcoin и TON вровень с ETH: PSBT в «ожидающих», запросы во «Связях» — branch main — in progress
+- Plan: владелец выбрал два пробела из сверки Bitcoin с ETH и TON (`PLAN.md`). (1) Отправленный кошельком PSBT (AirGap и `signPsbt` с `broadcast`) не попадал в «ожидающие»: нет отслеживания и «Ускорить». `BitcoinPendingSend` получает счёт и необязательный план; план из PSBT строится, только когда замена собирается тем же `BitcoinTransferBuilder.bump` (свои входы, один получатель, одна сдача, сигнал RBF). (2) Запросы TON и Bitcoin видны только на странице своей сети; у ETH они копятся во вкладке «Связи». Контроллер считает ждущие запросы всех трёх каналов, вкладка «Связи» показывает значок, во «Связях» — блок TON/Bitcoin с переходом.
+- Done: —
+- Next / open: код и тесты по шагам.
+
 ## 2026-12-08 — Bitcoin Mainnet, AirGap (PSBT), WalletConnect — branch main — done
 - Plan: владелец поручил добавить Mainnet, AirGap и WalletConnect для Bitcoin в порядке Mainnet → PSBT → `bip122` (`PLAN.md`). В `bitcoin_base` 8.0.0 есть разбор и асинхронная подпись PSBT — подпись карты подключается через свой подписант. Форматы экспорта и спецификация Reown проверяются по первоисточникам до кода. Каждый шаг — свои коммиты с тестами.
 - Done: `5e8db5c` — Mainnet рядом с testnet4, выбор сети запоминается. `bcb458a` + `d6dd986` — AirGap: PSBT из QR/файла/base64, подпись только своих входов, ответ тем же типом UR, отправка в сеть; данные для координатора с дескриптором `wpkh(…)#…` (владелец выбрал один адрес без xpub, `JOURNAL.md`). `7577eb4` — кодек `bip122` (`getAccountAddresses`, `signMessage` BIP-137, `signPsbt`, `sendTransfer`); `9170c43` — каналы `ton`/`bip122` в сервисе Reown; страница «Подключения WalletConnect» с проверкой и общим листом подтверждения. Тесты: PSBT и подпись сверены с embit, подпись сообщения — с `bitcoinjs-message`, поток страницы, раскладка Duo во всех позах при ×1 и ×2.
