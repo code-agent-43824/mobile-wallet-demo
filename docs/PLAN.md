@@ -361,11 +361,13 @@ Mainnet и подключения. Решения владельца и выбо
   обе стороны сгиба, колонка в одной половине, оставить. Владелец сам проверит самые неудачные экраны и
   скажет, что править.
 
-- [~] **AGP 9.3.1, Gradle 9.5.0 и Kotlin 2.4.20** — версии шаблона Flutter 3.50.2 (стабильная с декабря);
-  ниже AGP 9.3.1 и Gradle 9.5.0 сборка Android предупреждает. Вместе с ними — зависимости Dart в пределах
-  текущих ограничений (`flutter pub upgrade`). Мажорные (`flutter_secure_storage` 11, `cupertino_icons` 2)
-  и обходы для Reown (`package_info_plus`, `connectivity_plus`, `builtInKotlin=false`) не трогаем: Reown
-  1.5.2 и `walletconnect_pay` 1.1.0 ограничения не сняли. Android локально не собрать — проверяет CI.
+- [!] **AGP 9.3.1, Gradle 9.5.0 и Kotlin 2.4.20** — версии шаблона Flutter 3.50.2; ниже AGP 9.3.1 и Gradle
+  9.5.0 сборка Android предупреждает. Зависимости Dart обновлены в пределах ограничений (`6b3e81e`). Переход
+  `0f5115b` отменён: в прогоне 349 сборка APK упала в `lint` (`lintVitalAnalyzeRelease`, `NoSuchMethodError` в
+  `JavaDocParser`) — вероятно, конфликт `lint` AGP 9.3 с Kotlin 2.4.20 на classpath. Следующая попытка — AGP 9.3.1
+  с Kotlin 2.4.0 отдельным коммитом; локально Android не собрать, проверяет только CI. Обходы для Reown
+  (`package_info_plus`, `connectivity_plus`, `builtInKotlin=false`) остаются: Reown 1.5.2 и `walletconnect_pay`
+  1.1.0 ограничения не сняли.
 - [ ] **Переход на `material_ui` / `cupertino_ui`** — решение владельца. Flutter 3.50 пометил
   `package:flutter/material.dart` устаревшим в пользу пакетов flutter.dev `material_ui` 1.11 и
   `cupertino_ui` 1.1. Пока импорты оставлены с `// ignore: deprecated_member_use`, а сгенерированные
