@@ -10,7 +10,8 @@ enum BitcoinChain {
     derivationPath: "m/84'/1'/0'/0/0",
     explorers: <String>[
       'https://mempool.space/testnet4/api',
-      'https://mempool.emzy.de/testnet4/api',
+      // mempool.emzy.de answers testnet4 blocks but not addresses (404).
+      'https://blockstream.info/testnet4/api',
     ],
   ),
   mainnet(

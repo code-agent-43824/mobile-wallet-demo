@@ -103,8 +103,8 @@ void main() {
       }),
     );
     final state = await client.addressState(_account);
-    expect(state.source, 'mempool.emzy.de');
-    expect(hosts, contains('mempool.emzy.de'));
+    expect(state.source, 'blockstream.info');
+    expect(hosts, contains('blockstream.info'));
   });
 
   test('says Bitcoin is unavailable when every explorer fails', () async {
