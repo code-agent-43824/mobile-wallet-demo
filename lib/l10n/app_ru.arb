@@ -478,5 +478,8 @@
   "tonUnknownData": "Данные не расшифрованы. Проверьте содержимое перед подписью.",
   "tonRejectRequest": "Отклонить запрос",
   "tonDisconnect": "Отключить",
-  "errBitcoinApiUnavailable": "Сеть Bitcoin временно недоступна. Повторите попытку."
+  "errBitcoinApiUnavailable": "Сеть Bitcoin временно недоступна. Повторите попытку.",
+  "errBitcoinAddressInvalid": "Это не адрес Bitcoin в выбранной сети.",
+  "errBitcoinAmountTooSmall": "Сумма меньше 294 сат — такой выход сеть не передаст.",
+  "errBitcoinInsufficientFunds": "Не хватает подтверждённых средств на сумму и комиссию."
 }

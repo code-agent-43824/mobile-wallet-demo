@@ -988,5 +988,8 @@
   "tonUnknownData": "This data could not be decoded. Review the content before signing.",
   "tonRejectRequest": "Decline request",
   "tonDisconnect": "Disconnect",
-  "errBitcoinApiUnavailable": "Bitcoin is temporarily unavailable. Try again."
+  "errBitcoinApiUnavailable": "Bitcoin is temporarily unavailable. Try again.",
+  "errBitcoinAddressInvalid": "This is not a Bitcoin address on the selected network.",
+  "errBitcoinAmountTooSmall": "The amount is below 294 sat; the network will not relay such an output.",
+  "errBitcoinInsufficientFunds": "Not enough confirmed funds for the amount and the fee."
 }

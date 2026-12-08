@@ -3,9 +3,11 @@ import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
 import 'package:bip39/bip39.dart' as bip39;
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:convert/convert.dart';
 
 import '../bitcoin/bitcoin_network.dart';
+import '../bitcoin/bitcoin_transfer.dart';
 import 'key_storage_backend.dart';
 import 'secure_key_value_store.dart';
 
@@ -74,6 +76,13 @@ final class PhoneBitcoinKeys {
   }
 
   Future<void> delete() => _store.delete(storageKey);
+
+  /// A signer for one send from the unlocked [mnemonic]: the private key
+  /// lives as long as the returned closure, which the caller drops after it.
+  static BitcoinDigestSigner signer(String mnemonic, BitcoinChain chain) {
+    final key = btc.ECPrivate.fromBytes(derive(mnemonic, chain).privateKey);
+    return (digest, sighash) async => key.signECDSA(digest, sighash: sighash);
+  }
 
   /// The key pair at [chain]'s BIP84 path. The caller signs with the private
   /// key and lets it go.
