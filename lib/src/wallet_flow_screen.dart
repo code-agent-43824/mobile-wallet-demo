@@ -48,6 +48,9 @@ import 'ton/keeper_sign_request.dart';
 import 'ton/ton_account.dart';
 import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
+import 'bitcoin/bitcoin_explorer_client.dart';
+import 'bitcoin/bitcoin_network.dart';
+import 'bitcoin/bitcoin_transfer.dart';
 import 'ton/ton_connect_service.dart';
 import 'ton/ton_network.dart';
 import 'ton/ton_network_preference.dart';
@@ -77,6 +80,7 @@ part 'wallet_flow_screen_tabs.dart';
 part 'wallet_flow_screen_connections.dart';
 part 'wallet_flow_screen_confirm.dart';
 part 'wallet_flow_screen_ton.dart';
+part 'wallet_flow_screen_bitcoin.dart';
 part 'wallet_flow_screen_ton_requests.dart';
 part 'wallet_flow_screen_ton_connections.dart';
 
@@ -110,6 +114,7 @@ class WalletFlowScreen extends StatefulWidget {
     required this.qrScanner,
     this.rutokenNativeAdapter,
     this.tonClient,
+    this.bitcoinClient,
     super.key,
   });
 
@@ -125,6 +130,7 @@ class WalletFlowScreen extends StatefulWidget {
   final QrScanner qrScanner;
   final RutokenNativeAdapter? rutokenNativeAdapter;
   final TonCenterClient? tonClient;
+  final BitcoinExplorerClient? bitcoinClient;
 
   @override
   State<WalletFlowScreen> createState() => _WalletFlowScreenState();
@@ -141,6 +147,26 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   AppTab _selectedTab = AppTab.wallet;
   bool _rutokenBiometricDialogOpen = false;
   bool _tonRouteOpen = false;
+
+  bool _bitcoinRouteOpen = false;
+
+  Future<void> _openBitcoinWallet() async {
+    if (!mounted || _bitcoinRouteOpen) return;
+    _bitcoinRouteOpen = true;
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => _BitcoinWalletPage(
+            controller: _controller,
+            store: widget.store,
+            client: widget.bitcoinClient,
+          ),
+        ),
+      );
+    } finally {
+      _bitcoinRouteOpen = false;
+    }
+  }
 
   Future<void> _openTonWallet() async {
     if (!mounted || _tonRouteOpen) return;
@@ -464,6 +490,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           canUnlockWithBiometrics: _controller.canUnlockWithBiometrics,
           onScan: () => _onTabSelected(AppTab.connections),
           onOpenTon: _openTonWallet,
+          onOpenBitcoin: _openBitcoinWallet,
         );
       case AppTab.connections:
         return _buildStageBody();

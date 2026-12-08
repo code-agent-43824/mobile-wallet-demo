@@ -681,6 +681,31 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
+  /// Whether the active wallet is the phone's, the one Bitcoin derives from.
+  bool get isPhoneWalletActive =>
+      effectiveBackendId == _vault.backendId && _summary != null;
+
+  /// Unlocks the phone wallet for one Bitcoin operation — with the PIN or
+  /// biometrics — and locks it again whatever happens. The phrase reaches
+  /// [use] only; nothing keeps it.
+  Future<T> withPhoneMaterial<T>({
+    String? pin,
+    bool useBiometrics = false,
+    required Future<T> Function(WalletMaterial material) use,
+  }) async {
+    if (!isPhoneWalletActive) {
+      throw const VaultFailure.coded(AppErrorCode.walletNotInitialized);
+    }
+    final material = useBiometrics
+        ? await _vault.unlockWithBiometrics()
+        : await _vault.unlock(pin: pin ?? '');
+    try {
+      return await use(material);
+    } finally {
+      _vault.lock();
+    }
+  }
+
   /// Deletes the phone wallet: the encrypted seed phrase, its biometric key
   /// and the cached balances of its address. Without the seed phrase saved
   /// elsewhere this cannot be undone — the settings ask before calling it.

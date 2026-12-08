@@ -277,7 +277,9 @@ class _SettingsTab extends StatelessWidget {
     BuildContext context,
     Future<void> Function() deleteWallet,
   ) async {
-    if (await _confirmWalletDeletion(context, address)) {
+    // Bitcoin is derived from the same phrase, so its funds go with it.
+    final note = AppLocalizations.of(context).deleteWalletBitcoinNote;
+    if (await _confirmWalletDeletion(context, address, note: note)) {
       await deleteWallet();
     }
   }
@@ -626,6 +628,7 @@ class _WalletTab extends StatefulWidget {
     required this.canUnlockWithBiometrics,
     required this.onScan,
     required this.onOpenTon,
+    required this.onOpenBitcoin,
   });
 
   /// Runs the send and drives the send sheet's signing step.
@@ -640,6 +643,7 @@ class _WalletTab extends StatefulWidget {
   /// third quick action leads somewhere real instead of being a dead button.
   final VoidCallback onScan;
   final VoidCallback onOpenTon;
+  final VoidCallback onOpenBitcoin;
 
   @override
   State<_WalletTab> createState() => _WalletTabState();
@@ -789,6 +793,13 @@ class _WalletTabState extends State<_WalletTab> {
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   widget.onOpenTon();
+                },
+              ),
+              ListTile(
+                title: Text(AppLocalizations.of(sheetContext).btcOpenWallet),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onOpenBitcoin();
                 },
               ),
               const SizedBox(height: NocturneSpacing.x4),
@@ -1402,8 +1413,9 @@ class _PinKey extends StatelessWidget {
 /// before the button wakes up. Shared by the Ethereum and the TON wallet.
 Future<bool> _confirmWalletDeletion(
   BuildContext context,
-  String address,
-) async {
+  String address, {
+  String? note,
+}) async {
   final l10n = AppLocalizations.of(context);
   final confirmed = await showDialog<bool>(
     context: context,
@@ -1424,6 +1436,10 @@ Future<bool> _confirmWalletDeletion(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(l10n.deleteWalletBody(address)),
+                  if (note != null) ...[
+                    const SizedBox(height: NocturneSpacing.x3),
+                    Text(note),
+                  ],
                   const SizedBox(height: NocturneSpacing.x4),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,

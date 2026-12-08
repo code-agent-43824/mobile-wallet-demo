@@ -144,6 +144,8 @@ void main() {
     await tapShown(find.text('Удалить кошелёк с телефона'));
     expect(find.text('Удалить кошелёк?'), findsOneWidget);
     expect(find.textContaining('будут потеряны навсегда'), findsOneWidget);
+    // Bitcoin comes from the same phrase; the warning says so.
+    expect(find.textContaining('Bitcoin этого кошелька'), findsOneWidget);
     FilledButton deleteButton() => tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, 'Удалить навсегда'),
     );

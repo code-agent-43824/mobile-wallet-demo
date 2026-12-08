@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Bitcoin testnet4 (пилот): адрес Native SegWit из той же seed-фразы, что кошелёк Ethereum на телефоне;
+  включается один раз по PIN. Баланс и история через mempool.space с резервом, получение с QR, отправка с
+  проверкой суммы, комиссии и сдачи, подпись по PIN и отслеживание до подтверждения. Открывается из выбора
+  сети рядом с TON.
+
 ## [1.67.0] - 2026-12-07
 
 ### Added

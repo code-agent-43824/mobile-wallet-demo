@@ -481,5 +481,22 @@
   "errBitcoinApiUnavailable": "Сеть Bitcoin временно недоступна. Повторите попытку.",
   "errBitcoinAddressInvalid": "Это не адрес Bitcoin в выбранной сети.",
   "errBitcoinAmountTooSmall": "Сумма меньше 294 сат — такой выход сеть не передаст.",
-  "errBitcoinInsufficientFunds": "Не хватает подтверждённых средств на сумму и комиссию."
+  "errBitcoinInsufficientFunds": "Не хватает подтверждённых средств на сумму и комиссию.",
+  "btcOpenWallet": "Bitcoin (testnet4)",
+  "btcPhoneOnly": "Bitcoin получается из seed-фразы кошелька на телефоне. Для карты он появится позже.",
+  "btcEnableBody": "Адрес Bitcoin получается из seed-фразы этого кошелька. Введите PIN один раз, чтобы его вычислить.",
+  "btcEnableAction": "Включить Bitcoin",
+  "btcEnableReason": "Чтобы вычислить адрес Bitcoin, приложению нужна seed-фраза. Сохранится только публичный ключ.",
+  "btcSignReason": "Чтобы подписать перевод Bitcoin, приложению нужна seed-фраза.",
+  "btcPending": "Ожидает подтверждения: {amount} tBTC",
+  "btcAmountLabel": "Сумма, tBTC",
+  "btcAmountInvalid": "Введите сумму в tBTC, например 0.0001.",
+  "btcFee": "Комиссия: {fee} tBTC ({rate} сат/vB)",
+  "btcChange": "Сдача на ваш адрес: {amount} tBTC",
+  "btcSignAndSend": "Подписать и отправить",
+  "btcSent": "Перевод отправлен.",
+  "btcTxPending": "Последний перевод ждёт подтверждения.",
+  "btcTxConfirmed": "Последний перевод подтверждён.",
+  "btcInMempool": "в мемпуле",
+  "deleteWalletBitcoinNote": "Bitcoin этого кошелька получается из той же фразы — без неё его средства тоже будут потеряны."
 }

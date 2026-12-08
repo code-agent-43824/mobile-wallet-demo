@@ -19,6 +19,7 @@ import 'qr/camera_qr_scanner.dart';
 import 'qr/file_qr_scanner.dart';
 import 'qr/qr_scanner.dart';
 import 'ton/ton_center_client.dart';
+import 'bitcoin/bitcoin_explorer_client.dart';
 import 'transactions/transaction_service.dart';
 import 'transactions/hardened_transaction_service.dart';
 import 'wallet_flow_screen.dart';
@@ -68,6 +69,7 @@ class MobileWalletDemoApp extends StatefulWidget {
     QrScanner? qrScanner,
     RutokenNativeAdapter? rutokenNativeAdapter,
     TonCenterClient? tonClient,
+    BitcoinExplorerClient? bitcoinClient,
     Locale? locale,
   }) : _store = store,
        _locale = locale,
@@ -81,7 +83,8 @@ class MobileWalletDemoApp extends StatefulWidget {
        _walletConnectPreflight = walletConnectPreflight,
        _qrScanner = qrScanner,
        _rutokenNativeAdapter = rutokenNativeAdapter,
-       _tonClient = tonClient;
+       _tonClient = tonClient,
+       _bitcoinClient = bitcoinClient;
 
   final SecureKeyValueStore? _store;
   final BlockchainProvider? _blockchainProvider;
@@ -95,6 +98,7 @@ class MobileWalletDemoApp extends StatefulWidget {
   final QrScanner? _qrScanner;
   final RutokenNativeAdapter? _rutokenNativeAdapter;
   final TonCenterClient? _tonClient;
+  final BitcoinExplorerClient? _bitcoinClient;
 
   /// Pins the UI language regardless of the stored choice or the system
   /// locale. Widget tests set this so copy assertions stay deterministic; the
@@ -230,6 +234,7 @@ class _MobileWalletDemoAppState extends State<MobileWalletDemoApp> {
           qrScanner: _qrScanner,
           rutokenNativeAdapter: _rutokenNativeAdapter,
           tonClient: widget._tonClient,
+          bitcoinClient: widget._bitcoinClient,
         ),
       ),
     );
