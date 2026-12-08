@@ -101,6 +101,36 @@ abstract interface class TonWalletConnectService
   });
 }
 
+/// WalletConnect `bip122` beside the EVM connections: proposals made only
+/// for Bitcoin, or paired from the Bitcoin page, and their requests stay out
+/// of the EVM queue and are handled on the Bitcoin page.
+abstract interface class BitcoinWalletConnectService
+    implements WalletConnectService {
+  Stream<void> get bitcoinChanges;
+  List<WalletConnectSessionProposal> get bitcoinProposals;
+  List<WalletConnectSession> get bitcoinSessions;
+  List<WalletConnectRequest> get bitcoinRequests;
+
+  Future<void> pairBitcoin(String uri);
+
+  /// Approves [proposal] for [account] (CAIP-10) and tells the dApp its
+  /// [addresses] in the session properties and, where it asked for the
+  /// event, in `bip122_addressesChanged`.
+  Future<WalletConnectSession> approveBitcoinSession({
+    required WalletConnectSessionProposal proposal,
+    required String account,
+    required List<Map<String, Object>> addresses,
+  });
+
+  /// Sends `bip122_addressesChanged` to the session on [topic] if it asked
+  /// for it — after the wallet spent from its address.
+  Future<void> announceBitcoinAddresses({
+    required String topic,
+    required String chainId,
+    required List<Map<String, Object>> addresses,
+  });
+}
+
 class WalletConnectServiceException implements Exception, CodedError {
   /// A failure whose text comes from outside the app; shown as is.
   const WalletConnectServiceException(String message)

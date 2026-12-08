@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:reown_walletkit/reown_walletkit.dart';
 
+import '../bitcoin/bitcoin_dapp.dart';
+import '../bitcoin/bitcoin_network.dart';
 import '../blockchain/network_config.dart';
 import '../errors/app_error.dart';
 import '../ton/ton_network.dart';
@@ -21,7 +24,8 @@ import 'wc_config.dart';
 /// Only the integration is here; it can't be unit-tested without a live relay,
 /// so correctness of the *flows* is covered by the fake + the inbound coordinator
 /// tests, and this path is validated by on-device dogfooding.
-class ReownWalletConnectService implements TonWalletConnectService {
+class ReownWalletConnectService
+    implements TonWalletConnectService, BitcoinWalletConnectService {
   ReownWalletConnectService({String? projectId, PairingMetadata? metadata})
     : _projectId = projectId ?? wcProjectId,
       _metadata = metadata ?? _defaultMetadata;
@@ -38,7 +42,7 @@ class ReownWalletConnectService implements TonWalletConnectService {
 
   static const PairingMetadata _defaultMetadata = PairingMetadata(
     name: 'Wallet Demo',
-    description: 'Flutter Ethereum and TON wallet demo.',
+    description: 'Flutter Ethereum, TON and Bitcoin wallet demo.',
     url: 'https://github.com/code-agent-43824/mobile-wallet-demo',
     icons: <String>['https://avatars.githubusercontent.com/u/37784886'],
   );
@@ -57,10 +61,9 @@ class ReownWalletConnectService implements TonWalletConnectService {
       StreamController<WalletConnectRequest>.broadcast();
   final StreamController<List<WalletConnectSession>> _sessions =
       StreamController<List<WalletConnectSession>>.broadcast();
-  final _tonChanges = StreamController<void>.broadcast();
-  final _tonPairings = <String>{};
-  final _tonProposalIds = <int>{};
-  final _tonRequests = <WalletConnectRequest>[];
+  final _ton = _SideChannel('ton');
+  final _bitcoin = _SideChannel('bip122');
+  late final List<_SideChannel> _sides = [_ton, _bitcoin];
 
   /// Keeps the original reown proposal data (by id) so [approveSession] can
   /// build the response namespaces (chains/methods/events) faithfully.
@@ -124,7 +127,14 @@ class ReownWalletConnectService implements TonWalletConnectService {
   }
 
   @override
-  Future<void> pairTon(String uri) async {
+  Future<void> pairTon(String uri) => _pairSide(_ton, uri);
+
+  @override
+  Future<void> pairBitcoin(String uri) => _pairSide(_bitcoin, uri);
+
+  /// Pairs from a TON or Bitcoin page: the proposal that comes over this
+  /// pairing goes to that page whatever namespaces it names.
+  Future<void> _pairSide(_SideChannel side, String uri) async {
     final parsed = Uri.tryParse(uri.trim());
     final identity = parsed?.path.split('@');
     if (parsed == null ||
@@ -138,11 +148,11 @@ class ReownWalletConnectService implements TonWalletConnectService {
       );
     }
     await init();
-    _tonPairings.add(identity.first);
+    side.pairings.add(identity.first);
     try {
       await _requireKit().pair(uri: parsed);
     } catch (_) {
-      _tonPairings.remove(identity.first);
+      side.pairings.remove(identity.first);
       rethrow;
     }
   }
@@ -169,6 +179,53 @@ class ReownWalletConnectService implements TonWalletConnectService {
     properties: {'ton_getPublicKey': publicKey, 'ton_getStateInit': stateInit},
   );
 
+  @override
+  Future<WalletConnectSession> approveBitcoinSession({
+    required WalletConnectSessionProposal proposal,
+    required String account,
+    required List<Map<String, Object>> addresses,
+  }) async {
+    final session = await _approve(
+      proposal,
+      [account],
+      properties: {bitcoinAddressesProperty: jsonEncode(addresses)},
+    );
+    final parts = account.split(':');
+    await announceBitcoinAddresses(
+      topic: session.topic,
+      chainId: '${parts[0]}:${parts[1]}',
+      addresses: addresses,
+    );
+    return session;
+  }
+
+  @override
+  Future<void> announceBitcoinAddresses({
+    required String topic,
+    required String chainId,
+    required List<Map<String, Object>> addresses,
+  }) async {
+    final kit = _kit;
+    final namespace = kit?.getActiveSessions()[topic]?.namespaces['bip122'];
+    if (kit == null ||
+        namespace == null ||
+        !namespace.events.contains(bitcoinAddressesChanged)) {
+      return;
+    }
+    // Sent without waiting, as chainChanged: @walletconnect/sign-client
+    // never acknowledges a session event (see switchSessionChain).
+    kit
+        .emitSessionEvent(
+          topic: topic,
+          chainId: chainId,
+          event: SessionEventParams(
+            name: bitcoinAddressesChanged,
+            data: addresses,
+          ),
+        )
+        .ignore();
+  }
+
   Future<WalletConnectSession> _approve(
     WalletConnectSessionProposal proposal,
     List<String> accounts, {
@@ -186,7 +243,9 @@ class ReownWalletConnectService implements TonWalletConnectService {
       sessionProperties: properties,
     );
     _pendingProposals.remove(proposal.id);
-    _tonProposalIds.remove(proposal.id);
+    for (final side in _sides) {
+      side.proposalIds.remove(proposal.id);
+    }
     final session = response.session;
     _emitSessions();
     if (session == null) {
@@ -203,7 +262,9 @@ class ReownWalletConnectService implements TonWalletConnectService {
     String? reason,
   }) async {
     _pendingProposals.remove(proposal.id);
-    if (_tonProposalIds.remove(proposal.id)) _emitTon();
+    for (final side in _sides) {
+      if (side.proposalIds.remove(proposal.id)) side.emit();
+    }
     final kit = _kit;
     if (kit == null) {
       return;
@@ -226,30 +287,49 @@ class ReownWalletConnectService implements TonWalletConnectService {
     return kit
         .getActiveSessions()
         .values
-        .where((value) => !_isTonSession(value))
+        .where((value) => !_sides.any((side) => side.ownsSession(value)))
         .map(_mapSession)
         .toList();
   }
 
   @override
-  Stream<void> get tonChanges => _tonChanges.stream;
+  Stream<void> get tonChanges => _ton.changes.stream;
 
   @override
-  List<WalletConnectSessionProposal> get tonProposals => [
-    for (final id in _tonProposalIds)
+  List<WalletConnectSessionProposal> get tonProposals => _proposalsOf(_ton);
+
+  @override
+  List<WalletConnectSession> get tonSessions => _sessionsOf(_ton);
+
+  @override
+  List<WalletConnectRequest> get tonRequests =>
+      List.unmodifiable(_ton.requests);
+
+  @override
+  Stream<void> get bitcoinChanges => _bitcoin.changes.stream;
+
+  @override
+  List<WalletConnectSessionProposal> get bitcoinProposals =>
+      _proposalsOf(_bitcoin);
+
+  @override
+  List<WalletConnectSession> get bitcoinSessions => _sessionsOf(_bitcoin);
+
+  @override
+  List<WalletConnectRequest> get bitcoinRequests =>
+      List.unmodifiable(_bitcoin.requests);
+
+  List<WalletConnectSessionProposal> _proposalsOf(_SideChannel side) => [
+    for (final id in side.proposalIds)
       if (_pendingProposals[id] case final ProposalData proposal)
         _mapProposal(id, proposal),
   ];
 
-  @override
-  List<WalletConnectSession> get tonSessions =>
+  List<WalletConnectSession> _sessionsOf(_SideChannel side) =>
       (_kit?.getActiveSessions().values ?? const <SessionData>[])
-          .where(_isTonSession)
+          .where(side.ownsSession)
           .map(_mapSession)
           .toList();
-
-  @override
-  List<WalletConnectRequest> get tonRequests => List.unmodifiable(_tonRequests);
 
   @override
   Stream<List<WalletConnectSession>> get sessionsChanges => _sessions.stream;
@@ -262,7 +342,7 @@ class ReownWalletConnectService implements TonWalletConnectService {
     required WalletConnectRequest request,
     required Object result,
   }) async {
-    _removeTonRequest(request);
+    _removeSideRequest(request);
     final JsonRpcResponse response = JsonRpcResponse(
       id: request.id,
       jsonrpc: '2.0',
@@ -280,7 +360,7 @@ class ReownWalletConnectService implements TonWalletConnectService {
     required int code,
     required String message,
   }) async {
-    _removeTonRequest(request);
+    _removeSideRequest(request);
     final JsonRpcResponse response = JsonRpcResponse(
       id: request.id,
       jsonrpc: '2.0',
@@ -368,16 +448,23 @@ class ReownWalletConnectService implements TonWalletConnectService {
     await _proposals.close();
     await _requests.close();
     await _sessions.close();
-    await _tonChanges.close();
+    for (final side in _sides) {
+      await side.changes.close();
+    }
   }
 
   // --- reown event handlers ---
 
   void _onProposal(SessionProposalEvent event) {
     _pendingProposals[event.id] = event.params;
-    if (_tonPairings.remove(event.params.pairingTopic) ||
-        _proposesTonOnly(event.params)) {
-      if (!_validTonOrigin(event)) {
+    // A pairing made on a page claims its proposal before the namespaces do.
+    final side =
+        _sides
+            .where((side) => side.pairings.remove(event.params.pairingTopic))
+            .firstOrNull ??
+        _sides.where((side) => side.proposedOnly(event.params)).firstOrNull;
+    if (side != null) {
+      if (!_validSideOrigin(event)) {
         final proposal = _mapProposal(event.id, event.params);
         unawaited(
           rejectSession(
@@ -387,14 +474,14 @@ class ReownWalletConnectService implements TonWalletConnectService {
         );
         return;
       }
-      _tonProposalIds.add(event.id);
-      _emitTon();
+      side.proposalIds.add(event.id);
+      side.emit();
     } else if (!_proposals.isClosed) {
       _proposals.add(_mapProposal(event.id, event.params));
     }
   }
 
-  static bool _validTonOrigin(SessionProposalEvent event) {
+  static bool _validSideOrigin(SessionProposalEvent event) {
     final context = event.verifyContext;
     if (context == null) return true;
     if (context.validation.invalid ||
@@ -415,12 +502,13 @@ class ReownWalletConnectService implements TonWalletConnectService {
 
   void _onRequest(SessionRequestEvent event) {
     final request = _mapRequest(event);
-    if (request.chainId.startsWith('ton:')) {
-      if (!_tonRequests.any(
+    final side = _sides.where((side) => side.owns(request.chainId)).firstOrNull;
+    if (side != null) {
+      if (!side.requests.any(
         (value) => value.id == request.id && value.topic == request.topic,
       )) {
-        _tonRequests.add(request);
-        _emitTon();
+        side.requests.add(request);
+        side.emit();
       }
     } else if (!_requests.isClosed) {
       _requests.add(request);
@@ -430,7 +518,9 @@ class ReownWalletConnectService implements TonWalletConnectService {
   void _onSessionConnect(SessionConnect event) => _emitSessions();
 
   void _onSessionDelete(SessionDelete event) {
-    _tonRequests.removeWhere((request) => request.topic == event.topic);
+    for (final side in _sides) {
+      side.requests.removeWhere((request) => request.topic == event.topic);
+    }
     _emitSessions();
   }
 
@@ -438,26 +528,15 @@ class ReownWalletConnectService implements TonWalletConnectService {
     if (!_sessions.isClosed) {
       _sessions.add(activeSessions);
     }
-    _emitTon();
+    for (final side in _sides) {
+      side.emit();
+    }
   }
 
-  void _emitTon() {
-    if (!_tonChanges.isClosed) _tonChanges.add(null);
-  }
-
-  void _removeTonRequest(WalletConnectRequest request) {
-    if (_tonRequests.remove(request)) _emitTon();
-  }
-
-  static bool _isTonSession(SessionData data) =>
-      data.namespaces.keys.any((key) => key == 'ton' || key.startsWith('ton:'));
-
-  static bool _proposesTonOnly(ProposalData data) {
-    final namespaces = data.requiredNamespaces.isEmpty
-        ? data.optionalNamespaces
-        : data.requiredNamespaces;
-    return namespaces.isNotEmpty &&
-        namespaces.keys.every((key) => key == 'ton' || key.startsWith('ton:'));
+  void _removeSideRequest(WalletConnectRequest request) {
+    for (final side in _sides) {
+      if (side.requests.remove(request)) side.emit();
+    }
   }
 
   // --- mapping helpers ---
@@ -543,6 +622,33 @@ class ReownWalletConnectService implements TonWalletConnectService {
   );
 }
 
+/// One namespace handled on its own page — `ton` or `bip122` — beside the
+/// EVM connections: its pairings, proposals and requests.
+class _SideChannel {
+  _SideChannel(this.namespace);
+
+  final String namespace;
+  final changes = StreamController<void>.broadcast();
+  final pairings = <String>{};
+  final proposalIds = <int>{};
+  final requests = <WalletConnectRequest>[];
+
+  bool owns(String key) => key == namespace || key.startsWith('$namespace:');
+
+  bool ownsSession(SessionData data) => data.namespaces.keys.any(owns);
+
+  bool proposedOnly(ProposalData data) {
+    final namespaces = data.requiredNamespaces.isEmpty
+        ? data.optionalNamespaces
+        : data.requiredNamespaces;
+    return namespaces.isNotEmpty && namespaces.keys.every(owns);
+  }
+
+  void emit() {
+    if (!changes.isClosed) changes.add(null);
+  }
+}
+
 /// Pure namespace policy kept outside the relay client so required rejection
 /// and optional filtering are regression-testable without a live pairing.
 class WalletConnectNamespacePolicy {
@@ -553,31 +659,52 @@ class WalletConnectNamespacePolicy {
     required Map<String, RequiredNamespace> optionalNamespaces,
     required List<String> accounts,
   }) {
-    final ton =
-        accounts.isNotEmpty &&
-        accounts.every((account) => account.startsWith('ton:'));
-    final supportedChains = ton
-        ? {
-            for (final network in TonNetwork.values)
-              if (accounts.any(
-                (account) => account.startsWith('${network.caipId}:'),
-              ))
-                network.caipId,
-          }
-        : <String>{
-            for (final config in evmNetworkConfigs.values)
-              'eip155:${config.chainId}',
-          };
-    final supportedMethods = ton
-        ? TonDappMethod.values.map((method) => method.walletConnect).toSet()
-        : WalletConnectV2RequestCodec.supportedMethods;
+    // TON and Bitcoin sessions carry only their own namespace; anything else
+    // is an EVM session.
+    final side = <String>['ton', 'bip122']
+        .where(
+          (name) =>
+              accounts.isNotEmpty &&
+              accounts.every((account) => account.startsWith('$name:')),
+        )
+        .firstOrNull;
+    bool named(String caipId) =>
+        accounts.any((account) => account.startsWith('$caipId:'));
+    final supportedChains = switch (side) {
+      'ton' => {
+        for (final network in TonNetwork.values)
+          if (named(network.caipId)) network.caipId,
+      },
+      'bip122' => {
+        for (final chain in BitcoinChain.values)
+          if (named(chain.caipId)) chain.caipId,
+      },
+      _ => <String>{
+        for (final config in evmNetworkConfigs.values)
+          'eip155:${config.chainId}',
+      },
+    };
+    final supportedMethods = switch (side) {
+      'ton' =>
+        TonDappMethod.values.map((method) => method.walletConnect).toSet(),
+      'bip122' =>
+        BitcoinDappMethod.values.map((method) => method.walletConnect).toSet(),
+      _ => WalletConnectV2RequestCodec.supportedMethods,
+    };
+    // EVM events pass as asked; TON sends none, Bitcoin only its own.
+    final supportedEvents = switch (side) {
+      'ton' => const <String>{},
+      'bip122' => const {bitcoinAddressesChanged},
+      _ => null,
+    };
     final approved = <String, _ApprovedNamespace>{};
 
     requiredNamespaces.forEach((key, namespace) {
       final chains = _namespaceChains(
         key,
         namespace,
-        defaultTonChains: ton ? supportedChains : const {},
+        side: side,
+        sideChains: supportedChains,
       );
       final unsupportedChains = chains.difference(supportedChains);
       final unsupportedMethods = namespace.methods
@@ -585,7 +712,9 @@ class WalletConnectNamespacePolicy {
           .toList();
       if (unsupportedChains.isNotEmpty ||
           unsupportedMethods.isNotEmpty ||
-          (ton && (chains.isEmpty || namespace.events.isNotEmpty))) {
+          (side != null &&
+              (chains.isEmpty ||
+                  !namespace.events.every(supportedEvents!.contains)))) {
         throw WalletConnectServiceException.coded(
           AppErrorCode.wcUnsupportedNamespaces,
           <String, Object>{
@@ -599,7 +728,7 @@ class WalletConnectNamespacePolicy {
         );
       }
       approved
-          .putIfAbsent(ton ? 'ton' : key, _ApprovedNamespace.new)
+          .putIfAbsent(side ?? key, _ApprovedNamespace.new)
           .add(
             chains: chains,
             methods: namespace.methods,
@@ -611,7 +740,8 @@ class WalletConnectNamespacePolicy {
       final chains = _namespaceChains(
         key,
         namespace,
-        defaultTonChains: ton ? supportedChains : const {},
+        side: side,
+        sideChains: supportedChains,
       ).intersection(supportedChains);
       final methods = namespace.methods
           .where(supportedMethods.contains)
@@ -620,18 +750,20 @@ class WalletConnectNamespacePolicy {
         return;
       }
       approved
-          .putIfAbsent(ton ? 'ton' : key, _ApprovedNamespace.new)
+          .putIfAbsent(side ?? key, _ApprovedNamespace.new)
           .add(
             chains: chains,
             methods: methods,
-            events: ton ? const [] : namespace.events,
+            events: supportedEvents == null
+                ? namespace.events
+                : namespace.events.where(supportedEvents.contains),
           );
     });
 
-    if (ton && approved.isEmpty) {
-      throw const WalletConnectServiceException.coded(
+    if (side != null && approved.isEmpty) {
+      throw WalletConnectServiceException.coded(
         AppErrorCode.wcUnsupportedNamespaces,
-        {'chains': 'ton', 'methods': '—'},
+        {'chains': side, 'methods': '—'},
       );
     }
     return <String, Namespace>{
@@ -651,17 +783,17 @@ class WalletConnectNamespacePolicy {
     };
   }
 
+  /// The chains [namespace] names; a bare `ton` or `bip122` key without
+  /// chains means every chain the wallet offers there.
   Set<String> _namespaceChains(
     String key,
     RequiredNamespace namespace, {
-    required Set<String> defaultTonChains,
+    required String? side,
+    required Set<String> sideChains,
   }) =>
       (namespace.chains ??
               <String>[
-                if (key.contains(':'))
-                  key
-                else if (key == 'ton')
-                  ...defaultTonChains,
+                if (key.contains(':')) key else if (key == side) ...sideChains,
               ])
           .toSet();
 }

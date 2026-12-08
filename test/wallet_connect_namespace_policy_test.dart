@@ -33,6 +33,57 @@ void main() {
     expect(namespaces['ton']!.chains, ['ton:-3']);
   });
 
+  test('a Bitcoin session gets the chosen network, its methods and its '
+      'event only', () {
+    const policy = WalletConnectNamespacePolicy();
+    const testnet4 = 'bip122:00000000da84f2bafbbc53dee25a72ae';
+    const mainnet = 'bip122:000000000019d6689c085ae165831e93';
+    const account = '$testnet4:tb1qgsvdpdxec8hsu57lhxg5xem7refr233zqds492';
+    final namespaces = policy.build(
+      requiredNamespaces: const {},
+      optionalNamespaces: const {
+        'bip122': RequiredNamespace(
+          chains: [mainnet, testnet4],
+          methods: ['signPsbt', 'sendTransfer', 'signTransaction'],
+          events: ['bip122_addressesChanged', 'accountsChanged'],
+        ),
+        'eip155': RequiredNamespace(
+          chains: ['eip155:1'],
+          methods: ['personal_sign'],
+          events: [],
+        ),
+      },
+      accounts: const [account],
+    );
+    expect(namespaces.keys, ['bip122']);
+    final namespace = namespaces['bip122']!;
+    expect(namespace.chains, [testnet4]);
+    expect(namespace.accounts, [account]);
+    expect(namespace.methods, ['signPsbt', 'sendTransfer']);
+    expect(namespace.events, ['bip122_addressesChanged']);
+
+    expect(
+      () => policy.build(
+        requiredNamespaces: const {
+          'bip122': RequiredNamespace(
+            chains: [mainnet],
+            methods: ['signPsbt'],
+            events: [],
+          ),
+        },
+        optionalNamespaces: const {},
+        accounts: const [account],
+      ),
+      throwsA(
+        isA<WalletConnectServiceException>().having(
+          (error) => error.message,
+          'message',
+          contains(mainnet),
+        ),
+      ),
+    );
+  });
+
   test('filters unsupported optional chains and methods from approval', () {
     const address = '0x1111111111111111111111111111111111111111';
     final result = const WalletConnectNamespacePolicy().build(

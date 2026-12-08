@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
@@ -140,6 +141,84 @@ class _TonDappKit extends _SignClientDappKit {
   };
 }
 
+/// A Bitcoin-only dApp: its proposal names only `bip122`, so it reaches the
+/// Bitcoin page without a pairing made there.
+class _BitcoinDappKit extends _SignClientDappKit {
+  _BitcoinDappKit() : super(_sepoliaSession());
+
+  final _proposal = Event<SessionProposalEvent>();
+  final _request = Event<SessionRequestEvent>();
+  final _connect = Event<SessionConnect>();
+  final _delete = Event<SessionDelete>();
+
+  @override
+  Event<SessionProposalEvent> get onSessionProposal => _proposal;
+  @override
+  Event<SessionRequestEvent> get onSessionRequest => _request;
+  @override
+  Event<SessionConnect> get onSessionConnect => _connect;
+  @override
+  Event<SessionDelete> get onSessionDelete => _delete;
+
+  Map<String, String>? properties;
+  SessionData? bitcoinSession;
+
+  void propose() => onSessionProposal.broadcast(
+    SessionProposalEvent(
+      9,
+      ProposalData(
+        id: 9,
+        expiry: 4102444800,
+        relays: [Relay('irn')],
+        proposer: session.peer,
+        requiredNamespaces: const {},
+        optionalNamespaces: const {
+          'bip122': RequiredNamespace(
+            chains: [_bitcoinMainnet, _bitcoinTestnet4],
+            methods: [
+              'signMessage',
+              'signPsbt',
+              'sendTransfer',
+              'getAccountAddresses',
+            ],
+            events: ['bip122_addressesChanged'],
+          ),
+        },
+        pairingTopic: 'unrelated-pairing',
+      ),
+    ),
+  );
+
+  @override
+  Future<ApproveResponse> approveSession({
+    required int id,
+    required Map<String, Namespace> namespaces,
+    Map<String, String>? sessionProperties,
+    String? relayProtocol,
+    ProposalRequestsResponses? proposalRequestsResponses,
+  }) async {
+    expect(id, 9);
+    properties = sessionProperties;
+    final approved = session.copyWith(
+      topic: 'bitcoin-topic',
+      namespaces: namespaces,
+      sessionProperties: sessionProperties,
+    );
+    bitcoinSession = approved;
+    return ApproveResponse(topic: approved.topic, session: approved);
+  }
+
+  @override
+  Map<String, SessionData> getActiveSessions() => {
+    session.topic: session,
+    if (bitcoinSession case final SessionData bitcoin) bitcoin.topic: bitcoin,
+  };
+}
+
+const _bitcoinMainnet = 'bip122:000000000019d6689c085ae165831e93';
+const _bitcoinTestnet4 = 'bip122:00000000da84f2bafbbc53dee25a72ae';
+const _bitcoinAddress = 'tb1qgsvdpdxec8hsu57lhxg5xem7refr233zqds492';
+
 SessionData _sepoliaSession() {
   const metadata = PairingMetadata(
     name: 'dApp',
@@ -221,6 +300,71 @@ void main() {
       expect(service.tonRequests, isEmpty);
     },
   );
+
+  test('a Bitcoin-only proposal and its requests stay off the EVM and TON '
+      'queues; approval carries the addresses', () async {
+    final kit = _BitcoinDappKit();
+    final service = ReownWalletConnectService.withKit(kit, listen: true);
+    addTearDown(service.dispose);
+    final evmProposals = <WalletConnectSessionProposal>[];
+    final evmSubscription = service.sessionProposals.listen(evmProposals.add);
+    addTearDown(evmSubscription.cancel);
+
+    kit.propose();
+    await Future<void>.delayed(Duration.zero);
+    expect(evmProposals, isEmpty);
+    expect(service.tonProposals, isEmpty);
+    final proposal = service.bitcoinProposals.single;
+    const addresses = [
+      {'address': _bitcoinAddress, 'publicKey': '02ab', 'intention': 'payment'},
+    ];
+    await service.approveBitcoinSession(
+      proposal: proposal,
+      account: '$_bitcoinTestnet4:$_bitcoinAddress',
+      addresses: addresses,
+    );
+    final namespace = kit.bitcoinSession!.namespaces['bip122']!;
+    expect(namespace.chains, [_bitcoinTestnet4]);
+    expect(namespace.accounts, ['$_bitcoinTestnet4:$_bitcoinAddress']);
+    expect(namespace.events, ['bip122_addressesChanged']);
+    expect(kit.properties, {
+      'bip122_getAccountAddresses': jsonEncode(addresses),
+    });
+    expect(kit.events.single.chainId, _bitcoinTestnet4);
+    expect(kit.events.single.event.name, 'bip122_addressesChanged');
+    expect(kit.events.single.event.data, addresses);
+    expect(service.bitcoinProposals, isEmpty);
+    expect(service.bitcoinSessions.single.topic, 'bitcoin-topic');
+    expect(service.activeSessions.single.topic, _topic);
+    expect(service.tonSessions, isEmpty);
+
+    kit.onSessionRequest.broadcast(
+      SessionRequestEvent(
+        11,
+        'bitcoin-topic',
+        'signMessage',
+        _bitcoinTestnet4,
+        {'account': _bitcoinAddress, 'message': 'Hello'},
+        TransportType.relay,
+      ),
+    );
+    final request = service.bitcoinRequests.single;
+    expect((request.params.single as Map)['message'], 'Hello');
+    expect(service.tonRequests, isEmpty);
+    await service.respondResult(
+      request: request,
+      result: {'address': _bitcoinAddress, 'signature': '27aa'},
+    );
+    expect(kit.responses.single.id, 11);
+    expect(service.bitcoinRequests, isEmpty);
+
+    await service.announceBitcoinAddresses(
+      topic: 'bitcoin-topic',
+      chainId: _bitcoinTestnet4,
+      addresses: addresses,
+    );
+    expect(kit.events, hasLength(2));
+  });
 
   test('a chain switch is answered although the dApp never acknowledges '
       'chainChanged', () async {
