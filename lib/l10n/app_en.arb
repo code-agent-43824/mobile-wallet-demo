@@ -1077,5 +1077,8 @@
   "btcWcBroadcastNote": "Once signed, the transfer is broadcast at once.",
   "btcWcAmount": "Amount: {amount} {symbol}",
   "@btcWcAmount": {"placeholders": {"amount": {"type": "String"}, "symbol": {"type": "String"}}},
-  "btcWcReject": "Reject"
+  "btcWcReject": "Reject",
+  "wcOtherNetworks": "TON and Bitcoin requests",
+  "wcWaitingCount": "Waiting for you: {count}",
+  "@wcWaitingCount": {"placeholders": {"count": {"type": "int"}}}
 }

@@ -12,6 +12,8 @@ class _BitcoinWalletPage extends StatefulWidget {
     required this.client,
     required this.scanner,
     required this.walletConnect,
+    this.showWalletConnect = false,
+    this.chain,
   });
 
   final WalletFlowController controller;
@@ -22,6 +24,13 @@ class _BitcoinWalletPage extends StatefulWidget {
   /// WalletConnect `bip122`; null where the app has no relay (desktop, or
   /// no project id).
   final BitcoinWalletConnectService? walletConnect;
+
+  /// Opens straight on the WalletConnect connections (from Связи).
+  final bool showWalletConnect;
+
+  /// The network shown instead of the remembered one, without changing it:
+  /// that of the waiting request.
+  final BitcoinChain? chain;
 
   @override
   State<_BitcoinWalletPage> createState() => _BitcoinWalletPageState();
@@ -70,15 +79,31 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     final wallet = _controller.isBitcoinAvailable
         ? _controller.summary?.address
         : null;
-    final chain = await _preference.read();
+    final chain = widget.chain ?? await _preference.read();
     final accounts = wallet == null
         ? null
         : await _keys.read(walletAddress: wallet);
     if (!mounted) return;
     _chain = chain;
     _accounts = accounts;
-    await _show(accounts?[chain]);
+    final account = accounts?[chain];
+    final walletConnect = widget.walletConnect;
+    if (widget.showWalletConnect &&
+        account != null &&
+        walletConnect != null &&
+        walletConnect.isAvailable) {
+      // The page loads underneath; back from there lands on it.
+      unawaited(_openConnections(account, walletConnect));
+    }
+    await _show(account);
   }
+
+  /// Proposals and this network's requests waiting for the user.
+  int _walletConnectWaiting(BitcoinWalletConnectService wc) =>
+      wc.bitcoinProposals.length +
+      wc.bitcoinRequests
+          .where((request) => request.chainId == _chain.caipId)
+          .length;
 
   /// Shows [account] — the wallet's address on [_chain] — from a clean slate.
   Future<void> _show(BitcoinAccount? account) async {
@@ -498,10 +523,19 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                               case final BitcoinWalletConnectService wc
                               when wc.isAvailable) ...[
                             const SizedBox(height: NocturneSpacing.x3),
-                            OutlinedButton.icon(
-                              onPressed: () => _openConnections(account, wc),
-                              icon: const Icon(Icons.link),
-                              label: Text(l10n.btcConnections),
+                            ListenableBuilder(
+                              // The controller repaints on Bitcoin
+                              // WalletConnect changes.
+                              listenable: _controller,
+                              builder: (context, _) => OutlinedButton.icon(
+                                onPressed: () => _openConnections(account, wc),
+                                icon: Badge.count(
+                                  count: _walletConnectWaiting(wc),
+                                  isLabelVisible: _walletConnectWaiting(wc) > 0,
+                                  child: const Icon(Icons.link),
+                                ),
+                                label: Text(l10n.btcConnections),
+                              ),
                             ),
                           ],
                           if (pending != null) ...[

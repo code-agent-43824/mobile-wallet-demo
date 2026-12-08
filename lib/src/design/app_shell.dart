@@ -26,6 +26,7 @@ class AppTabItem {
     required this.label,
     required this.icon,
     this.iosSymbol,
+    this.badge = 0,
   });
 
   final AppTab tab;
@@ -34,6 +35,9 @@ class AppTabItem {
 
   /// The SF Symbol the system tab bar shows on iOS; [icon] when null.
   final String? iosSymbol;
+
+  /// How many things on the tab wait for the user; none shown at zero.
+  final int badge;
 }
 
 /// The redesigned app shell: a platform-appropriate header, the tab body, and
@@ -155,6 +159,7 @@ class AppShell extends StatelessWidget {
                 final String symbol => UIKitTabIcon.symbol(symbol),
                 null => UIKitTabIcon.icon(item.icon),
               },
+              badge: item.badge > 0 ? '${item.badge}' : null,
             ),
         ],
         selectedId: currentTab.name,
@@ -450,7 +455,11 @@ class _ShellTabButton extends StatelessWidget {
                           Radius.circular(999),
                         ),
                       ),
-                child: Icon(item.icon, size: 22, color: foreground),
+                child: Badge.count(
+                  count: item.badge,
+                  isLabelVisible: item.badge > 0,
+                  child: Icon(item.icon, size: 22, color: foreground),
+                ),
               ),
               const SizedBox(height: 3),
               // Shrinks to fit instead of cutting the word short at large

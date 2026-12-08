@@ -39,6 +39,10 @@ class _ConnectionsStage extends StatefulWidget {
     required this.onSignAirGapRequest,
     required this.onClearAirGapRequest,
     required this.onDisconnect,
+    required this.tonWaiting,
+    required this.bitcoinWaiting,
+    required this.onOpenTon,
+    required this.onOpenBitcoin,
     required this.onBack,
   });
 
@@ -92,6 +96,13 @@ class _ConnectionsStage extends StatefulWidget {
   onSignAirGapRequest;
   final VoidCallback onClearAirGapRequest;
   final Future<void> Function(String topic) onDisconnect;
+
+  /// TON and Bitcoin requests wait on their own pages; Связи counts them
+  /// and opens those pages.
+  final int tonWaiting;
+  final int bitcoinWaiting;
+  final VoidCallback onOpenTon;
+  final VoidCallback onOpenBitcoin;
   final VoidCallback onBack;
 
   @override
@@ -337,6 +348,23 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
             onApprove: () => _approveRequest(request),
             onReject: () => _rejectRequest(request),
           ),
+        ],
+        if (widget.tonWaiting > 0 || widget.bitcoinWaiting > 0) ...[
+          const SizedBox(height: 24),
+          _SectionTitle(l10n.wcOtherNetworks),
+          for (final (name, waiting, open) in [
+            ('TON', widget.tonWaiting, widget.onOpenTon),
+            ('Bitcoin', widget.bitcoinWaiting, widget.onOpenBitcoin),
+          ])
+            if (waiting > 0)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.hub_outlined),
+                title: Text(name),
+                subtitle: Text(l10n.wcWaitingCount(waiting)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: open,
+              ),
         ],
         const SizedBox(height: 24),
         _SectionTitle(l10n.wcActiveSessions),

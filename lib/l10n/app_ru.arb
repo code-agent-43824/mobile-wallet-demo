@@ -554,5 +554,7 @@
   "btcWcMessageSigned": "Сообщение подписано.",
   "btcWcBroadcastNote": "После подписи перевод сразу уйдёт в сеть.",
   "btcWcAmount": "Сумма: {amount} {symbol}",
-  "btcWcReject": "Отклонить"
+  "btcWcReject": "Отклонить",
+  "wcOtherNetworks": "Запросы TON и Bitcoin",
+  "wcWaitingCount": "Ждут ответа: {count}"
 }

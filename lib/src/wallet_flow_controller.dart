@@ -175,6 +175,14 @@ class WalletFlowController extends ChangeNotifier {
       }
       _notify();
     });
+    // TON and Bitcoin answer on their own pages; the shell only counts what
+    // waits there, so their changes repaint it.
+    _sideChannelSubs = [
+      if (_walletConnectService case final TonWalletConnectService ton)
+        ton.tonChanges.listen((_) => _notify()),
+      if (_walletConnectService case final BitcoinWalletConnectService btc)
+        btc.bitcoinChanges.listen((_) => _notify()),
+    ];
     unawaited(_walletConnectService.init());
   }
 
@@ -221,6 +229,7 @@ class WalletFlowController extends ChangeNotifier {
   late final StreamSubscription<List<WalletConnectSession>>
   _walletConnectSessionsSub;
   late final StreamSubscription<WalletConnectRequest> _walletConnectRequestSub;
+  late final List<StreamSubscription<void>> _sideChannelSubs;
 
   /// Stateless signing authorizer used by the unlocked send flow.
   final WalletOperationAuthorizer walletOperationAuthorizer =
@@ -327,6 +336,39 @@ class WalletFlowController extends ChangeNotifier {
 
   int get pendingRequestCount => _pendingRequests.length;
 
+  /// TON proposals and requests waiting on the TON page.
+  int get tonWalletConnectWaiting => switch (_walletConnectService) {
+    final TonWalletConnectService ton =>
+      ton.tonProposals.length + ton.tonRequests.length,
+    _ => 0,
+  };
+
+  /// Bitcoin proposals and requests waiting on the Bitcoin page.
+  int get bitcoinWalletConnectWaiting => switch (_walletConnectService) {
+    final BitcoinWalletConnectService btc =>
+      btc.bitcoinProposals.length + btc.bitcoinRequests.length,
+    _ => 0,
+  };
+
+  /// The network of the first waiting Bitcoin request: the page answers
+  /// only requests for the network it shows.
+  BitcoinChain? get bitcoinWalletConnectChain {
+    final service = _walletConnectService;
+    if (service is! BitcoinWalletConnectService) return null;
+    final chainId = service.bitcoinRequests.firstOrNull?.chainId;
+    return BitcoinChain.values
+        .where((chain) => chain.caipId == chainId)
+        .firstOrNull;
+  }
+
+  /// Everything WalletConnect waits on the user for, on every network: the
+  /// count on the Связи tab.
+  int get walletConnectWaiting =>
+      (_pendingProposal == null ? 0 : 1) +
+      _pendingRequests.length +
+      tonWalletConnectWaiting +
+      bitcoinWalletConnectWaiting;
+
   /// Whether [request] is still the one awaiting a decision: a tap or a PIN
   /// sheet meant for an answered request must not act on the next one.
   bool isPendingRequest(WalletConnectRequest request) {
@@ -400,6 +442,9 @@ class WalletFlowController extends ChangeNotifier {
     unawaited(_walletConnectProposalSub.cancel());
     unawaited(_walletConnectSessionsSub.cancel());
     unawaited(_walletConnectRequestSub.cancel());
+    for (final subscription in _sideChannelSubs) {
+      unawaited(subscription.cancel());
+    }
     super.dispose();
   }
 

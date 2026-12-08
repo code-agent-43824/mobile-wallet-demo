@@ -206,7 +206,23 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                                 walletConnect: widget.walletConnect,
                               ),
                             ),
-                            icon: const Icon(Icons.link),
+                            icon: switch (widget.walletConnect) {
+                              final TonWalletConnectService wc =>
+                                StreamBuilder<void>(
+                                  stream: wc.tonChanges,
+                                  builder: (context, _) {
+                                    final waiting =
+                                        wc.tonProposals.length +
+                                        wc.tonRequests.length;
+                                    return Badge.count(
+                                      count: waiting,
+                                      isLabelVisible: waiting > 0,
+                                      child: const Icon(Icons.link),
+                                    );
+                                  },
+                                ),
+                              null => const Icon(Icons.link),
+                            },
                             label: Text(l10n.tonConnections),
                           ),
                           TextButton.icon(

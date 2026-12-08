@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_psbt.dart';
@@ -90,6 +91,11 @@ class _Explorer {
   );
 }
 
+/// Badges with their count showing.
+final _shownBadges = find.byWidgetPredicate(
+  (widget) => widget is Badge && widget.isLabelVisible,
+);
+
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder.last);
   await tester.pumpAndSettle();
@@ -137,73 +143,96 @@ String _dappPsbt(BitcoinAccount account) {
   return StringUtils.decode(builder.toBytes(), encoding: StringEncoding.base64);
 }
 
+/// A wallet with Bitcoin turned on and a dApp connected from the Bitcoin
+/// page on testnet4, left on its connections page.
+Future<
+  ({
+    InMemorySecureKeyValueStore store,
+    _Explorer explorer,
+    BitcoinDappKit kit,
+    ReownWalletConnectService service,
+    BitcoinAccount account,
+    List<Map<String, String>> addresses,
+  })
+>
+_connected(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(430, 1400));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final store = InMemorySecureKeyValueStore();
+  final explorer = _Explorer();
+  final kit = BitcoinDappKit();
+  final service = ReownWalletConnectService.withKit(kit, listen: true);
+  await tester.pumpWidget(
+    MobileWalletDemoApp(
+      locale: const Locale('ru'),
+      store: store,
+      blockchainProvider: _FakeBlockchainProvider(),
+      bitcoinClient: explorer.client(),
+      walletConnectService: service,
+    ),
+  );
+  await tester.pumpAndSettle();
+  await _tap(tester, find.text('Создать кошелёк'));
+  final fields = find.byType(TextField);
+  await tester.enterText(fields.at(0), '1234');
+  await tester.enterText(fields.at(1), '1234');
+  await _tap(tester, find.text('Создать кошелёк'));
+  await _tap(tester, find.text('Я сохранил seed-фразу'));
+  await _tap(tester, find.text('Пока без биометрии'));
+  await _tap(tester, find.text('Ethereum Mainnet'));
+  await _tap(tester, find.text('Bitcoin'));
+  await _tap(tester, find.text('Включить Bitcoin'));
+  await _confirmWithPin(tester, 'Bitcoin включён.');
+  final keys =
+      jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
+          as Map<String, dynamic>;
+  final account = BitcoinAccount(
+    chain: BitcoinChain.testnet4,
+    publicKeyHex: keys.values.single as String,
+  );
+
+  // Pairing from the Bitcoin page; the dApp gets this network's address.
+  await _tap(tester, find.text('Подключения WalletConnect'));
+  expect(find.text('Подключений и запросов нет.'), findsOneWidget);
+  await tester.enterText(
+    find.byType(TextField),
+    'wc:pairing-topic@2?relay-protocol=irn&symKey=demo',
+  );
+  await _tap(tester, find.text('Подключить dApp'));
+  await _tap(tester, find.text('Bitcoin dApp'));
+  expect(find.text('btc.dapp.example'), findsOneWidget);
+  await _tap(tester, find.text('Подключить dApp'));
+  final namespace = kit.open['bitcoin-topic']!.namespaces['bip122']!;
+  expect(namespace.chains, [_testnet4]);
+  expect(namespace.accounts, [account.caipAccount]);
+  final addresses = [
+    {
+      'address': account.address,
+      'publicKey': account.publicKeyHex,
+      'intention': 'payment',
+    },
+  ];
+  expect(kit.properties, {'bip122_getAccountAddresses': jsonEncode(addresses)});
+  expect(kit.events.single.name, 'bip122_addressesChanged');
+  expect(find.text('Подключено'), findsOneWidget);
+  return (
+    store: store,
+    explorer: explorer,
+    kit: kit,
+    service: service,
+    account: account,
+    addresses: addresses,
+  );
+}
+
 void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
   testWidgets('Bitcoin WalletConnect: connects, answers addresses, signs a '
       'message and a PSBT, sends, refuses and disconnects', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(430, 1400));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final store = InMemorySecureKeyValueStore();
-    final explorer = _Explorer();
-    final kit = BitcoinDappKit();
-    final service = ReownWalletConnectService.withKit(kit, listen: true);
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        locale: const Locale('ru'),
-        store: store,
-        blockchainProvider: _FakeBlockchainProvider(),
-        bitcoinClient: explorer.client(),
-        walletConnectService: service,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await _tap(tester, find.text('Создать кошелёк'));
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), '1234');
-    await tester.enterText(fields.at(1), '1234');
-    await _tap(tester, find.text('Создать кошелёк'));
-    await _tap(tester, find.text('Я сохранил seed-фразу'));
-    await _tap(tester, find.text('Пока без биометрии'));
-    await _tap(tester, find.text('Ethereum Mainnet'));
-    await _tap(tester, find.text('Bitcoin'));
-    await _tap(tester, find.text('Включить Bitcoin'));
-    await _confirmWithPin(tester, 'Bitcoin включён.');
-    final keys =
-        jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
-            as Map<String, dynamic>;
-    final account = BitcoinAccount(
-      chain: BitcoinChain.testnet4,
-      publicKeyHex: keys.values.single as String,
-    );
-
-    // Pairing from the Bitcoin page; the dApp gets this network's address.
-    await _tap(tester, find.text('Подключения WalletConnect'));
-    expect(find.text('Подключений и запросов нет.'), findsOneWidget);
-    await tester.enterText(
-      find.byType(TextField),
-      'wc:pairing-topic@2?relay-protocol=irn&symKey=demo',
-    );
-    await _tap(tester, find.text('Подключить dApp'));
-    await _tap(tester, find.text('Bitcoin dApp'));
-    expect(find.text('btc.dapp.example'), findsOneWidget);
-    await _tap(tester, find.text('Подключить dApp'));
-    final namespace = kit.open['bitcoin-topic']!.namespaces['bip122']!;
-    expect(namespace.chains, [_testnet4]);
-    expect(namespace.accounts, [account.caipAccount]);
-    final addresses = [
-      {
-        'address': account.address,
-        'publicKey': account.publicKeyHex,
-        'intention': 'payment',
-      },
-    ];
-    expect(kit.properties, {
-      'bip122_getAccountAddresses': jsonEncode(addresses),
-    });
-    expect(kit.events.single.name, 'bip122_addressesChanged');
-    expect(find.text('Подключено'), findsOneWidget);
+    final (:store, :explorer, :kit, :service, :account, :addresses) =
+        await _connected(tester);
 
     // Addresses are public: answered without a prompt.
     final asked = kit.ask('getAccountAddresses', {'account': account.address});
@@ -326,6 +355,50 @@ void main() {
     await _tap(tester, find.byType(BackButton));
     expect(find.text('Последний перевод ждёт подтверждения.'), findsOneWidget);
     expect(find.text('Ускорить'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await service.dispose();
+  });
+
+  testWidgets('Bitcoin WalletConnect: a request waits in Связи, counted on '
+      'the tab, and opens on its own network', (tester) async {
+    final (:store, :kit, :service, :account, explorer: _, addresses: _) =
+        await _connected(tester);
+
+    // The page is left on Mainnet: the next opening would show Mainnet.
+    await _tap(tester, find.byType(BackButton));
+    await _tap(tester, find.text('Bitcoin testnet4'));
+    await _tap(tester, find.text('Bitcoin Mainnet'));
+    await _tap(tester, find.byType(BackButton));
+    expect(_shownBadges, findsNothing);
+
+    final asked = kit.ask('signMessage', {
+      'account': account.address,
+      'message': 'Из Связей',
+    });
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: _shownBadges, matching: find.text('1')),
+      findsOneWidget,
+    );
+
+    await _tap(tester, find.text('Связи'));
+    expect(find.text('Запросы TON и Bitcoin'), findsOneWidget);
+    expect(find.text('Ждут ответа: 1'), findsOneWidget);
+    await _tap(tester, find.widgetWithText(ListTile, 'Bitcoin'));
+    // Straight on the connections of the request's network, testnet4,
+    // without changing the remembered one.
+    expect(find.text('Подпись сообщения'), findsOneWidget);
+    expect(find.text(account.address), findsOneWidget);
+    expect(await store.read(BitcoinChainPreference.storageKey), 'mainnet');
+
+    await _tap(tester, find.byTooltip('Отклонить запрос'));
+    expect(kit.answer(asked).error?.code, 5000);
+    await _tap(tester, find.byType(BackButton));
+    expect(find.text('Bitcoin testnet4'), findsOneWidget);
+    await _tap(tester, find.byType(BackButton));
+    expect(find.text('Запросы TON и Bitcoin'), findsNothing);
+    expect(_shownBadges, findsNothing);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await service.dispose();
   });

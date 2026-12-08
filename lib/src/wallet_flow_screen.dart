@@ -158,7 +158,12 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
 
   bool _bitcoinRouteOpen = false;
 
-  Future<void> _openBitcoinWallet() async {
+  /// Opens the Bitcoin page; with [showWalletConnect], straight on its
+  /// WalletConnect connections (from Связи), on [chain] when given.
+  Future<void> _openBitcoinWallet({
+    bool showWalletConnect = false,
+    BitcoinChain? chain,
+  }) async {
     if (!mounted || _bitcoinRouteOpen) return;
     _bitcoinRouteOpen = true;
     final relay = widget.walletConnectService;
@@ -171,6 +176,8 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             client: widget.bitcoinClient,
             scanner: widget.qrScanner,
             walletConnect: relay is BitcoinWalletConnectService ? relay : null,
+            showWalletConnect: showWalletConnect,
+            chain: chain,
           ),
         ),
       );
@@ -445,6 +452,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
               label: l10n.tabConnections,
               icon: Icons.hub_outlined,
               iosSymbol: 'link',
+              badge: _controller.walletConnectWaiting,
             ),
             AppTabItem(
               tab: AppTab.settings,
@@ -737,6 +745,13 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           onClearAirGapRequest: controller.clearAirGapRequest,
           onDisconnect: (topic) =>
               controller.disconnectWalletConnectSession(topic: topic),
+          tonWaiting: controller.tonWalletConnectWaiting,
+          bitcoinWaiting: controller.bitcoinWalletConnectWaiting,
+          onOpenTon: _openTonWallet,
+          onOpenBitcoin: () => _openBitcoinWallet(
+            showWalletConnect: true,
+            chain: controller.bitcoinWalletConnectChain,
+          ),
           onBack: controller.closeConnections,
         );
     }

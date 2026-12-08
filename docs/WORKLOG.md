@@ -9,10 +9,12 @@ was planned, what shipped, and what's next.
 Entry template:
 
 ```
-## 2026-12-08 — Bitcoin и TON вровень с ETH: PSBT в «ожидающих», запросы во «Связях» — branch main — in progress
+## 2026-12-08 — Bitcoin и TON вровень с ETH: PSBT в «ожидающих», запросы во «Связях» — branch main — done
 - Plan: владелец выбрал два пробела из сверки Bitcoin с ETH и TON (`PLAN.md`). (1) Отправленный кошельком PSBT (AirGap и `signPsbt` с `broadcast`) не попадал в «ожидающие»: нет отслеживания и «Ускорить». `BitcoinPendingSend` получает счёт и необязательный план; план из PSBT строится, только когда замена собирается тем же `BitcoinTransferBuilder.bump` (свои входы, один получатель, одна сдача, сигнал RBF). (2) Запросы TON и Bitcoin видны только на странице своей сети; у ETH они копятся во вкладке «Связи». Контроллер считает ждущие запросы всех трёх каналов, вкладка «Связи» показывает значок, во «Связях» — блок TON/Bitcoin с переходом.
 - Done: (1) отправленный PSBT ждёт на странице Bitcoin: `BitcoinPendingSend` — счёт и необязательный план; план из PSBT (`replaceablePlan`) — когда замену соберёт `BitcoinTransferBuilder.bump`; AirGap и WalletConnect отдают отправку странице через `onSent`. Размер транзакции считается по BIP141 сам: `getVSize` у `bitcoin_base` занижает на 1 vB (`JOURNAL.md`).
-- Next / open: (2) запросы TON и Bitcoin во «Связях».
+  (2) контроллер считает ждущие запросы EVM, TON и Bitcoin (`walletConnectWaiting`, слушает `tonChanges`/`bitcoinChanges`); значок на вкладке «Связи» (Material — `Badge`, iOS — `badge` у `UIKitTab`); во «Связях» — блок TON/Bitcoin; Bitcoin открывается на подключениях сети первого запроса, не меняя запомненную; значки у «Подключений» на страницах TON и Bitcoin. Вопреки прежнему ответу владельцу у ETH нет подсказки поверх экрана — его запросы копятся во «Связях»; значок теперь общий для всех трёх.
+- Не проверено: на устройствах; живой dApp через relay.
+- Next / open: проверки владельца на устройствах; релиз — по слову владельца.
 
 ## 2026-12-08 — Bitcoin Mainnet, AirGap (PSBT), WalletConnect — branch main — done
 - Plan: владелец поручил добавить Mainnet, AirGap и WalletConnect для Bitcoin в порядке Mainnet → PSBT → `bip122` (`PLAN.md`). В `bitcoin_base` 8.0.0 есть разбор и асинхронная подпись PSBT — подпись карты подключается через свой подписант. Форматы экспорта и спецификация Reown проверяются по первоисточникам до кода. Каждый шаг — свои коммиты с тестами.

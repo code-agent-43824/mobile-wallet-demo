@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/design/app_shell.dart';
+import 'package:mobile_wallet_demo/src/design/app_theme.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:uikit_tab_bar/uikit_tab_bar.dart';
@@ -149,7 +151,53 @@ void main() {
       await uiKit.tap('settings');
       expect(find.text('Активный адрес'), findsOneWidget);
       expect(uiKit.states.last['selectedId'], 'settings');
+      // Nothing waits in WalletConnect: no tab carries a badge.
+      expect(
+        (uiKit.states.last['tabs']! as List<Object?>).map(
+          (tab) => (tab! as Map<Object?, Object?>)['badge'],
+        ),
+        everyElement(isNull),
+      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets('iOS 26+: a count on a tab is the system tab bar\'s badge', (
+    tester,
+  ) async {
+    final uiKit = _FakeUiKit(tester);
+    Widget shell(int waiting) => MaterialApp(
+      theme: buildNocturneTheme(platform: TargetPlatform.iOS),
+      home: AppShell(
+        title: 'Связи',
+        tabs: [
+          const AppTabItem(
+            tab: AppTab.wallet,
+            label: 'Кошелёк',
+            icon: Icons.account_balance_wallet_outlined,
+          ),
+          AppTabItem(
+            tab: AppTab.connections,
+            label: 'Связи',
+            icon: Icons.hub_outlined,
+            badge: waiting,
+          ),
+        ],
+        currentTab: AppTab.wallet,
+        onTabSelected: (_) {},
+        child: const SizedBox.shrink(),
+      ),
+    );
+    List<Object?> badges() => [
+      for (final tab in uiKit.states.last['tabs']! as List<Object?>)
+        (tab! as Map<Object?, Object?>)['badge'],
+    ];
+
+    await tester.pumpWidget(shell(3));
+    await tester.pumpAndSettle();
+    expect(badges(), [null, '3']);
+    await tester.pumpWidget(shell(0));
+    await tester.pumpAndSettle();
+    expect(badges(), [null, null]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
