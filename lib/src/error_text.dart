@@ -90,6 +90,12 @@ String describeAppError(
     AppErrorCode.bitcoinAddressInvalid => l10n.errBitcoinAddressInvalid,
     AppErrorCode.bitcoinAmountTooSmall => l10n.errBitcoinAmountTooSmall,
     AppErrorCode.bitcoinInsufficientFunds => l10n.errBitcoinInsufficientFunds,
+    AppErrorCode.bitcoinPsbtMalformed => l10n.errBitcoinPsbtMalformed(
+      arg('detail'),
+    ),
+    AppErrorCode.bitcoinPsbtNothingToSign => l10n.errBitcoinPsbtNothingToSign,
+    AppErrorCode.bitcoinPsbtSighashUnsupported =>
+      l10n.errBitcoinPsbtSighashUnsupported,
     AppErrorCode.tonAccountUnavailable => l10n.errTonAccountUnavailable,
     AppErrorCode.tonJettonUnavailable => l10n.errTonJettonUnavailable,
     AppErrorCode.tonOtherNetwork => l10n.errTonOtherNetwork,

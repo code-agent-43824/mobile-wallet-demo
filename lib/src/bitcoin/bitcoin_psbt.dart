@@ -1,0 +1,276 @@
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:blockchain_utils/blockchain_utils.dart';
+
+import '../errors/app_error.dart';
+import '../transactions/transaction_service.dart';
+import 'bitcoin_network.dart';
+import 'bitcoin_transfer.dart';
+
+/// One input of a PSBT as the wallet shows it.
+class BitcoinPsbtInput {
+  const BitcoinPsbtInput({
+    required this.index,
+    required this.txid,
+    required this.vout,
+    required this.ours,
+    this.address,
+    this.amount,
+  });
+
+  final int index;
+
+  /// The spent transaction, in the explorers' (display) byte order.
+  final String txid;
+  final int vout;
+
+  /// Spends the wallet's own P2WPKH output: the wallet signs it.
+  final bool ours;
+
+  /// Null when the PSBT does not say what the input spends.
+  final String? address;
+  final BigInt? amount;
+}
+
+/// One output of a PSBT.
+class BitcoinPsbtOutput {
+  const BitcoinPsbtOutput({
+    required this.amount,
+    required this.ours,
+    this.address,
+  });
+
+  final BigInt amount;
+
+  /// Pays back to the wallet's own address (change).
+  final bool ours;
+
+  /// Null for a script with no address form (for example `OP_RETURN`).
+  final String? address;
+}
+
+/// A PSBT read for one account: what it spends, where it pays, and the fee.
+///
+/// The wallet signs only inputs that spend its own P2WPKH output, only with
+/// `SIGHASH_ALL`, and only when it knows each such input's amount — BIP143
+/// signs the amount, and the review shows what leaves the wallet.
+class BitcoinPsbtReview {
+  BitcoinPsbtReview._({
+    required this.account,
+    required this.inputs,
+    required this.outputs,
+    required btc.PsbtBuilder builder,
+  }) : _builder = builder;
+
+  final BitcoinAccount account;
+  final List<BitcoinPsbtInput> inputs;
+  final List<BitcoinPsbtOutput> outputs;
+  final btc.PsbtBuilder _builder;
+
+  /// What the wallet's own inputs put in.
+  BigInt get spent => inputs
+      .where((input) => input.ours)
+      .fold(BigInt.zero, (sum, input) => sum + input.amount!);
+
+  /// What comes back to the wallet.
+  BigInt get change => outputs
+      .where((output) => output.ours)
+      .fold(BigInt.zero, (sum, output) => sum + output.amount);
+
+  /// What leaves the wallet's address, fee included: spent less change.
+  BigInt get leaves => spent - change;
+
+  /// Inputs less outputs; null while any input's amount is unknown.
+  BigInt? get fee {
+    if (inputs.any((input) => input.amount == null)) return null;
+    final paidIn = inputs.fold(BigInt.zero, (sum, i) => sum + i.amount!);
+    final paidOut = outputs.fold(BigInt.zero, (sum, o) => sum + o.amount);
+    return paidIn - paidOut;
+  }
+
+  /// Every input is the wallet's: once signed, the transaction is complete.
+  bool get onlyOurs => inputs.every((input) => input.ours);
+}
+
+/// PSBT (BIP174) for the wallet's single P2WPKH address: read, sign the
+/// wallet's inputs, finalise. Built on `bitcoin_base`; the wallet's own
+/// [BitcoinDigestSigner] signs, so the phone and a card work alike.
+abstract final class BitcoinPsbt {
+  /// Reads [base64] for [account]. Throws a coded [TransactionFailure] when
+  /// it is not a PSBT, spends nothing of [account], or asks for what the
+  /// wallet does not sign.
+  static BitcoinPsbtReview read(String base64, BitcoinAccount account) {
+    final btc.PsbtBuilder builder;
+    try {
+      builder = btc.PsbtBuilder.fromBase64<btc.PsbtBuilder>(base64.trim());
+    } on Object catch (failure) {
+      throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+        'detail': '$failure',
+      });
+    }
+    return _review(builder, account);
+  }
+
+  static BitcoinPsbtReview _review(
+    btc.PsbtBuilder builder,
+    BitcoinAccount account,
+  ) {
+    final network = account.chain.network;
+    final ourScript = account.segwitAddress.toScriptPubKey();
+    final List<btc.TxInput> txInputs;
+    final List<btc.TxOutput> txOutputs;
+    try {
+      txInputs = builder.txInputs();
+      txOutputs = builder.txOutputs();
+    } on Object catch (failure) {
+      throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+        'detail': '$failure',
+      });
+    }
+    final inputs = <BitcoinPsbtInput>[];
+    for (var index = 0; index < txInputs.length; index++) {
+      final txInput = txInputs[index];
+      btc.PsbtTransactionInput? data;
+      try {
+        data = builder.psbtInput(index);
+      } on Object {
+        // Says nothing of what it spends: someone else's input.
+      }
+      final ours = data != null && data.scriptPubKey == ourScript;
+      BigInt? amount = data?.witnessUtxo?.amount;
+      final previous = data?.nonWitnessUtxo?.transaction;
+      if (previous != null) {
+        // The full previous transaction must be the one the input spends.
+        if (previous.txId() != txInput.txId ||
+            txInput.txIndex >= previous.outputs.length) {
+          throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+            'detail': 'input $index: previous transaction does not match',
+          });
+        }
+        amount = previous.outputs[txInput.txIndex].amount;
+      }
+      if (ours) {
+        final sighash = data.sigHashType?.sighash;
+        if (sighash != null && sighash != btc.BitcoinOpCodeConst.sighashAll) {
+          throw const TransactionFailure.coded(
+            AppErrorCode.bitcoinPsbtSighashUnsupported,
+          );
+        }
+        if (amount == null) {
+          throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+            'detail': 'input $index: amount unknown',
+          });
+        }
+      }
+      inputs.add(
+        BitcoinPsbtInput(
+          index: index,
+          txid: txInput.txId,
+          vout: txInput.txIndex,
+          ours: ours,
+          address: data == null ? null : _address(data.scriptPubKey, network),
+          amount: amount,
+        ),
+      );
+    }
+    if (!inputs.any((input) => input.ours)) {
+      throw const TransactionFailure.coded(
+        AppErrorCode.bitcoinPsbtNothingToSign,
+      );
+    }
+    final outputs = [
+      for (final output in txOutputs)
+        BitcoinPsbtOutput(
+          amount: output.amount,
+          ours: output.scriptPubKey == ourScript,
+          address: _address(output.scriptPubKey, network),
+        ),
+    ];
+    return BitcoinPsbtReview._(
+      account: account,
+      inputs: List.unmodifiable(inputs),
+      outputs: List.unmodifiable(outputs),
+      builder: builder,
+    );
+  }
+
+  static String? _address(btc.Script script, btc.BitcoinNetwork network) {
+    try {
+      return btc.BitcoinScriptUtils.generateAddressFromScriptPubKey(
+        script,
+      ).toAddress(network);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Signs the wallet's inputs of [review] with [signer] and returns the
+  /// PSBT, base64, with their partial signatures. [review] is not changed.
+  static Future<String> sign(
+    BitcoinPsbtReview review,
+    BitcoinDigestSigner signer, {
+    Set<int>? only,
+  }) async {
+    final builder = review._builder.clone();
+    final publicKey = btc.ECPublic.fromHex(review.account.publicKeyHex);
+    final psbtSigner = _DigestSigner(publicKey, signer);
+    for (final input in review.inputs) {
+      if (!input.ours || (only != null && !only.contains(input.index))) {
+        continue;
+      }
+      await builder.signInputAsync(
+        index: input.index,
+        signer: (_) async => btc.PsbtSignerResponse(signers: [psbtSigner]),
+      );
+    }
+    return StringUtils.decode(
+      builder.toBytes(),
+      encoding: StringEncoding.base64,
+    );
+  }
+
+  /// Finalises a fully signed PSBT and returns the raw transaction, hex,
+  /// with its txid.
+  static ({String rawHex, String txid}) finalize(String base64) {
+    try {
+      final builder = btc.PsbtBuilder.fromBase64<btc.PsbtBuilder>(base64);
+      final tx = builder.finalizeAll();
+      return (rawHex: tx.serialize(), txid: tx.txId());
+    } on Object catch (failure) {
+      throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+        'detail': '$failure',
+      });
+    }
+  }
+}
+
+/// Adapts the wallet's digest signer — the phone's key or a card — to
+/// `bitcoin_base`'s PSBT signer.
+class _DigestSigner
+    implements
+        btc.PsbtBtcSigner<btc.SignInputResponse, btc.PsbtSigningInputDigest> {
+  _DigestSigner(this.signerPublicKey, this._sign);
+
+  @override
+  final btc.ECPublic signerPublicKey;
+  final BitcoinDigestSigner _sign;
+
+  @override
+  btc.SignInputResponse btcSignInput(btc.PsbtSigningInputDigest digest) =>
+      throw UnsupportedError('The wallet signs asynchronously.');
+
+  @override
+  Future<btc.SignInputResponse> btcSignInputAsync(
+    btc.PsbtSigningInputDigest digest,
+  ) async {
+    if (digest.isTaproot) {
+      throw const TransactionFailure.coded(
+        AppErrorCode.bitcoinPsbtSighashUnsupported,
+      );
+    }
+    final signature = await _sign(digest.digest, digest.sighash);
+    return btc.SignInputResponse(
+      signature: BytesUtils.fromHexString(signature),
+      signerPublicKey: signerPublicKey,
+    );
+  }
+}
