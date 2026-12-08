@@ -1,10 +1,10 @@
 part of 'wallet_flow_screen.dart';
 
-/// The Bitcoin testnet4 pilot (docs/PLAN.md). Bitcoin uses the active
+/// Bitcoin on testnet4 and Mainnet (docs/PLAN.md). Bitcoin uses the active
 /// wallet's Ethereum key — the phone's or a card's (owner decisions,
 /// docs/JOURNAL.md 2026-12-08). Its public key is learnt once, through the
 /// same confirmation sheet as every private-key operation, and every send
-/// asks again.
+/// asks again. The network is chosen on the page and remembered.
 class _BitcoinWalletPage extends StatefulWidget {
   const _BitcoinWalletPage({
     required this.controller,
@@ -21,15 +21,18 @@ class _BitcoinWalletPage extends StatefulWidget {
 }
 
 class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
-  /// The pilot runs on testnet4 only; Mainnet waits for the owner's word.
-  static const BitcoinChain _chain = BitcoinChain.testnet4;
   static const Duration _pollEvery = Duration(seconds: 15);
 
   late final BitcoinExplorerClient _client =
       widget.client ?? BitcoinExplorerClient();
   late final BitcoinKeyStore _keys = BitcoinKeyStore(store: widget.store);
   late final BitcoinLocalData _local = BitcoinLocalData(widget.store);
+  late final BitcoinChainPreference _preference = BitcoinChainPreference(
+    widget.store,
+  );
 
+  BitcoinChain _chain = BitcoinChainPreference.defaultChain;
+  Map<BitcoinChain, BitcoinAccount>? _accounts;
   BitcoinAccount? _account;
   BitcoinAddressState? _state;
   List<BitcoinActivity> _older = const [];
@@ -60,19 +63,46 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     final wallet = _controller.isBitcoinAvailable
         ? _controller.summary?.address
         : null;
+    final chain = await _preference.read();
     final accounts = wallet == null
         ? null
         : await _keys.read(walletAddress: wallet);
-    final account = accounts?[_chain];
+    if (!mounted) return;
+    _chain = chain;
+    _accounts = accounts;
+    await _show(accounts?[chain]);
+  }
+
+  /// Shows [account] — the wallet's address on [_chain] — from a clean slate.
+  Future<void> _show(BitcoinAccount? account) async {
+    _poll?.cancel();
     final pending = account == null ? null : await _local.pending(account);
     if (!mounted) return;
     setState(() {
       _account = account;
+      _state = null;
+      _older = const [];
+      _historyEnded = false;
+      _error = null;
       _pending = pending;
+      _lastConfirmed = false;
       _loading = false;
     });
     if (pending != null) _startTracking();
     if (account != null) await _refresh();
+  }
+
+  Future<void> _selectChain(BitcoinChain chain) async {
+    if (chain == _chain) return;
+    setState(() => _chain = chain);
+    try {
+      await _preference.save(chain);
+    } on Object catch (failure) {
+      // The page still switches; only the next opening forgets the choice.
+      if (mounted) setState(() => _error = failure);
+    }
+    if (!mounted || _chain != chain) return;
+    await _show(_accounts?[chain]);
   }
 
   Future<void> _refresh() async {
@@ -85,7 +115,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     try {
       final state = await _client.addressState(account);
       await _local.saveState(account, state);
-      if (mounted) {
+      // The user may have switched networks meanwhile.
+      if (mounted && identical(_account, account)) {
         setState(() {
           _state = state;
           _older = const [];
@@ -94,7 +125,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       }
     } on Object catch (failure) {
       final cached = await _local.cachedState(account);
-      if (mounted) {
+      if (mounted && identical(_account, account)) {
         setState(() {
           _error = failure;
           if (cached != null) _state = cached;
@@ -116,7 +147,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     );
     try {
       final page = await _client.moreActivity(account, last.txid);
-      if (!mounted) return;
+      if (!mounted || !identical(_account, account)) return;
       setState(() {
         _older = [..._older, ...page];
         _historyEnded = page.isEmpty;
@@ -166,8 +197,8 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       publicKeyHex: publicKey,
     );
     if (!mounted) return;
-    setState(() => _account = accounts[_chain]);
-    await _refresh();
+    _accounts = accounts;
+    await _show(accounts[_chain]);
   }
 
   /// Signs [plan] and sends it; the explorer's refusal shows on the sheet.
@@ -180,7 +211,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     successBody: successBody,
     use: (access) async {
       final signed = await BitcoinTransferBuilder.sign(plan, access.signer());
-      return _client.broadcast(_chain, signed.rawHex);
+      return _client.broadcast(plan.account.chain, signed.rawHex);
     },
   );
 
@@ -214,7 +245,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     if (pending == null) return;
     final l10n = AppLocalizations.of(context);
     try {
-      final options = await _client.feeOptions(_chain);
+      final options = await _client.feeOptions(pending.plan.account.chain);
       final rate = options.fast > pending.plan.feeRate + 1
           ? options.fast
           : pending.plan.feeRate + 1;
@@ -225,6 +256,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         reason: l10n.btcBumpReason(
           _formatBtc(plan.fee),
           plan.feeRate.toStringAsFixed(1),
+          plan.account.chain.symbol,
         ),
         successBody: () => l10n.btcBumped,
       );
@@ -256,8 +288,13 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     final pending = _pending;
     if (pending == null) return;
     try {
-      final confirmed = await _client.isConfirmed(_chain, pending.txid);
-      if (confirmed != true || !mounted) return;
+      final confirmed = await _client.isConfirmed(
+        pending.plan.account.chain,
+        pending.txid,
+      );
+      if (confirmed != true || !mounted || !identical(_pending, pending)) {
+        return;
+      }
       _poll?.cancel();
       await _local.clearPending(pending.plan.account);
       if (!mounted) return;
@@ -304,6 +341,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     final error = _error;
     final pending = _pending;
     final history = [...?state?.activity, ..._older];
+    final symbol = _chain.symbol;
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.btcOpenWallet),
@@ -327,114 +365,146 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                     children: [
                       if (!_controller.isBitcoinAvailable)
                         Text(l10n.btcUnavailable)
-                      else if (account == null) ...[
-                        Text(l10n.btcEnableBody),
-                        const SizedBox(height: NocturneSpacing.x6),
-                        FilledButton(
-                          onPressed: _enable,
-                          child: Text(l10n.btcEnableAction),
-                        ),
-                      ] else ...[
-                        SelectableText(
-                          account.address,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: context.nocturne.textMuted,
+                      else ...[
+                        InputDecorator(
+                          decoration: const InputDecoration(),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<BitcoinChain>(
+                              value: _chain,
+                              isDense: true,
+                              isExpanded: true,
+                              items: [
+                                for (final chain in BitcoinChain.values)
+                                  DropdownMenuItem(
+                                    value: chain,
+                                    child: Text(_btcChainLabel(l10n, chain)),
+                                  ),
+                              ],
+                              onChanged: (chain) {
+                                if (chain != null) {
+                                  unawaited(_selectChain(chain));
+                                }
+                              },
+                            ),
                           ),
                         ),
                         const SizedBox(height: NocturneSpacing.x4),
-                        if (error != null)
-                          _ErrorBanner(message: describeError(l10n, error)),
-                        if (state?.fromCache ?? false)
-                          const _OfflineCacheBanner(),
-                        if (_refreshing) const LinearProgressIndicator(),
-                        if (state != null) ...[
-                          _BalanceHero(
-                            amount: _formatBtc(state.confirmed),
-                            symbol: 'tBTC',
+                        if (_chain == BitcoinChain.mainnet) ...[
+                          _ErrorBanner(message: l10n.btcMainnetWarning),
+                          const SizedBox(height: NocturneSpacing.x4),
+                        ],
+                        if (account == null) ...[
+                          Text(l10n.btcEnableBody),
+                          const SizedBox(height: NocturneSpacing.x6),
+                          FilledButton(
+                            onPressed: _enable,
+                            child: Text(l10n.btcEnableAction),
                           ),
-                          if (state.pending != BigInt.zero)
-                            Text(
-                              l10n.btcPending(_formatBtc(state.pending)),
+                        ] else ...[
+                          SelectableText(
+                            account.address,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: context.nocturne.textMuted,
+                            ),
+                          ),
+                          const SizedBox(height: NocturneSpacing.x4),
+                          if (error != null)
+                            _ErrorBanner(message: describeError(l10n, error)),
+                          if (state?.fromCache ?? false)
+                            const _OfflineCacheBanner(),
+                          if (_refreshing) const LinearProgressIndicator(),
+                          if (state != null) ...[
+                            _BalanceHero(
+                              amount: _formatBtc(state.confirmed),
+                              symbol: symbol,
+                            ),
+                            if (state.pending != BigInt.zero)
+                              Text(
+                                l10n.btcPending(
+                                  _formatBtc(state.pending),
+                                  symbol,
+                                ),
+                                style: theme.textTheme.bodySmall,
+                              ),
+                          ],
+                          const SizedBox(height: NocturneSpacing.x4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () => _receive(account),
+                                  child: Text(l10n.actionReceive),
+                                ),
+                              ),
+                              const SizedBox(width: NocturneSpacing.x4),
+                              Expanded(
+                                child: FilledButton(
+                                  onPressed:
+                                      state == null ||
+                                          state.fromCache ||
+                                          pending != null
+                                      ? null
+                                      : _send,
+                                  child: Text(l10n.actionSend),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (pending != null) ...[
+                            const SizedBox(height: NocturneSpacing.x4),
+                            Text(l10n.btcTxPending),
+                            SelectableText(
+                              pending.txid,
                               style: theme.textTheme.bodySmall,
                             ),
-                        ],
-                        const SizedBox(height: NocturneSpacing.x4),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () => _receive(account),
-                                child: Text(l10n.actionReceive),
+                            if (pending.plan.change > BigInt.zero)
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton.icon(
+                                  onPressed: state?.fromCache ?? true
+                                      ? null
+                                      : _bump,
+                                  icon: const Icon(Icons.speed),
+                                  label: Text(l10n.btcBump),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: NocturneSpacing.x4),
-                            Expanded(
-                              child: FilledButton(
-                                onPressed:
-                                    state == null ||
-                                        state.fromCache ||
-                                        pending != null
-                                    ? null
-                                    : _send,
-                                child: Text(l10n.actionSend),
-                              ),
-                            ),
+                          ] else if (_lastConfirmed) ...[
+                            const SizedBox(height: NocturneSpacing.x4),
+                            Text(l10n.btcTxConfirmed),
                           ],
-                        ),
-                        if (pending != null) ...[
-                          const SizedBox(height: NocturneSpacing.x4),
-                          Text(l10n.btcTxPending),
-                          SelectableText(
-                            pending.txid,
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          if (pending.plan.change > BigInt.zero)
-                            Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: TextButton.icon(
-                                onPressed: state?.fromCache ?? true
-                                    ? null
-                                    : _bump,
-                                icon: const Icon(Icons.speed),
-                                label: Text(l10n.btcBump),
+                          if (state != null) ...[
+                            const SizedBox(height: NocturneSpacing.x8),
+                            _SectionTitle(l10n.tabActivity),
+                            if (history.isEmpty) Text(l10n.activityEmpty),
+                            for (final entry in history)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  entry.amount.isNegative
+                                      ? Icons.arrow_upward
+                                      : Icons.arrow_downward,
+                                ),
+                                title: Text(
+                                  '${entry.amount.isNegative ? '−' : '+'}'
+                                  '${_formatBtc(entry.amount.abs())} $symbol',
+                                ),
+                                subtitle: Text(
+                                  entry.confirmed
+                                      ? '${entry.txid.substring(0, 12)}…'
+                                      : '${entry.txid.substring(0, 12)}… · '
+                                            '${l10n.btcInMempool}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                        ] else if (_lastConfirmed) ...[
-                          const SizedBox(height: NocturneSpacing.x4),
-                          Text(l10n.btcTxConfirmed),
-                        ],
-                        if (state != null) ...[
-                          const SizedBox(height: NocturneSpacing.x8),
-                          _SectionTitle(l10n.tabActivity),
-                          if (history.isEmpty) Text(l10n.activityEmpty),
-                          for (final entry in history)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(
-                                entry.amount.isNegative
-                                    ? Icons.arrow_upward
-                                    : Icons.arrow_downward,
+                            // The explorer pages history 25 at a time.
+                            if (history.length >= 25 &&
+                                !_historyEnded &&
+                                !state.fromCache)
+                              TextButton(
+                                onPressed: _loadOlder,
+                                child: Text(l10n.btcMoreHistory),
                               ),
-                              title: Text(
-                                '${entry.amount.isNegative ? '−' : '+'}'
-                                '${_formatBtc(entry.amount.abs())} tBTC',
-                              ),
-                              subtitle: Text(
-                                entry.confirmed
-                                    ? '${entry.txid.substring(0, 12)}…'
-                                    : '${entry.txid.substring(0, 12)}… · '
-                                          '${l10n.btcInMempool}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          // The explorer pages history 25 at a time.
-                          if (history.length >= 25 &&
-                              !_historyEnded &&
-                              !state.fromCache)
-                            TextButton(
-                              onPressed: _loadOlder,
-                              child: Text(l10n.btcMoreHistory),
-                            ),
+                          ],
                         ],
                       ],
                     ],
@@ -445,6 +515,12 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     );
   }
 }
+
+String _btcChainLabel(AppLocalizations l10n, BitcoinChain chain) =>
+    switch (chain) {
+      BitcoinChain.testnet4 => l10n.btcChainTestnet4,
+      BitcoinChain.mainnet => l10n.btcChainMainnet,
+    };
 
 /// Satoshi as BTC with up to eight decimals and no trailing zeros.
 String _formatBtc(BigInt sats) {
@@ -507,7 +583,9 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
     final l10n = AppLocalizations.of(context);
     final amount = _sendAll ? BigInt.zero : _parseBtc(_amount.text);
     if (amount == null) {
-      setState(() => _error = l10n.btcAmountInvalid);
+      setState(
+        () => _error = l10n.btcAmountInvalid(widget.account.chain.symbol),
+      );
       return;
     }
     setState(() {
@@ -542,6 +620,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
     final l10n = AppLocalizations.of(context);
     final plan = _plan;
     final error = _error;
+    final symbol = widget.account.chain.symbol;
     return _TonSheet(
       title: plan == null ? l10n.actionSend : l10n.transferReview,
       busy: _busy,
@@ -557,7 +636,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
             enabled: !_sendAll,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              labelText: l10n.btcAmountLabel,
+              labelText: l10n.btcAmountLabel(symbol),
               helperText: _sendAll ? l10n.btcSendAllHint : null,
               helperMaxLines: 3,
             ),
@@ -595,14 +674,20 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
             value: plan.recipient,
           ),
           _SummaryTile(
-            label: l10n.btcAmountLabel,
-            value: '${_formatBtc(plan.amount)} tBTC',
+            label: l10n.btcAmountLabel(symbol),
+            value: '${_formatBtc(plan.amount)} $symbol',
           ),
           Text(
-            l10n.btcFee(_formatBtc(plan.fee), plan.feeRate.toStringAsFixed(1)),
+            l10n.btcFee(
+              _formatBtc(plan.fee),
+              plan.feeRate.toStringAsFixed(1),
+              symbol,
+            ),
           ),
           if (plan.change > BigInt.zero)
-            Text(l10n.btcChange(_formatBtc(plan.change))),
+            Text(l10n.btcChange(_formatBtc(plan.change), symbol)),
+          if (widget.account.chain == BitcoinChain.mainnet)
+            _ErrorBanner(message: l10n.btcMainnetWarning),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(plan),
             child: Text(l10n.btcSignAndSend),

@@ -78,12 +78,16 @@ BitcoinExplorerClient _explorer() => BitcoinExplorerClient(
   }),
 );
 
-Future<void> _tapShown(WidgetTester tester, Finder finder) async {
+Future<void> _tapShown(
+  WidgetTester tester,
+  Finder finder, {
+  double scrollBy = 120,
+}) async {
   // A list builds only what is on screen; scroll it until the target is.
   if (finder.evaluate().isEmpty) {
     await tester.scrollUntilVisible(
       finder,
-      120,
+      scrollBy,
       scrollable: find.byType(Scrollable).last,
     );
   }
@@ -123,7 +127,7 @@ void main() {
           await _tapShown(tester, find.text('Я сохранил seed-фразу'));
           await _tapShown(tester, find.text('Пока без биометрии'));
           await _tapShown(tester, find.text('Ethereum Mainnet'));
-          await _tapShown(tester, find.text('Bitcoin (testnet4)'));
+          await _tapShown(tester, find.text('Bitcoin'));
 
           // Turning Bitcoin on: the shared confirmation sheet.
           await _tapShown(tester, find.text('Включить Bitcoin'));
@@ -149,6 +153,39 @@ void main() {
           await tester.enterText(find.byType(TextField).at(1), '0.0004');
           await _tapShown(tester, find.text('Проверить перевод'));
           expect(find.text('Подписать и отправить'), findsOneWidget);
+          await _tapShown(tester, find.text('Закрыть'));
+
+          // Mainnet adds its warning to the page and to the review.
+          // The network choice tops the page: scroll back up to it.
+          await _tapShown(
+            tester,
+            find.text('Bitcoin testnet4'),
+            scrollBy: -120,
+          );
+          await _tapShown(tester, find.text('Bitcoin Mainnet'));
+          await _tapShown(tester, find.text('Отправить'));
+          await tester.enterText(
+            find.byType(TextField).at(0),
+            'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+          );
+          await tester.enterText(find.byType(TextField).at(1), '0.0004');
+          await _tapShown(tester, find.text('Проверить перевод'));
+          expect(find.text('Подписать и отправить'), findsOneWidget);
+          final warning = find.textContaining('Mainnet — настоящие');
+          if (warning.evaluate().isEmpty) {
+            // The review's own list: SelectableText rows hold scrollables too.
+            await tester.scrollUntilVisible(
+              warning,
+              120,
+              scrollable: find
+                  .ancestor(
+                    of: find.text('Сумма, BTC'),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+          }
+          expect(warning, findsWidgets);
           await _tapShown(tester, find.text('Закрыть'));
           await tester.pumpWidget(const SizedBox.shrink());
         },

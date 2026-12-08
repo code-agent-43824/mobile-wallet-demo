@@ -48,6 +48,7 @@ import 'ton/keeper_sign_request.dart';
 import 'ton/ton_account.dart';
 import 'ton/ton_assets.dart';
 import 'ton/ton_center_client.dart';
+import 'bitcoin/bitcoin_chain_preference.dart';
 import 'bitcoin/bitcoin_explorer_client.dart';
 import 'bitcoin/bitcoin_key_access.dart';
 import 'bitcoin/bitcoin_local_data.dart';

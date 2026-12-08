@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
@@ -129,7 +130,7 @@ void main() {
 
       // Bitcoin sits next to TON in the network picker.
       await _tap(tester, find.text('Ethereum Mainnet'));
-      await _tap(tester, find.text('Bitcoin (testnet4)'));
+      await _tap(tester, find.text('Bitcoin'));
       expect(await store.read(BitcoinKeyStore.storageKey), isNull);
 
       await _tap(tester, find.text('Включить Bitcoin'));
@@ -184,6 +185,28 @@ void main() {
       await _tap(tester, find.byTooltip('Повторить'));
       expect(find.byIcon(Icons.cloud_off), findsOneWidget);
       expect(find.text('0.001'), findsOneWidget);
+
+      // Mainnet: the same key's bc1q address, real-money warning, BTC, and
+      // the choice is remembered.
+      explorer.down = false;
+      await _tap(tester, find.text('Bitcoin testnet4'));
+      await _tap(tester, find.text('Bitcoin Mainnet'));
+      expect(await store.read(BitcoinChainPreference.storageKey), 'mainnet');
+      expect(find.textContaining('Mainnet — настоящие биткоины'), findsOne);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is SelectableText &&
+              (widget.data?.startsWith('bc1q') ?? false),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('BTC'), findsOneWidget);
+      expect(
+        find.text('Последний перевод ждёт подтверждения.'),
+        findsNothing,
+        reason: 'the testnet4 send stays with testnet4',
+      );
 
       // Leaving the page stops its confirmation polling.
       await tester.pumpWidget(const SizedBox.shrink());
