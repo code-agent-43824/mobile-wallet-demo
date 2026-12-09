@@ -4,20 +4,26 @@
 // Duo simulator (Xcode 27.1, Flutter 3.47.5); Apple publishes no point sizes.
 // See docs/JOURNAL.md, 2026-11-25. A RenderFlex overflow anywhere fails the
 // test, so walking the screens is itself the check.
+import 'dart:convert';
+
 // Flutter 3.50 deprecates the library in favour of package:material_ui;
 // see docs/PLAN.md for the migration.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 
+import 'fixtures/bitcoin_explorer_fake.dart';
 import 'fixtures/phrase_create_fixture.dart';
 
 class _Pose {
@@ -140,13 +146,39 @@ Future<void> _createWallet(WidgetTester tester) async {
   await _tapShown(tester, find.text('Пока без биометрии'));
 }
 
-Widget _app(SecureKeyValueStore store) => MobileWalletDemoApp(
-  locale: const Locale('ru'),
-  store: store,
-  blockchainProvider: _FakeBlockchainProvider(),
-  walletConnectService: FakeWalletConnectService(),
-  qrScanner: FakeQrScanner(),
+Widget _app(SecureKeyValueStore store, {TonCenterClient? tonClient}) =>
+    MobileWalletDemoApp(
+      locale: const Locale('ru'),
+      store: store,
+      blockchainProvider: _FakeBlockchainProvider(),
+      walletConnectService: FakeWalletConnectService(),
+      qrScanner: FakeQrScanner(),
+      bitcoinClient: FakeBitcoinExplorer().client(),
+      tonClient: tonClient,
+    );
+
+/// Every TON address reads as untouched, so the phrase search finds nothing.
+TonCenterClient _emptyTon() => TonCenterClient(
+  requestInterval: Duration.zero,
+  client: MockClient((request) async {
+    if (request.url.path == '/api/v2/getAddressInformation') {
+      return http.Response(
+        jsonEncode({
+          'ok': true,
+          'result': {'state': 'uninitialized', 'balance': '0'},
+        }),
+        200,
+      );
+    }
+    return http.Response(jsonEncode({'balances': []}), 200);
+  }),
 );
+
+// A TON phrase that is not BIP-39 (also in phrase_keys_test.dart).
+const _tonOnly =
+    'skate achieve plate stereo noise scrub aspect online winter figure beef '
+    'prison crunch release expire senior record twenty federal turn bone junk '
+    'kick gun';
 
 /// Turns on «Запрашивать PIN при открытии» and starts the app again on the
 /// same storage, which opens on the lock screen.
@@ -226,6 +258,60 @@ void main() {
           await _tapShown(tester, find.byTooltip('Закрыть'));
           await _tapShown(tester, find.text('Ethereum Mainnet'));
           await _tapShown(tester, find.text('Ethereum Mainnet'));
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+
+      testWidgets(
+        'iPhone Duo ${pose.name}, text ×$textScale: the phrase import and a '
+        'TON-only wallet fit',
+        (tester) async {
+          _setPose(tester, pose);
+          tester.platformDispatcher.textScaleFactorTestValue = textScale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final ton = _emptyTon();
+          addTearDown(ton.close);
+          await tester.pumpWidget(
+            _app(InMemorySecureKeyValueStore(), tonClient: ton),
+          );
+          await tester.pumpAndSettle();
+
+          await _tapShown(tester, find.text('Импортировать seed-фразу'));
+          await _tapShown(tester, find.text('Дополнительно'));
+          await tester.enterText(find.byType(EditableText).first, _tonOnly);
+          await tester.pumpAndSettle();
+          final search = find.text('Найти средства');
+          await tester.ensureVisible(search);
+          await tester.pumpAndSettle();
+          await tester.tap(search);
+          final found = find.text('Что нашлось');
+          for (var step = 0; step < 600 && found.evaluate().isEmpty; step++) {
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+          await tester.pumpAndSettle();
+          expect(found, findsOneWidget);
+
+          await _tapShown(tester, find.text('Сохранить на этом телефоне'));
+          final fields = find.byType(EditableText);
+          await tester.enterText(fields.at(0), '1234');
+          await tester.enterText(fields.at(1), '1234');
+          await _tapShown(tester, find.text('Импортировать кошелёк'));
+          await _tapShown(tester, find.text('Пока без биометрии'));
+
+          for (final name in <String>[
+            'Кошелёк',
+            'Активность',
+            'Связи',
+            'Настройки',
+          ]) {
+            await tester.tap(find.text(name).last);
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(find.text('Кошелёк').last);
+          await tester.pumpAndSettle();
+          expect(find.text('Кошелёк только для TON'), findsOneWidget);
+          await _tapShown(tester, find.text('Открыть TON'));
+          expect(find.text('Кошелёк только для TON'), findsNothing);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       );
