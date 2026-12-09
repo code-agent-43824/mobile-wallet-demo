@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/airgap/account_export.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
@@ -13,6 +16,73 @@ void main() {
     setUp(() {
       store = InMemorySecureKeyValueStore();
       vault = PhoneSecureVault(store: store, pbkdf2Iterations: 1000);
+    });
+
+    test(
+      'keeps the BIP-39 passphrase sealed with the phrase and derives with it',
+      () async {
+        const phrase =
+            'abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon abandon about';
+        final imported = await vault.importWallet(
+          mnemonic: phrase,
+          passphrase: 'TREZOR',
+          pin: '123456',
+        );
+        final expected = PhraseKeys.deriveSync(phrase, passphrase: 'TREZOR');
+        expect(imported.address, expected.ethereumAddress);
+        expect(
+          imported.address,
+          isNot(PhraseKeys.deriveSync(phrase).ethereumAddress),
+        );
+        expect(
+          await store.read(PhoneSecureVault.storageKey),
+          isNot(contains('TREZOR')),
+        );
+
+        vault.lock();
+        final reopened = await vault.unlock(pin: '123456');
+        expect(reopened.passphrase, 'TREZOR');
+        expect(reopened.address, expected.ethereumAddress);
+        final secret = await vault.withPhrase(
+          pin: '123456',
+          use: (secret) => secret,
+        );
+        expect(secret.phrase, phrase);
+        expect(secret.passphrase, 'TREZOR');
+        // Bitcoin and the AirGap account come from the same seed.
+        expect(
+          (await PhoneBitcoinAccess(
+            reopened,
+          ).accountKeys()).map((account) => account.toJson()),
+          expected.bitcoinAccounts.map((account) => account.toJson()),
+        );
+        expect(
+          const AccountExportDeriver()
+              .deriveAccountExport(
+                mnemonic: reopened.mnemonic,
+                passphrase: reopened.passphrase,
+              )
+              .origin
+              ?.sourceFingerprint,
+          expected.masterFingerprint!.buffer.asByteData().getUint32(0),
+        );
+      },
+    );
+
+    test('a wallet without a passphrase stores no passphrase box', () async {
+      await vault.importWallet(
+        mnemonic:
+            'abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon abandon about',
+        pin: '123456',
+      );
+      expect(
+        await store.read(PhoneSecureVault.storageKey),
+        isNot(contains('passphraseBox')),
+      );
+      vault.lock();
+      expect((await vault.unlock(pin: '123456')).passphrase, isEmpty);
     });
 
     test('refuses to create or import over an existing wallet', () async {

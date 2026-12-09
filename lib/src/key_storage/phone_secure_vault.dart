@@ -96,19 +96,20 @@ class PhoneSecureVault implements KeyStorageBackend {
     return Future.value(WalletPhrase.generateWith(random ?? Random.secure()));
   }
 
-  /// Runs [use] with the phone's phrase, opened by [pin] or, without one, by
-  /// biometrics, under the same attempt limit as unlocking; nothing is kept.
-  /// The other chains' keys (TON) come from it.
+  /// Runs [use] with the phone's phrase and its BIP-39 passphrase, opened by
+  /// [pin] or, without one, by biometrics, under the same attempt limit as
+  /// unlocking; nothing is kept. The other chains' keys (TON) come from it.
   Future<T> withPhrase<T>({
     String? pin,
-    required FutureOr<T> Function(String phrase) use,
+    required FutureOr<T> Function(UnlockedPhrase secret) use,
   }) => pin == null
-      ? _vault.withBiometrics((phrase, _) => use(phrase))
-      : _vault.withPin(pin: pin, use: (phrase, _) => use(phrase));
+      ? _vault.withBiometrics((secret, _) => use(secret))
+      : _vault.withPin(pin: pin, use: (secret, _) => use(secret));
 
   @override
   Future<WalletMaterial> importWallet({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
   }) async {
     if (await hasWallet()) {
@@ -118,7 +119,11 @@ class PhoneSecureVault implements KeyStorageBackend {
     if (!bip39.validateMnemonic(normalized)) {
       throw const InvalidMnemonicFailure();
     }
-    return _persistMnemonic(mnemonic: normalized, pin: pin);
+    return _persistMnemonic(
+      mnemonic: normalized,
+      passphrase: passphrase,
+      pin: pin,
+    );
   }
 
   @override
@@ -168,14 +173,15 @@ class PhoneSecureVault implements KeyStorageBackend {
   }
 
   WalletMaterial _openMaterial(
-    String mnemonic,
+    UnlockedPhrase secret,
     EncryptedMnemonicRecord record,
   ) {
-    if (!bip39.validateMnemonic(mnemonic)) {
+    if (!bip39.validateMnemonic(secret.phrase)) {
       throw const InvalidPinFailure();
     }
     final material = _deriveWalletMaterial(
-      mnemonic: mnemonic,
+      mnemonic: secret.phrase,
+      passphrase: secret.passphrase,
       derivationPath: record.derivationPath,
     );
     if (material.address.toLowerCase() != record.address.toLowerCase()) {
@@ -186,14 +192,17 @@ class PhoneSecureVault implements KeyStorageBackend {
 
   Future<WalletMaterial> _persistMnemonic({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
   }) async {
     final material = _deriveWalletMaterial(
       mnemonic: mnemonic,
+      passphrase: passphrase,
       derivationPath: derivationPath,
     );
     await _vault.create(
       mnemonic: mnemonic,
+      passphrase: passphrase,
       pin: pin,
       address: material.address,
       derivationPath: derivationPath,
@@ -203,10 +212,12 @@ class PhoneSecureVault implements KeyStorageBackend {
 
   WalletMaterial _deriveWalletMaterial({
     required String mnemonic,
+    required String passphrase,
     required String derivationPath,
   }) {
-    final seed = bip39.mnemonicToSeed(mnemonic);
+    final seed = WalletPhrase.bip39Seed(mnemonic, passphrase: passphrase);
     final node = bip32.BIP32.fromSeed(seed).derivePath(derivationPath);
+    seed.fillRange(0, seed.length, 0);
     final privateKeyBytes = node.privateKey;
     if (privateKeyBytes == null || privateKeyBytes.length != 32) {
       throw const VaultFailure('Failed to derive a valid EVM private key.');
@@ -218,6 +229,7 @@ class PhoneSecureVault implements KeyStorageBackend {
     return WalletMaterial(
       address: credentials.address.eip55With0x,
       mnemonic: mnemonic,
+      passphrase: passphrase,
       privateKeyHex: privateKeyHex,
     );
   }

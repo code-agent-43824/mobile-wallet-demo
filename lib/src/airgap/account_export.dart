@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
-import 'package:bip39/bip39.dart' as bip39;
 
 import '../key_storage/custody_backend.dart';
+import '../phrase/wallet_phrase.dart';
 import 'eip4527.dart';
 
 /// Derives the EIP-4527 / BC-UR account-export ([CryptoHDKey]) an online wallet
@@ -30,10 +30,11 @@ class AccountExportDeriver {
   /// human-readable label for the online wallet to show.
   CryptoHDKey deriveAccountExport({
     required String mnemonic,
+    String passphrase = '',
     String accountPath = defaultAccountPath,
     String? name,
   }) {
-    final seed = bip39.mnemonicToSeed(_normalize(mnemonic));
+    final seed = WalletPhrase.bip39Seed(mnemonic, passphrase: passphrase);
     final master = bip32.BIP32.fromSeed(seed);
     final account = master.derivePath(accountPath);
 
@@ -74,10 +75,4 @@ class AccountExportDeriver {
   /// Reads a BIP-32 4-byte fingerprint as a big-endian `uint32`.
   int _asUint32(Uint8List fingerprint) =>
       fingerprint.buffer.asByteData().getUint32(0);
-
-  String _normalize(String mnemonic) => mnemonic
-      .trim()
-      .split(RegExp(r'\s+'))
-      .where((word) => word.isNotEmpty)
-      .join(' ');
 }

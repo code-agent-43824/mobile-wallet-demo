@@ -65,6 +65,7 @@ class _FakeUnlockedBackend implements KeyStorageBackend {
   @override
   Future<WalletMaterial> importWallet({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
   }) {
     throw UnimplementedError();

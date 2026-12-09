@@ -20,6 +20,7 @@ import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapte
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/transactions/hardened_transaction_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
@@ -209,6 +210,18 @@ void main() {
         await store.read(key),
     ].join();
     expect(records, isNot(contains(phoneTestPhrase.split(' ').first)));
+  });
+
+  test('writes the TON key of the scheme the user chose', () async {
+    final adapter = _TonProvisioningAdapter();
+    final store = InMemorySecureKeyValueStore();
+    await RutokenProvisioningService(adapter: adapter, store: store).provision(
+      mnemonic: phoneTestPhrase,
+      passphrase: '',
+      pin: '1234',
+      tonScheme: TonKeyScheme.slip10,
+    );
+    expect(hex.encode(adapter.tonPublicKey!), phoneTonSlip10PublicKey);
   });
 
   test('a card that returns another TON key gets no master key', () async {

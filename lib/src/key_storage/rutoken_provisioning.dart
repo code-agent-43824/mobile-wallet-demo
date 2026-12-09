@@ -106,26 +106,29 @@ class RutokenProvisioningService {
 
   static String _newPhrase() => WalletPhrase.generateWith(Random.secure());
 
-  /// The phrase's TON key by its default scheme
+  /// The phrase's TON key by [scheme], or by its default one
   /// ([PhraseKeys.defaultTonScheme]): the private seed the card stores and
   /// its public key. The caller clears the seed.
   static Future<(Uint8List, Uint8List)> _tonKey(
     String mnemonic,
     String passphrase,
+    TonKeyScheme? scheme,
   ) => runKeyDerivation(() {
-    final scheme = PhraseKeys.defaultTonScheme(WalletPhrase.analyze(mnemonic));
     final seed = PhraseKeys.tonPrivateSeed(
       mnemonic,
-      scheme,
+      scheme ?? PhraseKeys.defaultTonScheme(WalletPhrase.analyze(mnemonic)),
       passphrase: passphrase,
     );
     return (seed, PhraseKeys.tonPublicKey(seed));
   });
 
+  /// Writes [mnemonic]'s master key to the card, and its TON key of
+  /// [tonScheme] (the phrase's default when null) where the adapter can.
   Future<RutokenProvisioningResult> provision({
     required String mnemonic,
     required String passphrase,
     required String pin,
+    TonKeyScheme? tonScheme,
   }) async {
     final normalizedMnemonic = _normalizeMnemonic(mnemonic);
     if (!bip39.validateMnemonic(normalizedMnemonic)) {
@@ -145,7 +148,11 @@ class RutokenProvisioningService {
     Uint8List? tonPublicKey;
     try {
       if (tonAdapter != null) {
-        (tonSeed, tonPublicKey) = await _tonKey(normalizedMnemonic, passphrase);
+        (tonSeed, tonPublicKey) = await _tonKey(
+          normalizedMnemonic,
+          passphrase,
+          tonScheme,
+        );
       }
       seed = bip39.mnemonicToSeed(
         unorm.nfkd(normalizedMnemonic),

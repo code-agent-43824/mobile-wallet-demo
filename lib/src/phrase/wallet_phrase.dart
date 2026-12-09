@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:blockchain_utils/blockchain_utils.dart' hide hex;
@@ -74,6 +75,11 @@ abstract final class WalletPhrase {
   static final Set<String> _words = wordList.toSet();
 
   /// Lower case, NFKD (as BIP-39 seeds it), single spaces.
+  /// The BIP-39 seed of [phrase] with the optional BIP-39 [passphrase],
+  /// both NFKD-normalized as BIP-39 asks. The caller clears it.
+  static Uint8List bip39Seed(String phrase, {String passphrase = ''}) => bip39
+      .mnemonicToSeed(normalize(phrase), passphrase: unorm.nfkd(passphrase));
+
   static String normalize(String phrase) => unorm
       .nfkd(phrase)
       .toLowerCase()

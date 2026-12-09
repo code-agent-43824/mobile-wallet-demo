@@ -1774,6 +1774,7 @@ class WalletFlowController extends ChangeNotifier {
           }
           final export = const AccountExportDeriver().deriveAccountExport(
             mnemonic: material.mnemonic,
+            passphrase: material.passphrase,
             name: 'Wallet Demo',
           );
           _airGapAccountExportPayload = const Eip4527Codec().encodeHdKey(

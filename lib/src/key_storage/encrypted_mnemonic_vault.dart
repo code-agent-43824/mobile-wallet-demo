@@ -74,8 +74,11 @@ class EncryptedMnemonicVault {
   Future<bool> isBiometricUnlockEnabled() async =>
       (await read())?.biometricEnabled ?? false;
 
+  /// Stores [mnemonic] and, when not empty, the BIP-39 [passphrase], each
+  /// sealed under the same data key.
   Future<void> create({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
     required String address,
     required String derivationPath,
@@ -86,6 +89,7 @@ class EncryptedMnemonicVault {
     }
     final dek = _randomBytes(_dekLength);
     final phrase = Uint8List.fromList(utf8.encode(mnemonic));
+    final password = Uint8List.fromList(utf8.encode(passphrase));
     final dataKey = SecretKey(dek);
     try {
       final mnemonicBox = await _cipher.encrypt(
@@ -93,6 +97,13 @@ class EncryptedMnemonicVault {
         secretKey: dataKey,
         nonce: _randomBytes(_cipherNonceLength),
       );
+      final passphraseBox = password.isEmpty
+          ? null
+          : await _cipher.encrypt(
+              password,
+              secretKey: dataKey,
+              nonce: _randomBytes(_cipherNonceLength),
+            );
       final salt = _randomBytes(_pinSaltLength);
       final pinKey = await _deriveEncryptionKey(
         pin: pin,
@@ -123,6 +134,13 @@ class EncryptedMnemonicVault {
           mnemonicNonceHex: hex.encode(mnemonicBox.nonce),
           mnemonicCipherTextHex: hex.encode(mnemonicBox.cipherText),
           mnemonicMacHex: hex.encode(mnemonicBox.mac.bytes),
+          passphraseBox: passphraseBox == null
+              ? null
+              : <String>[
+                  hex.encode(passphraseBox.nonce),
+                  hex.encode(passphraseBox.cipherText),
+                  hex.encode(passphraseBox.mac.bytes),
+                ],
           dekNonceHex: hex.encode(dekBox.nonce),
           dekCipherTextHex: hex.encode(dekBox.cipherText),
           dekMacHex: hex.encode(dekBox.mac.bytes),
@@ -133,16 +151,17 @@ class EncryptedMnemonicVault {
       dataKey.destroy();
       dek.fillRange(0, dek.length, 0);
       phrase.fillRange(0, phrase.length, 0);
+      password.fillRange(0, password.length, 0);
     }
   });
 
   Future<T> withPin<T>({
     required String pin,
-    required FutureOr<T> Function(String, EncryptedMnemonicRecord) use,
+    required FutureOr<T> Function(UnlockedPhrase, EncryptedMnemonicRecord) use,
   }) => _serialize(() async {
     final payload = await _requirePayload();
     _assertNotLockedOut(payload);
-    final String mnemonic;
+    final UnlockedPhrase mnemonic;
     try {
       final dek = await _unwrapDek(payload: payload, pin: pin);
       try {
@@ -160,7 +179,7 @@ class EncryptedMnemonicVault {
   });
 
   Future<T> withBiometrics<T>(
-    FutureOr<T> Function(String, EncryptedMnemonicRecord) use,
+    FutureOr<T> Function(UnlockedPhrase, EncryptedMnemonicRecord) use,
   ) => _serialize(() async {
     final payload = await _requirePayload();
     if (!await isBiometricUnlockAvailable()) {
@@ -176,7 +195,7 @@ class EncryptedMnemonicVault {
     if (dek == null) {
       throw const BiometricNotEnabledFailure();
     }
-    final String mnemonic;
+    final UnlockedPhrase mnemonic;
     try {
       mnemonic = await _decryptMnemonicWithDek(payload: payload, dek: dek);
     } finally {
@@ -339,24 +358,37 @@ class EncryptedMnemonicVault {
     );
   }
 
-  Future<String> _decryptMnemonicWithDek({
+  Future<UnlockedPhrase> _decryptMnemonicWithDek({
     required EncryptedMnemonicRecord payload,
     required List<int> dek,
   }) async {
-    final decryptedBytes = await _cipher.decrypt(
-      SecretBox(
-        hex.decode(payload.mnemonicCipherTextHex),
-        nonce: hex.decode(payload.mnemonicNonceHex),
-        mac: Mac(hex.decode(payload.mnemonicMacHex)),
-      ),
-      secretKey: SecretKey(dek),
-    );
-
-    try {
-      return utf8.decode(decryptedBytes);
-    } finally {
-      decryptedBytes.fillRange(0, decryptedBytes.length, 0);
+    Future<String> open(String nonce, String cipherText, String mac) async {
+      final decryptedBytes = await _cipher.decrypt(
+        SecretBox(
+          hex.decode(cipherText),
+          nonce: hex.decode(nonce),
+          mac: Mac(hex.decode(mac)),
+        ),
+        secretKey: SecretKey(dek),
+      );
+      try {
+        return utf8.decode(decryptedBytes);
+      } finally {
+        decryptedBytes.fillRange(0, decryptedBytes.length, 0);
+      }
     }
+
+    final passphrase = payload.passphraseBox;
+    return UnlockedPhrase(
+      phrase: await open(
+        payload.mnemonicNonceHex,
+        payload.mnemonicCipherTextHex,
+        payload.mnemonicMacHex,
+      ),
+      passphrase: passphrase == null
+          ? ''
+          : await open(passphrase[0], passphrase[1], passphrase[2]),
+    );
   }
 
   Future<SecretKey> _deriveEncryptionKey({
@@ -397,6 +429,15 @@ class EncryptedMnemonicVault {
   }
 }
 
+/// The phone's secret, opened for one operation: the phrase and its BIP-39
+/// passphrase (empty when there is none).
+final class UnlockedPhrase {
+  const UnlockedPhrase({required this.phrase, this.passphrase = ''});
+
+  final String phrase;
+  final String passphrase;
+}
+
 class EncryptedMnemonicRecord {
   const EncryptedMnemonicRecord({
     required this.schemaVersion,
@@ -410,6 +451,7 @@ class EncryptedMnemonicRecord {
     required this.mnemonicNonceHex,
     required this.mnemonicCipherTextHex,
     required this.mnemonicMacHex,
+    this.passphraseBox,
     required this.dekNonceHex,
     required this.dekCipherTextHex,
     required this.dekMacHex,
@@ -431,6 +473,9 @@ class EncryptedMnemonicRecord {
       mnemonicNonceHex: json['mnemonicNonceHex'] as String,
       mnemonicCipherTextHex: json['mnemonicCipherTextHex'] as String,
       mnemonicMacHex: json['mnemonicMacHex'] as String,
+      passphraseBox: (json['passphraseBox'] as List<dynamic>?)
+          ?.cast<String>()
+          .toList(growable: false),
       dekNonceHex: json['dekNonceHex'] as String,
       dekCipherTextHex: json['dekCipherTextHex'] as String,
       dekMacHex: json['dekMacHex'] as String,
@@ -451,6 +496,10 @@ class EncryptedMnemonicRecord {
   final String mnemonicNonceHex;
   final String mnemonicCipherTextHex;
   final String mnemonicMacHex;
+
+  /// The BIP-39 passphrase sealed under the data key — nonce, cipher text
+  /// and MAC in hex — or null when the wallet has none.
+  final List<String>? passphraseBox;
   final String dekNonceHex;
   final String dekCipherTextHex;
   final String dekMacHex;
@@ -476,6 +525,7 @@ class EncryptedMnemonicRecord {
       mnemonicNonceHex: mnemonicNonceHex,
       mnemonicCipherTextHex: mnemonicCipherTextHex,
       mnemonicMacHex: mnemonicMacHex,
+      passphraseBox: passphraseBox,
       dekNonceHex: dekNonceHex,
       dekCipherTextHex: dekCipherTextHex,
       dekMacHex: dekMacHex,
@@ -500,6 +550,7 @@ class EncryptedMnemonicRecord {
       'mnemonicNonceHex': mnemonicNonceHex,
       'mnemonicCipherTextHex': mnemonicCipherTextHex,
       'mnemonicMacHex': mnemonicMacHex,
+      if (passphraseBox != null) 'passphraseBox': passphraseBox,
       'dekNonceHex': dekNonceHex,
       'dekCipherTextHex': dekCipherTextHex,
       'dekMacHex': dekMacHex,

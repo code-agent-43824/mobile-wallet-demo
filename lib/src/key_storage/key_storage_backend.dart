@@ -16,11 +16,16 @@ class WalletMaterial {
   const WalletMaterial({
     required this.address,
     required this.mnemonic,
+    this.passphrase = '',
     required this.privateKeyHex,
   });
 
   final String address;
   final String mnemonic;
+
+  /// The BIP-39 passphrase every key of [mnemonic] is derived with; empty
+  /// when there is none.
+  final String passphrase;
   final String privateKeyHex;
 }
 
@@ -118,8 +123,11 @@ abstract interface class WalletBackend {
 
 abstract interface class KeyStorageBackend implements WalletBackend {
   Future<WalletMaterial> createWallet({required String pin});
+
+  /// Stores [mnemonic] with its optional BIP-39 [passphrase].
   Future<WalletMaterial> importWallet({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
   });
   Future<WalletMaterial> unlock({required String pin});

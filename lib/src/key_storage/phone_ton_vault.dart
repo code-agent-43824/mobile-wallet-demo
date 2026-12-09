@@ -9,6 +9,7 @@ import '../errors/app_error.dart';
 import '../phrase/phrase_keys.dart';
 import '../phrase/wallet_phrase.dart';
 import '../ton/ton_account.dart';
+import 'encrypted_mnemonic_vault.dart';
 import 'key_derivation.dart';
 import 'key_storage_backend.dart';
 import 'phone_secure_vault.dart';
@@ -46,6 +47,27 @@ final class PhoneTonVault {
       pin: pin,
       use: _defaultKey,
     );
+    return _write(summary, scheme, publicKey);
+  }
+
+  /// Keeps the TON key of [scheme] the user chose when the wallet was saved:
+  /// its [publicKey], computed from the phrase just stored. Signing checks it
+  /// against the phrase.
+  Future<TonAccount> remember({
+    required TonKeyScheme scheme,
+    required List<int> publicKey,
+  }) async {
+    final summary = await _vault.getWalletSummary();
+    if (summary == null) throw const WalletNotInitializedFailure();
+    if (publicKey.length != 32) throw ArgumentError('Expected an Ed25519 key');
+    return _write(summary, scheme, publicKey);
+  }
+
+  Future<TonAccount> _write(
+    StoredWalletSummary summary,
+    TonKeyScheme scheme,
+    List<int> publicKey,
+  ) async {
     final record = _PhoneTonRecord(
       wallet: _walletId(summary),
       scheme: scheme,
@@ -84,8 +106,8 @@ final class PhoneTonVault {
     final scheme = record.scheme;
     return _vault.withPhrase(
       pin: pin,
-      use: (phrase) async {
-        final seed = await _privateSeed(phrase, scheme);
+      use: (secret) async {
+        final seed = await _privateSeed(secret, scheme);
         try {
           final pair = await (await Ed25519().newKeyPairFromSeed(
             seed,
@@ -131,10 +153,15 @@ final class PhoneTonVault {
   // Off the UI isolate ([runKeyDerivation]); static, so the closures sent
   // there hold nothing but their arguments.
 
-  static Future<(TonKeyScheme, Uint8List)> _defaultKey(String phrase) {
+  static Future<(TonKeyScheme, Uint8List)> _defaultKey(UnlockedPhrase secret) {
+    final UnlockedPhrase(:phrase, :passphrase) = secret;
     (TonKeyScheme, Uint8List) derive() {
       final scheme = PhraseKeys.defaultTonScheme(WalletPhrase.analyze(phrase));
-      final seed = PhraseKeys.tonPrivateSeed(phrase, scheme);
+      final seed = PhraseKeys.tonPrivateSeed(
+        phrase,
+        scheme,
+        passphrase: passphrase,
+      );
       try {
         return (scheme, PhraseKeys.tonPublicKey(seed));
       } finally {
@@ -145,8 +172,15 @@ final class PhoneTonVault {
     return runKeyDerivation(derive);
   }
 
-  static Future<Uint8List> _privateSeed(String phrase, TonKeyScheme scheme) =>
-      runKeyDerivation(() => PhraseKeys.tonPrivateSeed(phrase, scheme));
+  static Future<Uint8List> _privateSeed(
+    UnlockedPhrase secret,
+    TonKeyScheme scheme,
+  ) {
+    final UnlockedPhrase(:phrase, :passphrase) = secret;
+    return runKeyDerivation(
+      () => PhraseKeys.tonPrivateSeed(phrase, scheme, passphrase: passphrase),
+    );
+  }
 }
 
 final class _PhoneTonRecord {

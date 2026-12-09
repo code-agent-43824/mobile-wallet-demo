@@ -132,6 +132,42 @@ void main() {
       },
     );
 
+    test(
+      'the scheme chosen at save signs, SLIP-10 with the BIP-39 passphrase',
+      () async {
+        final store = InMemorySecureKeyValueStore();
+        final wallet = PhoneSecureVault(store: store);
+        await wallet.importWallet(
+          mnemonic: phoneTestPhrase,
+          passphrase: 'extra words',
+          pin: '123456',
+        );
+        final keys = PhraseKeys.deriveSync(
+          phoneTestPhrase,
+          passphrase: 'extra words',
+        );
+        final slip10 = keys.tonPublicKeys[TonKeyScheme.slip10]!;
+        // The passphrase moves the SLIP-10 key, not the native one.
+        expect(hex.encode(slip10), isNot(phoneTonSlip10PublicKey));
+        expect(
+          hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!),
+          phoneTonPublicKey,
+        );
+        final ton = PhoneTonVault(vault: wallet, store: store);
+        final account = await ton.remember(
+          scheme: TonKeyScheme.slip10,
+          publicKey: slip10,
+        );
+        expect(account.publicKeyHex, hex.encode(slip10));
+        final signature = await ton.sign(
+          account: account,
+          hash: _hash,
+          pin: '123456',
+        );
+        expect(await verifies(signature, hex.encode(slip10)), isTrue);
+      },
+    );
+
     test('a key left by a deleted wallet is not the next wallet\'s', () async {
       final store = InMemorySecureKeyValueStore();
       final wallet = PhoneSecureVault(store: store);

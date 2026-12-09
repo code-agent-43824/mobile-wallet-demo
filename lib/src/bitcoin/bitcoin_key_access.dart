@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
-import 'package:bip39/bip39.dart' as bip39;
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:convert/convert.dart';
 import 'package:pointycastle/ecc/curves/secp256k1.dart';
@@ -11,6 +10,7 @@ import '../auth/external_digest_signer.dart';
 import '../errors/app_error.dart';
 import '../key_storage/custody_backend.dart';
 import '../key_storage/key_storage_backend.dart';
+import '../phrase/wallet_phrase.dart';
 import 'bitcoin_hd.dart';
 import 'bitcoin_transfer.dart';
 
@@ -37,7 +37,7 @@ final class PhoneBitcoinAccess extends BitcoinKeyAccess {
   final WalletMaterial material;
 
   late final bip32.BIP32 _root = bip32.BIP32.fromSeed(
-    bip39.mnemonicToSeed(material.mnemonic),
+    WalletPhrase.bip39Seed(material.mnemonic, passphrase: material.passphrase),
   );
 
   @override
