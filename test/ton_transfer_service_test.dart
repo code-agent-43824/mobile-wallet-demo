@@ -6,9 +6,9 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
-import 'package:mobile_wallet_demo/src/key_storage/ton_mnemonic.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_assets.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
@@ -32,7 +32,7 @@ final _recipientJetton = '0:${'44' * 32}';
 
 Future<Uint8List> _sign(Uint8List hash) async {
   final algorithm = Ed25519();
-  final seed = await TonMnemonic.deriveSeed(tonTestMnemonic);
+  final seed = PhraseKeys.tonPrivateSeed(tonTestMnemonic, TonKeyScheme.native);
   try {
     final pair = await algorithm.newKeyPairFromSeed(seed);
     return Uint8List.fromList(

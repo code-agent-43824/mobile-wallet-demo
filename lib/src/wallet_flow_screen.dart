@@ -41,7 +41,6 @@ import 'key_storage/rutoken_method_channel_adapter.dart';
 import 'key_storage/rutoken_provisioning.dart';
 import 'key_storage/rutoken_ton_vault.dart';
 import 'key_storage/secure_key_value_store.dart';
-import 'key_storage/ton_mnemonic.dart';
 import 'qr/qr_scanner.dart';
 import 'qr/ur_qr.dart';
 import 'ton/keeper_sign_request.dart';

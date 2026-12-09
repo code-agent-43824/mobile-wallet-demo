@@ -176,58 +176,54 @@ void main() {
     },
   );
 
-  testWidgets(
-    'TON card generation requires acknowledging custody on the card',
-    (tester) async {
-      final store = InMemorySecureKeyValueStore();
-      final card = _TonCard();
-      final client = TonCenterClient(
-        requestInterval: Duration.zero,
-        client: MockClient(
-          (request) async => http.Response(
-            jsonEncode({
-              'ok': true,
-              'result': request.url.pathSegments.last == 'getAddressInformation'
-                  ? {'state': 'nonexist', 'balance': '0'}
-                  : [],
-            }),
-            200,
-          ),
+  testWidgets('keys already on a card are adopted as TON wallets', (
+    tester,
+  ) async {
+    final store = InMemorySecureKeyValueStore();
+    final card = _TonCard();
+    final client = TonCenterClient(
+      requestInterval: Duration.zero,
+      client: MockClient(
+        (request) async => http.Response(
+          jsonEncode({
+            'ok': true,
+            'result': request.url.pathSegments.last == 'getAddressInformation'
+                ? {'state': 'nonexist', 'balance': '0'}
+                : [],
+          }),
+          200,
         ),
-      );
-      addTearDown(client.close);
-      await tester.pumpWidget(
-        MobileWalletDemoApp(
-          store: store,
-          rutokenNativeAdapter: card,
-          tonClient: client,
-          locale: const Locale('ru'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('TON'));
-      await tester.pumpAndSettle();
-      final l10n = AppLocalizations.of(
-        tester.element(find.text('TON Mainnet').first),
-      );
-      await tester.tap(find.text(l10n.tonCard));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l10n.tonGenerateOnCard));
-      await tester.pumpAndSettle();
-      expect(find.text(l10n.authConfirmAction), findsNothing);
-      await tester.tap(find.byType(CheckboxListTile));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '123456');
-      await tester.tap(find.text(l10n.authConfirmAction));
-      await tester.pumpAndSettle();
-      expect(card.generations, 1);
-      expect(card.closedSessions, 1);
-      expect(await store.read(RutokenTonVault.storageKey), isNotNull);
-      expect(await store.read(PhoneTonVault.storageKey), isNull);
-      expect(find.text(l10n.tonCardOnlyBackup), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+      ),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        store: store,
+        rutokenNativeAdapter: card,
+        tonClient: client,
+        locale: const Locale('ru'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TON'));
+    await tester.pumpAndSettle();
+    final l10n = AppLocalizations.of(
+      tester.element(find.text('TON Mainnet').first),
+    );
+    expect(find.text(l10n.tonEnablePhone), findsNothing);
+    await tester.tap(find.text(l10n.tonAdoptCard));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.tonAdoptCardBody), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text(l10n.authConfirmAction));
+    await tester.pumpAndSettle();
+    expect(card.reads, 1);
+    expect(card.closedSessions, 1);
+    expect(await store.read(RutokenTonVault.storageKey), isNotNull);
+    expect(await store.read(PhoneTonVault.storageKey), isNull);
+    expect(find.text(l10n.tonCardOnlyBackup), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('an older v4R2 wallet of the phone key is a wallet of its own', (
     tester,
@@ -624,7 +620,7 @@ Future<void> _selectNetwork(WidgetTester tester, String label) async {
 }
 
 class _TonCard implements RutokenTonAdapter {
-  int generations = 0;
+  int reads = 0;
   int closedSessions = 0;
 
   @override
@@ -636,15 +632,17 @@ class _TonCard implements RutokenTonAdapter {
       );
 
   @override
-  Future<RutokenTonKey> generateTonKey(RutokenNativeSession session) async {
-    generations++;
-    return RutokenTonKey(
-      id: List<int>.filled(16, 9),
-      publicKey: hex.decode(
-        'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
+  Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session) async {
+    reads++;
+    return [
+      RutokenTonKey(
+        id: List<int>.filled(16, 9),
+        publicKey: hex.decode(
+          'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
+        ),
+        generatedOnCard: true,
       ),
-      generatedOnCard: true,
-    );
+    ];
   }
 
   @override

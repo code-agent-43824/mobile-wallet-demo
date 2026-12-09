@@ -14,18 +14,6 @@ import 'ton_requests.dart';
 import 'ton_transfer_service.dart';
 import 'ton_wallet_versions.dart';
 
-/// How a card gets a TON key. The phone's comes from its wallet's phrase
-/// ([TonWalletController.enablePhone]).
-enum TonSetupMethod {
-  cardCreate,
-  cardImport,
-  cardGenerate,
-  cardAdopt;
-
-  bool get createsPhrase => this == cardCreate;
-  bool get usesPhrase => createsPhrase || this == cardImport;
-}
-
 /// One wallet on the TON page: a key (the phone's or a card's) and one of
 /// its wallet contracts. Equal selections name the same key and version.
 class TonWalletSelection {
@@ -318,29 +306,15 @@ class TonWalletController extends ChangeNotifier {
     }
   }
 
-  Future<void> setup({
-    required TonSetupMethod method,
-    required String phrase,
-    required String pin,
-    String? expectedAddress,
-  }) async {
+  /// Takes every Ed25519 key on a card as a wallet of its own: the key the
+  /// wallet's phrase put there, or keys another app made. Writing a phrase
+  /// to a card happens with the card wallet itself, and TON comes along.
+  Future<void> adoptCard({required String pin}) async {
     final vault = _card!;
-    final created = switch (method) {
-      TonSetupMethod.cardGenerate => [await vault.generateOnCard(pin: pin)],
-      TonSetupMethod.cardAdopt => await vault.adopt(pin: pin),
-      _ => [
-        await vault.importMnemonic(
-          mnemonic: phrase,
-          pin: pin,
-          expectedAddress: expectedAddress,
-          network: network,
-        ),
-      ],
-    };
-    // The vault's list is the truth: adopting replaces the card's keys,
-    // generating or importing adds one.
+    final adopted = await vault.adopt(pin: pin);
+    // The vault's list is the truth: adopting replaces the card's keys.
     cards = (await vault.profiles()).map(TonWalletSelection.card).toList();
-    select(TonWalletSelection.card(created.first));
+    select(TonWalletSelection.card(adopted.first));
     unawaited(_scanVersions());
   }
 

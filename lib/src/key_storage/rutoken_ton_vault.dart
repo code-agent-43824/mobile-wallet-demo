@@ -2,15 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
-import 'package:cryptography/cryptography.dart';
 
 import '../errors/app_error.dart';
 import '../ton/ton_account.dart';
-import '../ton/ton_network.dart';
 import 'custody_backend.dart';
 import 'key_storage_backend.dart';
 import 'secure_key_value_store.dart';
-import 'ton_mnemonic.dart';
 
 /// An Ed25519 key pair on the card: its CKA_ID and public key. Wallet
 /// Demo's own and Rutoken's demo wallet's use 16-byte ids; any non-empty id
@@ -37,7 +34,6 @@ final class RutokenTonKey {
 abstract interface class RutokenTonAdapter implements RutokenNativeAdapter {
   /// Every Ed25519 key pair on the card, whoever made it.
   Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session);
-  Future<RutokenTonKey> generateTonKey(RutokenNativeSession session);
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
     required Uint8List seed,
@@ -103,46 +99,10 @@ final class RutokenTonVault {
         return _register(serial, keys, replaceCard: true);
       });
 
-  Future<RutokenTonProfile> generateOnCard({required String pin}) =>
-      _withSession(pin, (session, serial) async {
-        final key = await _adapter.generateTonKey(session);
-        return (await _register(serial, [key])).single;
-      });
-
-  Future<RutokenTonProfile> importMnemonic({
-    required String mnemonic,
-    required String pin,
-    String? expectedAddress,
-    TonNetwork network = TonNetwork.testnet,
-  }) => _operation(() async {
-    final seed = await TonMnemonic.deriveSeed(mnemonic);
-    try {
-      final pair = await (await Ed25519().newKeyPairFromSeed(seed)).extract();
-      final Uint8List publicKey;
-      try {
-        publicKey = Uint8List.fromList((await pair.extractPublicKey()).bytes);
-      } finally {
-        pair.destroy();
-      }
-      TonAccount(
-        publicKey,
-        network: network,
-      ).checkRecoveryAddress(expectedAddress);
-      return await _openSession(pin, (session, serial) async {
-        final key = await _adapter.importTonKey(
-          session: session,
-          seed: seed,
-          publicKey: publicKey,
-        );
-        if (key.account.publicKeyHex != hex.encode(publicKey)) {
-          throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
-        }
-        return (await _register(serial, [key])).single;
-      });
-    } finally {
-      seed.fillRange(0, seed.length, 0);
-    }
-  });
+  /// Remembers the TON key that writing the wallet's phrase put on the card
+  /// [serial] (`RutokenProvisioningService.provision`).
+  Future<RutokenTonProfile> remember(String serial, RutokenTonKey key) async =>
+      (await _register(serial, [key])).single;
 
   Future<Uint8List> sign({
     required RutokenTonProfile profile,

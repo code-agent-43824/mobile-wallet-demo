@@ -328,26 +328,16 @@ class _TonWalletPageState extends State<_TonWalletPage> {
               _tonShowSheet(context, _TonEnableSheet(wallet: _wallet)),
           child: Text(l10n.tonEnablePhone),
         ),
+      // A card's TON key comes with its wallet's phrase; keys already on a
+      // card (another app's included) are taken from here.
       if (_wallet.cardAvailable)
-        PopupMenuButton<TonSetupMethod>(
-          onSelected: _setup,
-          itemBuilder: (_) => [
-            for (final method in TonSetupMethod.values)
-              PopupMenuItem(
-                value: method,
-                child: Text(_tonSetupLabel(l10n, method)),
-              ),
-          ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            child: Text(l10n.tonCard),
-          ),
+        OutlinedButton(
+          onPressed: () =>
+              _tonShowSheet(context, _TonAdoptSheet(wallet: _wallet)),
+          child: Text(l10n.tonAdoptCard),
         ),
     ],
   );
-
-  void _setup(TonSetupMethod method) =>
-      _tonShowSheet(context, _TonSetupSheet(wallet: _wallet, method: method));
 
   void _send(TonWalletSelection selected) {
     final jettons = _wallet.jettons;
@@ -455,65 +445,36 @@ class _TonSheet extends StatelessWidget {
   }
 }
 
-class _TonSetupSheet extends StatefulWidget {
-  const _TonSetupSheet({required this.wallet, required this.method});
+/// Takes the Ed25519 keys on a card, with its PIN and a tap.
+class _TonAdoptSheet extends StatefulWidget {
+  const _TonAdoptSheet({required this.wallet});
 
   final TonWalletController wallet;
-  final TonSetupMethod method;
 
   @override
-  State<_TonSetupSheet> createState() => _TonSetupSheetState();
+  State<_TonAdoptSheet> createState() => _TonAdoptSheetState();
 }
 
-class _TonSetupSheetState extends State<_TonSetupSheet> {
-  final _phraseInput = TextEditingController();
-  final _expectedAddress = TextEditingController();
+class _TonAdoptSheetState extends State<_TonAdoptSheet> {
   final _cardPin = TextEditingController();
-  String? _phrase;
-  bool _acknowledged = false;
   bool _busy = false;
   Object? _error;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.method.createsPhrase) unawaited(_generate());
-  }
-
-  Future<void> _generate() async {
-    try {
-      final phrase = await TonMnemonic.generate();
-      if (mounted) setState(() => _phrase = phrase);
-    } catch (failure) {
-      if (mounted) setState(() => _error = failure);
-    }
-  }
-
-  @override
   void dispose() {
-    _phrase = null;
-    _phraseInput.dispose();
-    _expectedAddress.dispose();
     _cardPin.dispose();
     super.dispose();
   }
 
-  Future<void> _submit({required String pin}) async {
+  Future<void> _submit() async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.wallet.setup(
-        method: widget.method,
-        phrase: _phrase ?? _phraseInput.text,
-        pin: pin,
-        expectedAddress: _expectedAddress.text,
-      );
+      await widget.wallet.adoptCard(pin: _cardPin.text);
       if (!mounted) return;
-      _phrase = null;
-      _phraseInput.clear();
       _cardPin.clear();
       Navigator.of(context).pop();
     } catch (failure) {
@@ -526,66 +487,11 @@ class _TonSetupSheetState extends State<_TonSetupSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final method = widget.method;
-    final phrase = _phrase;
-    final generated = method.createsPhrase;
-    final cardOnly = method == TonSetupMethod.cardGenerate;
-    final canContinue = generated
-        ? phrase != null && _acknowledged
-        : !cardOnly || _acknowledged;
     return _TonSheet(
-      title: _tonSetupLabel(l10n, method),
+      title: l10n.tonAdoptCard,
       busy: _busy,
       children: [
-        Text(_tonNetworkLabel(l10n, widget.wallet.network)),
-        if (generated && phrase == null && _error == null)
-          const LinearProgressIndicator(),
-        if (generated && phrase != null) ...[
-          Text(l10n.tonSavePhrase),
-          Wrap(
-            spacing: 16,
-            runSpacing: 6,
-            children: [
-              for (final (index, word) in phrase.split(' ').indexed)
-                Text('${index + 1}. $word'),
-            ],
-          ),
-          CheckboxListTile(
-            title: Text(l10n.cardBackupSavedWords),
-            value: _acknowledged,
-            onChanged: _busy
-                ? null
-                : (value) => setState(() => _acknowledged = value!),
-          ),
-        ],
-        if (method.usesPhrase && !generated) ...[
-          Text(l10n.tonRestoreContract),
-          TextField(
-            controller: _phraseInput,
-            enabled: !_busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            maxLines: 4,
-            decoration: InputDecoration(labelText: l10n.tonPhrase),
-          ),
-          TextField(
-            controller: _expectedAddress,
-            enabled: !_busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(labelText: l10n.tonExpectedAddress),
-          ),
-        ],
-        if (cardOnly) ...[
-          Text(l10n.tonCardOnlyBackup),
-          CheckboxListTile(
-            title: Text(l10n.tonCardOnlyConfirm),
-            value: _acknowledged,
-            onChanged: _busy
-                ? null
-                : (value) => setState(() => _acknowledged = value!),
-          ),
-        ],
+        Text(l10n.tonAdoptCardBody),
         if (_error case final Object failure)
           _ErrorBanner(message: _tonError(l10n, failure)),
         if (_busy) ...[
@@ -595,12 +501,9 @@ class _TonSetupSheetState extends State<_TonSetupSheet> {
             onPressed: widget.wallet.cancelCardOperation,
             child: Text(l10n.busyCancelNfc),
           ),
-        ] else if (canContinue) ...[
+        ] else ...[
           _tonPinField(_cardPin, l10n.errorEnterCardPin),
-          FilledButton(
-            onPressed: () => _submit(pin: _cardPin.text),
-            child: Text(l10n.authConfirmAction),
-          ),
+          FilledButton(onPressed: _submit, child: Text(l10n.authConfirmAction)),
         ],
       ],
     );
@@ -920,14 +823,6 @@ String _tonError(AppLocalizations l10n, Object failure) =>
     failure is CodedError && failure.errorCode != null
     ? describeError(l10n, failure)
     : l10n.errTonApiUnavailable;
-
-String _tonSetupLabel(AppLocalizations l10n, TonSetupMethod method) =>
-    switch (method) {
-      TonSetupMethod.cardCreate => l10n.tonCreateCard,
-      TonSetupMethod.cardImport => l10n.tonImportCard,
-      TonSetupMethod.cardGenerate => l10n.tonGenerateOnCard,
-      TonSetupMethod.cardAdopt => l10n.tonAdoptCard,
-    };
 
 String _tonStatus(AppLocalizations l10n, TonTransferStatus status) =>
     switch (status) {

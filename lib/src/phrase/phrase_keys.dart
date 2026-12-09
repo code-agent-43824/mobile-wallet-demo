@@ -157,9 +157,14 @@ final class PhraseKeys {
       : TonKeyScheme.slip10;
 
   /// The 32-byte Ed25519 seed of [phrase]'s TON key under [scheme]; the
-  /// caller clears it. A phrase that does not take [scheme] fails with
+  /// caller clears it. [passphrase] is the BIP-39 password, which only
+  /// SLIP-10 uses. A phrase that does not take [scheme] fails with
   /// [InvalidMnemonicFailure].
-  static Uint8List tonPrivateSeed(String phrase, TonKeyScheme scheme) {
+  static Uint8List tonPrivateSeed(
+    String phrase,
+    TonKeyScheme scheme, {
+    String passphrase = '',
+  }) {
     final analysis = WalletPhrase.analyze(phrase);
     final normalized = analysis.words.join(' ');
     switch (scheme) {
@@ -177,7 +182,10 @@ final class PhraseKeys {
         }
       case TonKeyScheme.slip10:
         if (!analysis.bip39) throw const InvalidMnemonicFailure();
-        final seed = bip39.mnemonicToSeed(normalized);
+        final seed = bip39.mnemonicToSeed(
+          normalized,
+          passphrase: unorm.nfkd(passphrase),
+        );
         try {
           return Uint8List.fromList(
             Bip32Slip10Ed25519.fromSeed(

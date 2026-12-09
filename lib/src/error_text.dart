@@ -108,7 +108,6 @@ String describeAppError(
     AppErrorCode.tonSignatureInvalid => l10n.errTonSignatureInvalid,
     AppErrorCode.tonRequestInvalid => l10n.errTonRequestInvalid,
     AppErrorCode.tonAirGapW5Only => l10n.errTonAirGapW5Only,
-    AppErrorCode.tonRestoreAddressMismatch => l10n.errTonRestoreAddressMismatch,
     AppErrorCode.requestOtherAccount => l10n.errorRequestOtherAccount(
       arg('address'),
     ),

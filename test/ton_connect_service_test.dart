@@ -7,9 +7,9 @@ import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
-import 'package:mobile_wallet_demo/src/key_storage/ton_mnemonic.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_connect_service.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
@@ -42,7 +42,10 @@ void main() {
       expect(proposal.domain, 'demo.example');
       expect(proposal.proof, 'challenge');
       final algorithm = Ed25519();
-      final seed = await TonMnemonic.deriveSeed(tonTestMnemonic);
+      final seed = PhraseKeys.tonPrivateSeed(
+        tonTestMnemonic,
+        TonKeyScheme.native,
+      );
       final key = await algorithm.newKeyPairFromSeed(seed);
       seed.fillRange(0, seed.length, 0);
       addTearDown(key.destroy);

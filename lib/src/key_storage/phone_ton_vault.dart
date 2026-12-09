@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
@@ -10,7 +9,7 @@ import '../errors/app_error.dart';
 import '../phrase/phrase_keys.dart';
 import '../phrase/wallet_phrase.dart';
 import '../ton/ton_account.dart';
-import 'encrypted_mnemonic_vault.dart';
+import 'key_derivation.dart';
 import 'key_storage_backend.dart';
 import 'phone_secure_vault.dart';
 import 'secure_key_value_store.dart';
@@ -129,9 +128,8 @@ final class PhoneTonVault {
   static String _walletId(StoredWalletSummary summary) =>
       '${summary.address}|${summary.createdAtUtc.toIso8601String()}';
 
-  // TON's native scheme runs 100 000 PBKDF2 rounds: off the UI isolate,
-  // except in tests, where an isolate would stall the fake clock. Static, so
-  // the closures sent to the isolate hold nothing but their arguments.
+  // Off the UI isolate ([runKeyDerivation]); static, so the closures sent
+  // there hold nothing but their arguments.
 
   static Future<(TonKeyScheme, Uint8List)> _defaultKey(String phrase) {
     (TonKeyScheme, Uint8List) derive() {
@@ -144,16 +142,11 @@ final class PhoneTonVault {
       }
     }
 
-    return _offload(derive);
+    return runKeyDerivation(derive);
   }
 
   static Future<Uint8List> _privateSeed(String phrase, TonKeyScheme scheme) =>
-      _offload(() => PhraseKeys.tonPrivateSeed(phrase, scheme));
-
-  static Future<T> _offload<T>(T Function() work) =>
-      EncryptedMnemonicVault.debugIterationsOverride == null
-      ? Isolate.run(work)
-      : Future.value(work());
+      runKeyDerivation(() => PhraseKeys.tonPrivateSeed(phrase, scheme));
 }
 
 final class _PhoneTonRecord {

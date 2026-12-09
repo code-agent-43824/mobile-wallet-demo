@@ -977,15 +977,19 @@ class WalletFlowController extends ChangeNotifier {
     _notify();
   }
 
-  void prepareRutokenGeneratedBackup({required String passphrase}) {
+  /// A new phrase for a card: generated on the phone (about a second), then
+  /// shown once on the backup stage.
+  Future<void> prepareRutokenGeneratedBackup({
+    required String passphrase,
+  }) async {
     final provisioning = _rutokenProvisioning;
     if (provisioning == null) return;
-    _errorMessage = null;
-    _rutokenGeneratedBackup = provisioning.generateBackup(
-      passphrase: passphrase,
-    );
-    _stage = WalletFlowStage.rutokenBackup;
-    _notify();
+    await _runBusy(_messages.busyCreatingWallet, () async {
+      _rutokenGeneratedBackup = await provisioning.generateBackup(
+        passphrase: passphrase,
+      );
+      _stage = WalletFlowStage.rutokenBackup;
+    });
   }
 
   Future<void> provisionGeneratedRutoken({required String pin}) async {

@@ -2,18 +2,25 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
+import 'package:bip39/bip39.dart' as bip39;
+import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/auth/wallet_operation_auth.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/errors/app_error.dart';
+import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_biometric_pin_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapter.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
+import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/transactions/hardened_transaction_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_tracker.dart';
@@ -21,6 +28,8 @@ import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 import 'package:web3dart/web3dart.dart'
     show EthPrivateKey, bytesToHex, publicKeyToAddress, sign;
+
+import 'fixtures/phone_wallet_fixture.dart';
 
 const _mnemonic =
     'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -143,16 +152,84 @@ void main() {
     },
   );
 
-  test('generates a 24-word recoverable backup with the chosen passphrase', () {
-    final service = RutokenProvisioningService(
-      adapter: _ProvisioningAdapter(),
-      store: _RecordingStore(),
+  test(
+    'generates a 24-word backup valid for BIP-39 and TON with the passphrase',
+    () async {
+      final service = RutokenProvisioningService(
+        adapter: _ProvisioningAdapter(),
+        store: _RecordingStore(),
+      );
+
+      final backup = await service.generateBackup(passphrase: 'offline secret');
+
+      final analysis = WalletPhrase.analyze(backup.mnemonic);
+      expect(analysis.words, hasLength(24));
+      expect(analysis.bip39, isTrue);
+      expect(analysis.ton, TonPhraseKind.basic);
+      expect(backup.passphrase, 'offline secret');
+    },
+  );
+
+  test("writes the phrase's TON key before the master key and keeps the "
+      'public halves of TON and Bitcoin', () async {
+    final store = InMemorySecureKeyValueStore();
+    final adapter = _TonProvisioningAdapter();
+    final result = await RutokenProvisioningService(
+      adapter: adapter,
+      store: store,
+    ).provision(mnemonic: phoneTestPhrase, passphrase: '', pin: '1234');
+
+    expect(adapter.calls, ['importTonKey', 'importWallet']);
+    expect(hex.encode(adapter.tonPublicKey!), phoneTonPublicKey);
+    expect(adapter.tonSeed, everyElement(0));
+    expect(adapter.closeCount, 1);
+
+    final ton = (await RutokenTonVault(
+      adapter: adapter,
+      store: store,
+    ).profiles()).single;
+    expect(ton.serial, 'SERIAL-A');
+    expect(ton.key.account.publicKeyHex, phoneTonPublicKey);
+
+    final root = bip32.BIP32.fromSeed(bip39.mnemonicToSeed(phoneTestPhrase));
+    final bitcoin = await BitcoinKeyStore(
+      store: store,
+    ).read(walletAddress: result.account.address);
+    expect(
+      bitcoin?.accounts.map((account) => account.toJson()),
+      BitcoinAccountKey.allFromRoot(root).map((account) => account.toJson()),
     );
 
-    final backup = service.generateBackup(passphrase: 'offline secret');
+    final records = [
+      for (final key in [
+        BitcoinKeyStore.storageKey,
+        RutokenTonVault.storageKey,
+        'rutoken.public_account.v1',
+      ])
+        await store.read(key),
+    ].join();
+    expect(records, isNot(contains(phoneTestPhrase.split(' ').first)));
+  });
 
-    expect(backup.mnemonic.split(' '), hasLength(24));
-    expect(backup.passphrase, 'offline secret');
+  test('a card that returns another TON key gets no master key', () async {
+    final adapter = _TonProvisioningAdapter(wrongTonKey: true);
+    final store = InMemorySecureKeyValueStore();
+    await expectLater(
+      RutokenProvisioningService(
+        adapter: adapter,
+        store: store,
+      ).provision(mnemonic: phoneTestPhrase, passphrase: '', pin: '1234'),
+      throwsA(
+        isA<RutokenNativeException>().having(
+          (error) => error.errorCode,
+          'code',
+          AppErrorCode.cardAddressMismatch,
+        ),
+      ),
+    );
+    expect(adapter.calls, ['importTonKey']);
+    expect(adapter.closeCount, 1);
+    expect(await store.read(RutokenTonVault.storageKey), isNull);
   });
 
   test(
@@ -997,6 +1074,58 @@ Uint8List _uint256(BigInt value) {
     remaining >>= 8;
   }
   return out;
+}
+
+class _TonProvisioningAdapter extends _ProvisioningAdapter
+    implements RutokenTonAdapter {
+  _TonProvisioningAdapter({this.wrongTonKey = false});
+
+  final bool wrongTonKey;
+  final calls = <String>[];
+  Uint8List? tonSeed;
+  Uint8List? tonPublicKey;
+
+  @override
+  Future<RutokenTonKey> importTonKey({
+    required RutokenNativeSession session,
+    required Uint8List seed,
+    required Uint8List publicKey,
+  }) async {
+    calls.add('importTonKey');
+    expect(seed, hasLength(32));
+    tonSeed = seed;
+    tonPublicKey = Uint8List.fromList(publicKey);
+    return RutokenTonKey(
+      id: List.filled(16, 1),
+      publicKey: wrongTonKey ? List.filled(32, 9) : publicKey,
+      generatedOnCard: false,
+    );
+  }
+
+  @override
+  Future<WalletAccountDescriptor> importWallet({
+    required RutokenNativeSession session,
+    required Uint8List masterPrivateKey,
+    required Uint8List chainCode,
+  }) {
+    calls.add('importWallet');
+    return super.importWallet(
+      session: session,
+      masterPrivateKey: masterPrivateKey,
+      chainCode: chainCode,
+    );
+  }
+
+  @override
+  Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Uint8List> signTonHash({
+    required RutokenNativeSession session,
+    required Uint8List keyId,
+    required Uint8List hash,
+  }) => throw UnimplementedError();
 }
 
 class _RecordingStore implements SecureKeyValueStore {

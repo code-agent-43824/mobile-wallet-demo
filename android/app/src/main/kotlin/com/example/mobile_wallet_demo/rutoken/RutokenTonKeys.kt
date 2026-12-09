@@ -25,8 +25,8 @@ import ru.rutoken.pkcs11wrapper.rutoken.main.RtPkcs11Session
 
 /**
  * Reads every Ed25519 key pair on the card and owns Wallet Demo's own (the
- * labelled ones it generates or imports). Call only within the runtime's NFC
- * session.
+ * labelled one it imports from the wallet phrase). Call only within the
+ * runtime's NFC session.
  */
 internal class RutokenTonKeys(private val session: RtPkcs11Session) {
     private val attributes = session.attributeFactory
@@ -55,19 +55,6 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
                 null
             }
         }
-    }
-
-    fun generate(keyId: ByteArray): Map<String, Any> {
-        if (findPublic() != null) throw RutokenTonKeyExistsException()
-        val pair = session.keyManager.generateKeyPair(
-            Pkcs11PublicKeyObject::class.java,
-            Pkcs11PrivateKeyObject::class.java,
-            Pkcs11Mechanism.make(CKM_EC_EDWARDS_KEY_PAIR_GEN),
-            publicTemplate(keyId),
-            privateTemplate(keyId),
-        )
-        assertProtected(pair.privateKey)
-        return describe(pair.publicKey, pair.privateKey)
     }
 
     fun importKey(keyId: ByteArray, seed: ByteArray, publicKeyBytes: ByteArray): Map<String, Any> {
@@ -185,7 +172,6 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
 
     companion object {
         // PKCS#11 3.x identifiers not enumerated by pkcs11wrapper 4.3.1.
-        private val CKM_EC_EDWARDS_KEY_PAIR_GEN = IPkcs11MechanismType.getInstance(0x1055L)
         private val CKM_EDDSA = IPkcs11MechanismType.getInstance(0x1057L)
         private val CKK_EC_EDWARDS = IPkcs11KeyType.getInstance(0x40L)
         private val ED25519_OID = byteArrayOf(0x06, 0x03, 0x2B, 0x65, 0x70)

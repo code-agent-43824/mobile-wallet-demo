@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
-import 'package:mobile_wallet_demo/src/key_storage/ton_mnemonic.dart';
 import 'package:mobile_wallet_demo/src/ton/keeper_sign_request.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
@@ -55,7 +55,10 @@ void main() {
       expect(assembler.add(link.substring(256, 400)), isNull);
       expect(assembler.add(link.substring(400)), link);
       final request = KeeperSignRequest.parse(link, _account);
-      final seed = await TonMnemonic.deriveSeed(tonTestMnemonic);
+      final seed = PhraseKeys.tonPrivateSeed(
+        tonTestMnemonic,
+        TonKeyScheme.native,
+      );
       final algorithm = Ed25519();
       final key = await algorithm.newKeyPairFromSeed(seed);
       seed.fillRange(0, seed.length, 0);
@@ -102,7 +105,10 @@ void main() {
   test(
     'proof and each SignData variant match independent TON vectors',
     () async {
-      final seed = await TonMnemonic.deriveSeed(tonTestMnemonic);
+      final seed = PhraseKeys.tonPrivateSeed(
+        tonTestMnemonic,
+        TonKeyScheme.native,
+      );
       final Ed25519 algorithm = Ed25519();
       final key = await algorithm.newKeyPairFromSeed(seed);
       seed.fillRange(0, seed.length, 0);

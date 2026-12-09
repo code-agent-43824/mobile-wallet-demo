@@ -1,14 +1,22 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
+import 'package:convert/convert.dart' show hex;
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'package:web3dart/web3dart.dart' show bytesToHex, publicKeyToAddress;
 
+import '../bitcoin/bitcoin_hd.dart';
 import '../errors/app_error.dart';
+import '../phrase/phrase_keys.dart';
+import '../phrase/wallet_phrase.dart';
+import 'bitcoin_key_store.dart';
 import 'custody_backend.dart';
+import 'key_derivation.dart';
 import 'rutoken_method_channel_adapter.dart';
+import 'rutoken_ton_vault.dart';
 import 'secure_key_value_store.dart';
 
 class RutokenGeneratedBackup {
@@ -87,12 +95,32 @@ class RutokenProvisioningService {
   final RutokenNativeAdapter _adapter;
   final SecureKeyValueStore _store;
 
-  RutokenGeneratedBackup generateBackup({String passphrase = ''}) {
-    return RutokenGeneratedBackup(
-      mnemonic: bip39.generateMnemonic(strength: 256),
+  /// A new phrase of 24 words, valid for BIP-39 and TON (owner decision,
+  /// docs/JOURNAL.md 2026-12-09), generated on the phone.
+  Future<RutokenGeneratedBackup> generateBackup({
+    String passphrase = '',
+  }) async => RutokenGeneratedBackup(
+    mnemonic: await runKeyDerivation(_newPhrase),
+    passphrase: passphrase,
+  );
+
+  static String _newPhrase() => WalletPhrase.generateWith(Random.secure());
+
+  /// The phrase's TON key by its default scheme
+  /// ([PhraseKeys.defaultTonScheme]): the private seed the card stores and
+  /// its public key. The caller clears the seed.
+  static Future<(Uint8List, Uint8List)> _tonKey(
+    String mnemonic,
+    String passphrase,
+  ) => runKeyDerivation(() {
+    final scheme = PhraseKeys.defaultTonScheme(WalletPhrase.analyze(mnemonic));
+    final seed = PhraseKeys.tonPrivateSeed(
+      mnemonic,
+      scheme,
       passphrase: passphrase,
     );
-  }
+    return (seed, PhraseKeys.tonPublicKey(seed));
+  });
 
   Future<RutokenProvisioningResult> provision({
     required String mnemonic,
@@ -110,7 +138,15 @@ class RutokenProvisioningService {
     Uint8List? seed;
     Uint8List? masterPrivateKey;
     Uint8List? masterChainCode;
+    // The card also takes the phrase's TON key (Ed25519), where the adapter
+    // can write one.
+    final tonAdapter = _adapter is RutokenTonAdapter ? _adapter : null;
+    Uint8List? tonSeed;
+    Uint8List? tonPublicKey;
     try {
+      if (tonAdapter != null) {
+        (tonSeed, tonPublicKey) = await _tonKey(normalizedMnemonic, passphrase);
+      }
       seed = bip39.mnemonicToSeed(
         unorm.nfkd(normalizedMnemonic),
         passphrase: unorm.nfkd(passphrase),
@@ -124,6 +160,9 @@ class RutokenProvisioningService {
       }
       masterPrivateKey = Uint8List.fromList(privateKey);
       masterChainCode = Uint8List.fromList(master.chainCode);
+      // Bitcoin's account keys, which the card cannot hand out: computed here
+      // and kept by the card's address, public halves only.
+      final bitcoinAccounts = BitcoinAccountKey.allFromRoot(master);
 
       final accountNode = master.derivePath(accountPath);
       final addressNode = master.derivePath(addressPath);
@@ -155,9 +194,25 @@ class RutokenProvisioningService {
       final serial = session.serial;
       final tokenLabel = session.label;
       WalletAccountDescriptor? imported;
+      RutokenTonKey? tonKey;
       Object? closeError;
       StackTrace? closeStackTrace;
       try {
+        // TON first: writing the same key again completes or reuses it, so a
+        // card left between the two writes can be written again, while the
+        // master key is never replaced.
+        if (tonAdapter != null && serial != null && serial.isNotEmpty) {
+          tonKey = await tonAdapter.importTonKey(
+            session: session,
+            seed: tonSeed!,
+            publicKey: tonPublicKey!,
+          );
+          if (tonKey.account.publicKeyHex != hex.encode(tonPublicKey)) {
+            throw const RutokenNativeException.coded(
+              AppErrorCode.cardAddressMismatch,
+            );
+          }
+        }
         imported = await _adapter.importWallet(
           session: session,
           masterPrivateKey: masterPrivateKey,
@@ -193,6 +248,16 @@ class RutokenProvisioningService {
         serial: serial,
         label: tokenLabel,
       );
+      await BitcoinKeyStore(store: _store).remember(
+        walletAddress: imported.address,
+        keys: BitcoinWalletKeys(accounts: bitcoinAccounts),
+      );
+      if (tonKey != null) {
+        await RutokenTonVault(
+          adapter: tonAdapter!,
+          store: _store,
+        ).remember(serial!, tonKey);
+      }
       if (closeError != null) {
         Error.throwWithStackTrace(closeError, closeStackTrace!);
       }
@@ -204,6 +269,7 @@ class RutokenProvisioningService {
       seed?.fillRange(0, seed.length, 0);
       masterPrivateKey?.fillRange(0, masterPrivateKey.length, 0);
       masterChainCode?.fillRange(0, masterChainCode.length, 0);
+      tonSeed?.fillRange(0, tonSeed.length, 0);
     }
   }
 

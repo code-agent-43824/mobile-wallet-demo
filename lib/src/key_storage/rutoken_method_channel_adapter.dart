@@ -200,10 +200,6 @@ class MethodChannelRutokenNativeAdapter implements RutokenTonAdapter {
   }
 
   @override
-  Future<RutokenTonKey> generateTonKey(RutokenNativeSession session) async =>
-      _tonKey(await _invokeMap('generateTonKey', {'sessionId': session.id}));
-
-  @override
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
     required Uint8List seed,

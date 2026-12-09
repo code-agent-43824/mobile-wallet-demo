@@ -10,7 +10,6 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
-import 'package:mobile_wallet_demo/src/key_storage/ton_mnemonic.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
@@ -148,36 +147,30 @@ void main() {
     });
   });
 
-  test('generated words satisfy native TON validation', () async {
-    final phrase = await TonMnemonic.generate();
-    expect(phrase.split(' '), hasLength(24));
-    final seed = await TonMnemonic.deriveSeed(phrase);
-    expect(seed, hasLength(32));
-    seed.fillRange(0, seed.length, 0);
-    await expectLater(
-      TonMnemonic.deriveSeed(List.filled(24, 'notaword').join(' ')),
-      throwsA(isA<InvalidMnemonicFailure>()),
-    );
-  });
-
   test(
-    'card import binds public metadata and signs through the exact card',
+    'a remembered card key keeps public metadata and signs on the exact card',
     () async {
       final store = InMemorySecureKeyValueStore();
       final adapter = _Card();
       final vault = RutokenTonVault(adapter: adapter, store: store);
-      final profile = await vault.importMnemonic(
-        mnemonic: tonTestMnemonic,
-        pin: '123456',
+      final key = RutokenTonKey(
+        id: List.filled(16, 1),
+        publicKey: hex.decode(_publicKey),
+        generatedOnCard: false,
       );
+      adapter.keys.add(key);
+      final profile = await vault.remember('serial-a', key);
       expect(profile.key.account.address, _address);
-      expect(adapter.imports, 1);
-      expect(adapter.closes, 1);
+      expect(adapter.closes, 0);
       final record = await store.read(RutokenTonVault.storageKey);
       expect(record, contains(_publicKey));
       expect(record, isNot(contains(tonTestMnemonic)));
-      expect(record, isNot(contains('123456')));
       expect((await vault.profiles()).single.serial, 'serial-a');
+
+      // Adopting the same card finds the same key, not a second wallet.
+      expect((await vault.adopt(pin: '123456')).single.key.idHex, key.idHex);
+      expect(await vault.profiles(), hasLength(1));
+      expect(adapter.closes, 1);
 
       adapter.serial = 'serial-b';
       await expectLater(
@@ -201,24 +194,6 @@ void main() {
       );
       expect(adapter.signs, 1);
       expect(adapter.closes, 3);
-    },
-  );
-
-  test(
-    'card generation and adoption use the public key from the token',
-    () async {
-      final adapter = _Card();
-      final vault = RutokenTonVault(
-        adapter: adapter,
-        store: InMemorySecureKeyValueStore(),
-      );
-      final generated = await vault.generateOnCard(pin: '123456');
-      expect(generated.key.generatedOnCard, isTrue);
-      final adopted = await vault.adopt(pin: '123456');
-      expect(adopted.single.key.account.address, generated.key.account.address);
-      expect(await vault.profiles(), hasLength(1));
-      expect(adapter.imports, 0);
-      expect(adapter.closes, 2);
     },
   );
 
@@ -324,16 +299,6 @@ class _Card implements RutokenTonAdapter {
   @override
   Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session) async =>
       List.of(keys);
-
-  @override
-  Future<RutokenTonKey> generateTonKey(RutokenNativeSession session) async =>
-      _keep(
-        RutokenTonKey(
-          id: List.filled(16, 1),
-          publicKey: hex.decode(_publicKey),
-          generatedOnCard: true,
-        ),
-      );
 
   @override
   Future<RutokenTonKey> importTonKey({

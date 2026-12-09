@@ -4,8 +4,6 @@ import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:ton_dart/ton_dart.dart';
 
-import '../errors/app_error.dart';
-import '../key_storage/key_storage_backend.dart';
 import 'ton_network.dart';
 
 /// The TON wallet contracts a key may hold funds in. New wallets are v5R1;
@@ -82,22 +80,6 @@ final class TonAccount {
   TonAccount withVersion(TonWalletVersion target) => target == version
       ? this
       : TonAccount(publicKey, network: network, version: target);
-
-  void checkRecoveryAddress(String? address) {
-    final expected = address?.trim();
-    if (expected == null || expected.isEmpty) return;
-    try {
-      final candidate = TonAddress(expected);
-      if (network.accepts(candidate) &&
-          candidate.workchain == wallet.address.workchain &&
-          hex.encode(candidate.hash) == hex.encode(wallet.address.hash)) {
-        return;
-      }
-    } catch (_) {
-      // An invalid checksum or address is also a mismatch.
-    }
-    throw const VaultFailure.coded(AppErrorCode.tonRestoreAddressMismatch);
-  }
 
   Future<bool> verify(List<int> hash, List<int> signature) {
     if (hash.length != 32 || signature.length != 64) {
