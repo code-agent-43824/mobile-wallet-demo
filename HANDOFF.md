@@ -1,7 +1,7 @@
 # Передача работы
 
-**В работе:** «Одна фраза для ETH, BTC и TON» (`docs/PLAN.md`, решения — `docs/JOURNAL.md` 2026-12-09); первый
-шаг — перевод тестовых монет testnet4 с ключа Ethereum на `m/44'/1'/0'/0/0`.
+**В работе:** «Одна фраза для ETH, BTC и TON» (`docs/PLAN.md`, решения — `docs/JOURNAL.md` 2026-12-09); монеты
+testnet4 переведены на `m/44'/1'/0'/0/0` (`testwallets-sepolia.md`); следующий шаг — ядро фразы.
 
 **Выпущено:** Bitcoin (testnet4 и Mainnet, AirGap PSBT, WalletConnect `bip122`) выпущен в v1.68.0
 (прогон 373; `docs/PLAN.md`; решения и форматы — `docs/JOURNAL.md` 2026-12-08). Ждёт проверок на устройствах: страница Bitcoin на телефоне и iPhone Duo, перевод и подпись PSBT картой

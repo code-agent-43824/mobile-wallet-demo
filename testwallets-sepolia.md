@@ -33,14 +33,14 @@ drill share usage priority wire clever army hard dentist client infant avoid
 
 ## Bitcoin testnet4
 
-Адрес Native SegWit (P2WPKH) ключа Ethereum кошелька — `m/44'/60'/0'/0/0`, как на карте (решение владельца
-2026-12-08). Приложение показывает его после «Включить Bitcoin» на странице «Bitcoin (testnet4)».
-Адреса сверены с embit.
+Монеты лежат на адресах P2PKH `m/44'/1'/0'/0/0` тех же фраз (тип монеты 1 — тестовые сети). Перенесены
+2026-12-09 «Отправить всё» с адресов P2WPKH ключа Ethereum (`m/44'/60'/0'/0/0`), которые Bitcoin больше не
+использует (решения — `docs/JOURNAL.md` 2026-12-09). Адреса сверены с embit.
 
-| Тестовый кошелёк | Адрес testnet4 |
-| --- | --- |
-| Кошелёк 1 | `tb1qyzydvc3f5jywqk2carsw43zcn66ka8sl30u3u6` |
-| Кошелёк 2 | `tb1qxxhs9s4v8sr43kyj326fu8tj0vt0g53c7da6f7` |
+| Тестовый кошелёк | Адрес testnet4 | Перевод |
+| --- | --- | --- |
+| Кошелёк 1 | `miTJ3UJgcNyTAPHvNjseHieDJxnK53e8An` | `6083ef0c…7f8d`, 178 321 sat |
+| Кошелёк 2 | `mg4zDi1wyDZhkpkHXuqFEFm1KF6sAv5GMU` | `999c646d…ea58`, 54 094 sat |
 
-Прежние адреса BIP84 (`tb1qpq6f2…fyzlpz`, `tb1qg3gxl…dvkp2`) приложение больше не использует; монеты с них
-перенесены 2026-12-08.
+Прежние адреса — ключа Ethereum (`tb1qyzydv…30u3u6`, `tb1qxxhs9…da6f7`) и BIP84 (`tb1qpq6f2…fyzlpz`,
+`tb1qg3gxl…dvkp2`) — пусты.
