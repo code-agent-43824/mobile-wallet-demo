@@ -17,6 +17,8 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
+import 'fixtures/phrase_create_fixture.dart';
+
 class _FakeBlockchainProvider implements BlockchainProvider {
   @override
   Future<WalletChainSnapshot> loadSnapshot({
@@ -224,38 +226,6 @@ class _ReadyCardAdapter implements RutokenNativeAdapter {
   }) => throw UnimplementedError();
 }
 
-class _UnusedRutokenAdapter implements RutokenNativeAdapter {
-  @override
-  Future<void> cancelPendingOperation() async {}
-
-  @override
-  Future<void> closeSession(RutokenNativeSession session) =>
-      throw UnimplementedError();
-
-  @override
-  Future<WalletAccountDescriptor> importWallet({
-    required RutokenNativeSession session,
-    required Uint8List masterPrivateKey,
-    required Uint8List chainCode,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<RutokenNativeSession> openSession({required String pin}) =>
-      throw UnimplementedError();
-
-  @override
-  Future<WalletAccountDescriptor?> readAccountDescriptor(
-    RutokenNativeSession session,
-  ) => throw UnimplementedError();
-
-  @override
-  Future<RawEcdsaSignature> signDigest({
-    required RutokenNativeSession session,
-    required String derivationPath,
-    required Uint8List digest,
-  }) => throw UnimplementedError();
-}
-
 class _FakeTrackingTransport implements JsonRpcTransport {
   const _FakeTrackingTransport();
 
@@ -365,15 +335,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
 
@@ -440,15 +402,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
 
@@ -497,92 +451,6 @@ void main() {
     expect(find.text('Отправить'), findsOneWidget);
   });
 
-  testWidgets('requires complete backup before Rutoken provisioning', (
-    WidgetTester tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 1800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        // Copy assertions are language-specific: pin the locale so a change
-        // of system language (or of the default) cannot silently break them.
-        locale: const Locale('ru'),
-
-        store: InMemorySecureKeyValueStore(),
-        blockchainProvider: _FakeBlockchainProvider(),
-        rutokenNativeAdapter: _UnusedRutokenAdapter(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('Аппаратные карты на этом устройстве пока не поддерживаются.'),
-      findsNothing,
-    );
-    // The card actions are behind «У меня есть карта» now.
-    await tester.tap(find.text('У меня есть карта'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Создать на карте'), findsOneWidget);
-    expect(find.text('Импортировать на карту'), findsOneWidget);
-    expect(find.text('Подключить готовую карту'), findsOneWidget);
-    await tester.tap(find.text('Создать на карте'));
-    await tester.pumpAndSettle();
-
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'offline secret');
-    await tester.enterText(fields.at(1), 'offline secret');
-    await tester.tap(find.text('Создать резервную фразу'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Сохраните резервную фразу до записи'), findsOneWidget);
-    expect(find.text('Я сохранил все 24 слова офлайн'), findsOneWidget);
-    expect(find.text('Я отдельно сохранил passphrase'), findsOneWidget);
-    FilledButton provisionButton() => tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Записать ключ на карту'),
-    );
-    expect(provisionButton().onPressed, isNull);
-
-    await tester.tap(find.text('Я сохранил все 24 слова офлайн'));
-    await tester.tap(find.text('Я отдельно сохранил passphrase'));
-    await tester.pumpAndSettle();
-    expect(provisionButton().onPressed, isNotNull);
-  });
-
-  testWidgets('shows seed backup step after create wallet flow', (
-    WidgetTester tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 1400));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        // Copy assertions are language-specific: pin the locale so a change
-        // of system language (or of the default) cannot silently break them.
-        locale: const Locale('ru'),
-
-        store: InMemorySecureKeyValueStore(),
-        blockchainProvider: _FakeBlockchainProvider(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final createButton = find.text('Создать кошелёк');
-    await tester.ensureVisible(createButton);
-    await tester.tap(createButton);
-    await tester.pumpAndSettle();
-
-    final textFields = find.byType(TextField);
-    await tester.enterText(textFields.at(0), '1234');
-    await tester.enterText(textFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Сохраните seed-фразу'), findsOneWidget);
-    expect(find.text('Я сохранил seed-фразу'), findsOneWidget);
-  });
-
   testWidgets('shows transfer preparation preview for unlocked wallet', (
     WidgetTester tester,
   ) async {
@@ -601,17 +469,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     // The dashboard appears straight after the biometric choice — no unlock.
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
@@ -658,17 +516,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
 
@@ -726,12 +574,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tapShown('Создать кошелёк');
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tapShown('Создать кошелёк');
-    await tapShown('Я сохранил seed-фразу');
+    await createWalletInApp(tester);
     await tapShown('Пока без биометрии');
 
     // A RenderFlex overflow is reported as an error and fails the test; the
@@ -775,15 +618,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
 
@@ -818,15 +653,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pump();
 
@@ -881,17 +708,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     // Enabling biometrics now lands straight on the read-only dashboard; the
     // biometric path becomes a per-operation fast-path instead of an app unlock.
     await tester.tap(find.textContaining('Включить биометрию'));
@@ -941,17 +758,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     // Dashboard appears straight after the biometric choice — no unlock step.
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
@@ -1011,17 +818,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     // Dashboard appears straight after the biometric choice — no unlock step.
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();
@@ -1086,17 +883,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    final setupFields = find.byType(TextField);
-    await tester.enterText(setupFields.at(0), '1234');
-    await tester.enterText(setupFields.at(1), '1234');
-    await tester.tap(find.text('Создать кошелёк'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Я сохранил seed-фразу'));
-    await tester.pumpAndSettle();
+    await createWalletInApp(tester);
     // Dashboard appears straight after the biometric choice — no unlock step.
     await tester.tap(find.text('Пока без биометрии'));
     await tester.pumpAndSettle();

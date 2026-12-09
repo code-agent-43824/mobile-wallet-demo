@@ -17,6 +17,8 @@ import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_preflight.dart';
+
+import 'fixtures/phrase_create_fixture.dart';
 import 'package:web3dart/web3dart.dart' show encode, hexToBytes;
 
 String _airGapRequestUr() => const Eip4527Codec().encodeSignRequest(
@@ -136,15 +138,7 @@ class _FakeBlockchainProvider implements BlockchainProvider {
 }
 
 Future<void> _createUnlock(WidgetTester tester) async {
-  await tester.tap(find.text('Создать кошелёк'));
-  await tester.pumpAndSettle();
-  final setupFields = find.byType(TextField);
-  await tester.enterText(setupFields.at(0), '1234');
-  await tester.enterText(setupFields.at(1), '1234');
-  await tester.tap(find.text('Создать кошелёк'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('Я сохранил seed-фразу'));
-  await tester.pumpAndSettle();
+  await createWalletInApp(tester);
   // After "Пока без биометрии" the app now lands straight on the read-only
   // dashboard — there is no separate unlock step.
   await tester.tap(find.text('Пока без биометрии'));

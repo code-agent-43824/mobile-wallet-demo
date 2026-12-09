@@ -1,10 +1,16 @@
+import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
+import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
+import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
+
+import 'fixtures/phone_wallet_fixture.dart';
 
 /// Drives the wallet state machine straight through [WalletFlowController],
 /// without pumping a widget — the unit-test seam the orchestrator refactor
@@ -15,10 +21,11 @@ void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
-  WalletFlowController buildController() => WalletFlowController(
-    store: InMemorySecureKeyValueStore(),
-    biometricAuthGateway: const SimulatedBiometricAuthGateway(),
-  );
+  WalletFlowController buildController({SecureKeyValueStore? store}) =>
+      WalletFlowController(
+        store: store ?? InMemorySecureKeyValueStore(),
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+      );
 
   test('fresh store lands on welcome after loadInitialState', () async {
     final controller = buildController();
@@ -31,36 +38,59 @@ void main() {
     controller.dispose();
   });
 
-  test(
-    'create → seed → biometric prompt → read-only dashboard (no unlock)',
-    () async {
-      final controller = buildController();
-      await controller.loadInitialState();
+  test('create → a new phrase kept on the phone → biometric prompt → read-only '
+      'dashboard (no unlock)', () async {
+    final store = InMemorySecureKeyValueStore();
+    final controller = buildController(store: store);
+    await controller.loadInitialState();
 
-      var notifications = 0;
-      controller.addListener(() => notifications++);
+    var notifications = 0;
+    controller.addListener(() => notifications++);
 
-      controller.goToCreateWallet();
-      expect(controller.stage, WalletFlowStage.createWallet);
+    controller.goToCreateWallet();
+    expect(controller.stage, WalletFlowStage.phraseCreate);
+    expect(controller.phraseOnPhone, isTrue);
 
-      await controller.createWallet(pin: '1234');
-      expect(controller.stage, WalletFlowStage.showSeed);
-      expect(controller.seedPhraseToShow, isNotNull);
-      expect(controller.summary, isNotNull);
+    final phrase = await WalletFlowController.generatePhrase();
+    final analysis = WalletPhrase.analyze(phrase);
+    expect(analysis.words, hasLength(24));
+    expect(analysis.bip39, isTrue);
+    expect(analysis.ton, TonPhraseKind.basic);
 
-      controller.finishSeedBackup();
-      expect(controller.stage, WalletFlowStage.biometricPrompt);
+    final keys = await WalletFlowController.derivePhraseKeys(phrase, '');
+    await controller.savePhraseOnPhone(
+      phrase: phrase,
+      passphrase: '',
+      pin: '1234',
+      keys: keys,
+      tonScheme: TonKeyScheme.native,
+    );
+    expect(controller.stage, WalletFlowStage.biometricPrompt);
+    expect(
+      controller.summary!.address.toLowerCase(),
+      keys.ethereumAddress!.toLowerCase(),
+    );
+    // Bitcoin and TON open without being switched on.
+    expect(
+      await BitcoinKeyStore(
+        store: store,
+      ).read(walletAddress: controller.summary!.address),
+      isNotNull,
+    );
+    expect(
+      (await controller.phoneTon.getAccount())?.publicKeyHex,
+      hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!),
+    );
 
-      // Onboarding now ends straight on the read-only dashboard — no separate
-      // unlock step, and no key material is held.
-      await controller.completeBiometricChoice(false);
-      expect(controller.stage, WalletFlowStage.unlocked);
-      expect(controller.material, isNull);
+    // Onboarding now ends straight on the read-only dashboard — no separate
+    // unlock step, and no key material is held.
+    await controller.completeBiometricChoice(false);
+    expect(controller.stage, WalletFlowStage.unlocked);
+    expect(controller.material, isNull);
 
-      expect(notifications, greaterThan(0));
-      controller.dispose();
-    },
-  );
+    expect(notifications, greaterThan(0));
+    controller.dispose();
+  });
 
   test(
     'a wrong PIN on a per-op sign surfaces an error and holds no key',
@@ -74,9 +104,7 @@ void main() {
       );
       await controller.loadInitialState();
       controller.goToCreateWallet();
-      await controller.createWallet(pin: '1234');
-      controller.finishSeedBackup();
-      await controller.completeBiometricChoice(false);
+      await createPhoneWallet(controller);
       expect(controller.stage, WalletFlowStage.unlocked);
 
       final request = service.simulateRequest(

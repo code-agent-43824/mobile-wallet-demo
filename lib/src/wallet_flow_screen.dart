@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 // Flutter 3.50 deprecates the library in favour of package:material_ui;
@@ -89,6 +90,7 @@ part 'wallet_flow_controller.dart';
 part 'wallet_flow_screen_widgets.dart';
 part 'wallet_flow_screen_onboarding.dart';
 part 'wallet_flow_screen_phrase.dart';
+part 'wallet_flow_screen_phrase_create.dart';
 part 'wallet_flow_screen_unlocked.dart';
 part 'wallet_flow_screen_tabs.dart';
 part 'wallet_flow_screen_connections.dart';
@@ -103,11 +105,8 @@ part 'wallet_flow_screen_ton_connections.dart';
 enum WalletFlowStage {
   loading,
   welcome,
-  createWallet,
+  phraseCreate,
   phraseImport,
-  showSeed,
-  rutokenCreate,
-  rutokenBackup,
   addCard,
   biometricPrompt,
   locked,
@@ -651,43 +650,13 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           rutokenDiagnosticResult: controller.rutokenDiagnosticResult,
           rutokenProvisioningResult: controller.rutokenProvisioningResult,
         );
-      case WalletFlowStage.createWallet:
-        // The card has its own provisioning stages, so this one is always the
-        // phone wallet.
-        final l10n = AppLocalizations.of(context);
-        return _PinSetupStage(
-          title: l10n.createPhoneWalletTitle,
-          description: l10n.createPhoneWalletBody,
-          actionLabel: l10n.createPhoneWalletAction,
-          onSubmit: controller.createWallet,
-          onBack: controller.goToWelcome,
-        );
+      case WalletFlowStage.phraseCreate:
+        return _PhraseCreateStage(controller: controller);
       case WalletFlowStage.phraseImport:
         return _PhraseImportStage(
           controller: controller,
           bitcoinClient: widget.bitcoinClient,
           tonClient: widget.tonClient,
-        );
-      case WalletFlowStage.showSeed:
-        return _SeedPhraseStage(
-          mnemonic: controller.seedPhraseToShow ?? '',
-          onContinue: controller.finishSeedBackup,
-        );
-      case WalletFlowStage.rutokenCreate:
-        return _RutokenCreateStage(
-          onGenerate: controller.prepareRutokenGeneratedBackup,
-          onBack: controller.leaveCardSetup,
-        );
-      case WalletFlowStage.rutokenBackup:
-        final backup = controller.rutokenGeneratedBackup;
-        if (backup == null) {
-          return const SizedBox.shrink();
-        }
-        return _RutokenBackupStage(
-          controller: controller,
-          backup: backup,
-          onProvision: controller.provisionGeneratedRutoken,
-          onBack: controller.leaveCardSetup,
         );
       case WalletFlowStage.addCard:
         return _AddCardStage(controller: controller);

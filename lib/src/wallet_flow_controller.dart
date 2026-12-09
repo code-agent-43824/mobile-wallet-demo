@@ -245,7 +245,6 @@ class WalletFlowController extends ChangeNotifier {
   WalletFlowStage _stage = WalletFlowStage.loading;
   StoredWalletSummary? _summary;
   WalletMaterial? _material;
-  String? _seedPhraseToShow;
   String? _errorMessage;
   String? _busyMessage;
   bool _awaitingCard = false;
@@ -275,7 +274,6 @@ class WalletFlowController extends ChangeNotifier {
   bool _biometricsAvailable = false;
   bool _disposed = false;
   String? _rutokenDiagnosticResult;
-  RutokenGeneratedBackup? _rutokenGeneratedBackup;
   String? _rutokenProvisioningResult;
   String? _pendingRutokenBiometricPin;
 
@@ -286,7 +284,6 @@ class WalletFlowController extends ChangeNotifier {
   WalletFlowStage get stage => _stage;
   StoredWalletSummary? get summary => _summary;
   WalletMaterial? get material => _material;
-  String? get seedPhraseToShow => _seedPhraseToShow;
   String? get errorMessage => _errorMessage;
 
   /// Non-null while a long operation (create/import/unlock) runs; the UI shows a
@@ -325,7 +322,6 @@ class WalletFlowController extends ChangeNotifier {
   bool get isQrFileLoadAvailable => _qrScanner.isFileLoadAvailable;
   bool get hasRutokenNativeAdapter => _rutokenNativeAdapter != null;
   String? get rutokenDiagnosticResult => _rutokenDiagnosticResult;
-  RutokenGeneratedBackup? get rutokenGeneratedBackup => _rutokenGeneratedBackup;
   String? get rutokenProvisioningResult => _rutokenProvisioningResult;
   bool get hasPendingRutokenBiometricOffer =>
       _pendingRutokenBiometricPin != null && _busyMessage == null;
@@ -898,7 +894,6 @@ class WalletFlowController extends ChangeNotifier {
 
   void goToWelcome() {
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
     _cardSetupReturnStage = WalletFlowStage.welcome;
     _stage = WalletFlowStage.welcome;
     _notify();
@@ -914,7 +909,6 @@ class WalletFlowController extends ChangeNotifier {
   void openAddCard() {
     if (_rutokenProvisioning == null) return;
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
     _rutokenDiagnosticResult = null;
     _rutokenProvisioningResult = null;
     _cardSetupReturnStage = WalletFlowStage.addCard;
@@ -925,7 +919,6 @@ class WalletFlowController extends ChangeNotifier {
   /// Leaves «Новая карта» for the wallet that was active before.
   void closeAddCard() {
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
     _cardSetupReturnStage = WalletFlowStage.welcome;
     _stage = _summary == null
         ? WalletFlowStage.welcome
@@ -936,18 +929,15 @@ class WalletFlowController extends ChangeNotifier {
   /// «Назад» from the card's create, import or backup stage.
   void leaveCardSetup() {
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
     _stage = _cardSetupReturnStage;
     _notify();
   }
 
+  /// «Создать кошелёк»: a new phrase, shown once and checked, then kept
+  /// where the user chooses — the same choice as for an entered phrase.
   void goToCreateWallet() {
-    if (isRutokenSelected) {
-      goToRutokenCreate();
-      return;
-    }
     _errorMessage = null;
-    _stage = WalletFlowStage.createWallet;
+    _stage = WalletFlowStage.phraseCreate;
     _notify();
   }
 
@@ -959,13 +949,17 @@ class WalletFlowController extends ChangeNotifier {
     _notify();
   }
 
-  /// «У меня есть фраза» may keep the wallet on this phone when opened from
-  /// the welcome screen; «Новая карта» offers only the card.
-  bool get phraseImportOnPhone =>
-      _cardSetupReturnStage == WalletFlowStage.welcome;
+  /// A new or entered phrase may be kept on this phone when its flow was
+  /// opened from the welcome screen; «Новая карта» offers only the card.
+  bool get phraseOnPhone => _cardSetupReturnStage == WalletFlowStage.welcome;
 
   /// …and on a card wherever this build drives one.
-  bool get phraseImportOnCard => _rutokenProvisioning != null;
+  bool get phraseOnCard => _rutokenProvisioning != null;
+
+  /// A new phrase of [WalletPhrase.generatedWordCount] words, valid for
+  /// BIP-39 and TON, made off the UI isolate.
+  static Future<String> generatePhrase() =>
+      runKeyDerivation(() => WalletPhrase.generateWith(Random.secure()));
 
   /// The public side of [phrase]'s keys, derived off the UI isolate.
   static Future<PhraseKeys> derivePhraseKeys(
@@ -1040,42 +1034,15 @@ class WalletFlowController extends ChangeNotifier {
   void goToRutokenCreate() {
     if (_rutokenProvisioning == null) return;
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
-    _stage = WalletFlowStage.rutokenCreate;
+    _stage = WalletFlowStage.phraseCreate;
     _notify();
   }
 
   void goToRutokenImport() {
     if (_rutokenProvisioning == null) return;
     _errorMessage = null;
-    _rutokenGeneratedBackup = null;
     _stage = WalletFlowStage.phraseImport;
     _notify();
-  }
-
-  /// A new phrase for a card: generated on the phone (about a second), then
-  /// shown once on the backup stage.
-  Future<void> prepareRutokenGeneratedBackup({
-    required String passphrase,
-  }) async {
-    final provisioning = _rutokenProvisioning;
-    if (provisioning == null) return;
-    await _runBusy(_messages.busyCreatingWallet, () async {
-      _rutokenGeneratedBackup = await provisioning.generateBackup(
-        passphrase: passphrase,
-      );
-      _stage = WalletFlowStage.rutokenBackup;
-    });
-  }
-
-  Future<void> provisionGeneratedRutoken({required String pin}) async {
-    final backup = _rutokenGeneratedBackup;
-    if (backup == null) return;
-    await _provisionRutoken(
-      mnemonic: backup.mnemonic,
-      passphrase: backup.passphrase,
-      pin: pin,
-    );
   }
 
   Future<void> provisionImportedRutoken({
@@ -1163,7 +1130,6 @@ class WalletFlowController extends ChangeNotifier {
         _biometricsEnabled = false;
         _biometricsAvailable = await backend.isBiometricUnlockAvailable();
         _lastUnlockAuthMethod = WalletAuthMethod.externalDevice;
-        _rutokenGeneratedBackup = null;
         _stage = WalletFlowStage.unlocked;
         _cardSetupReturnStage = WalletFlowStage.welcome;
         await _closeWalletConnectSessionsOfOtherAccounts();
@@ -1210,43 +1176,6 @@ class WalletFlowController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> createWallet({required String pin}) async {
-    final busy = isExternalBackendSelected
-        ? _messages.busyConnectingCard
-        : _messages.busyCreatingWallet;
-    await _runBusy(busy, () async {
-      final backend = activeBackend;
-      if (backend is! KeyStorageBackend) {
-        throw VaultFailure(_messages.errorUseCardCreateFlow);
-      }
-      final material = await backend.createWallet(pin: pin);
-      _summary = StoredWalletSummary(
-        address: material.address,
-        backendId: backend.backendId,
-        createdAtUtc: DateTime.now().toUtc(),
-      );
-      _material = material;
-      _pendingBiometricPin = pin;
-      _lastUnlockAuthMethod = isExternalBackendSelected
-          ? WalletAuthMethod.externalDevice
-          : WalletAuthMethod.pin;
-      if (isExternalBackendSelected) {
-        _seedPhraseToShow = null;
-        _biometricsEnabled = false;
-        _biometricsAvailable = false;
-        _material = null;
-        backend.lock();
-        // Land on the read-only dashboard; the device "tap + PIN" path runs
-        // per private-key operation.
-        _stage = WalletFlowStage.unlocked;
-      } else {
-        _seedPhraseToShow = material.mnemonic;
-        _stage = WalletFlowStage.showSeed;
-      }
-      await _closeWalletConnectSessionsOfOtherAccounts();
-    });
-  }
-
   /// Keeps [mnemonic] (with its BIP-39 [passphrase]) in the active phone
   /// vault under [pin]; [keep] then stores what else the wallet needs by its
   /// address.
@@ -1277,7 +1206,6 @@ class WalletFlowController extends ChangeNotifier {
       await keep?.call(material.address);
       _material = material;
       _pendingBiometricPin = pin;
-      _seedPhraseToShow = null;
       _lastUnlockAuthMethod = isExternalBackendSelected
           ? WalletAuthMethod.externalDevice
           : WalletAuthMethod.pin;
@@ -1333,11 +1261,6 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
-  void finishSeedBackup() {
-    _stage = WalletFlowStage.biometricPrompt;
-    _notify();
-  }
-
   Future<void> completeBiometricChoice(bool enabled) async {
     await _runGuarded(() async {
       final backend = activeBackend;
@@ -1357,7 +1280,6 @@ class WalletFlowController extends ChangeNotifier {
       _biometricsEnabled = enabled;
       _material = null;
       _pendingBiometricPin = null;
-      _seedPhraseToShow = null;
       // Onboarding ends on the read-only dashboard; the key is re-derived per
       // private-key operation. We still lock the backend + drop _material.
       _stage = WalletFlowStage.unlocked;

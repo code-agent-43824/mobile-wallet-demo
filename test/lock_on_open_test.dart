@@ -7,6 +7,8 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 
+import 'fixtures/phone_wallet_fixture.dart';
+
 void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
@@ -21,9 +23,7 @@ void main() {
       now: now,
     );
     await controller.loadInitialState();
-    await controller.createWallet(pin: '1234');
-    controller.finishSeedBackup();
-    await controller.completeBiometricChoice(false);
+    await createPhoneWallet(controller);
     expect(controller.stage, WalletFlowStage.unlocked);
     return controller;
   }

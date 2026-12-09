@@ -15,6 +15,8 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:uikit_tab_bar/uikit_tab_bar.dart';
 
+import 'fixtures/phrase_create_fixture.dart';
+
 const MethodCodec _codec = StandardMethodCodec();
 
 /// Records what the plugin asks UIKit for and delivers UIKit's events.
@@ -117,12 +119,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await _tapShown(tester, 'Создать кошелёк');
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), '1234');
-      await tester.enterText(fields.at(1), '1234');
-      await _tapShown(tester, 'Создать кошелёк');
-      await _tapShown(tester, 'Я сохранил seed-фразу');
+      await createWalletInApp(tester);
       await _tapShown(tester, 'Пока без биометрии');
 
       expect(uiKit.viewId, isNotNull);

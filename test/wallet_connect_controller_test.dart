@@ -10,6 +10,8 @@ import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
+
+import 'fixtures/phone_wallet_fixture.dart';
 import 'package:web3dart/web3dart.dart' show hexToBytes;
 
 class _FakeBroadcaster implements TransactionBroadcaster {
@@ -80,10 +82,7 @@ void main() {
     );
     await controller.loadInitialState();
     controller.goToCreateWallet();
-    await controller.createWallet(pin: '1234');
-    controller.finishSeedBackup();
-    // Onboarding lands straight on the read-only dashboard; no unlock step.
-    await controller.completeBiometricChoice(false);
+    await createPhoneWallet(controller);
     expect(controller.stage, WalletFlowStage.unlocked);
     return controller;
   }
@@ -493,9 +492,7 @@ void main() {
     await controller.loadInitialState();
     await controller.selectBackend('external_nfc_demo_device');
     controller.goToCreateWallet();
-    await controller.createWallet(pin: '5678');
-    controller.finishSeedBackup();
-    await controller.completeBiometricChoice(false);
+    await createPhoneWallet(controller, pin: '5678');
     final address = controller.summary!.address;
 
     service.simulateRequest(

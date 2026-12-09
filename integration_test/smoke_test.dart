@@ -22,14 +22,45 @@ void main() {
     await tester.pumpWidget(const MobileWalletDemoApp(locale: Locale('ru')));
 
     await _tapWhenShown(tester, find.text('Создать кошелёк'));
-    await _waitFor(tester, find.byType(TextField));
+    await _tapWhenShown(tester, find.text('Создать фразу'));
+
+    // The words stay in the app: the check types three of them back.
+    await _waitFor(tester, find.byKey(const ValueKey('phrase-word-23')));
+    final words = [
+      for (var index = 0; index < 24; index++)
+        tester.widget<Text>(find.byKey(ValueKey('phrase-word-$index'))).data!,
+    ];
+    await _tapWhenShown(tester, find.text('Я записал фразу'));
+    await _waitFor(tester, find.text('Проверить'));
+    for (var index = 0; index < words.length; index++) {
+      final field = find.byKey(ValueKey('phrase-check-$index'));
+      if (field.evaluate().isNotEmpty) {
+        await tester.enterText(field, words[index]);
+      }
+    }
+    await tester.pump();
+    await _tapWhenShown(tester, find.text('Проверить'));
+
+    // A build that drives cards asks where to keep the wallet first.
+    final onPhone = find.text('Сохранить на этом телефоне');
+    final pinTitle = find.text('PIN этого телефона');
+    await _waitFor(
+      tester,
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            (widget.data == 'Сохранить на этом телефоне' ||
+                widget.data == 'PIN этого телефона'),
+      ),
+    );
+    if (pinTitle.evaluate().isEmpty) await _tapWhenShown(tester, onPhone);
+    await _waitFor(tester, pinTitle);
     final pinFields = find.byType(TextField);
     await tester.enterText(pinFields.at(0), '1234');
     await tester.enterText(pinFields.at(1), '1234');
     await tester.pump();
     await _tapWhenShown(tester, find.text('Создать кошелёк'));
 
-    await _tapWhenShown(tester, find.text('Я сохранил seed-фразу'));
     await _tapWhenShown(tester, find.text('Пока без биометрии'));
 
     // The dashboard: the four tabs and the wallet's balance card. On iOS 26+
@@ -51,7 +82,7 @@ void main() {
       await _waitFor(tester, find.text(label));
     }
 
-    // The address is public. The PIN and seed phrase never leave the app.
+    // The address is public. The PIN and the phrase never leave the app.
     final address = await _readAddress(tester);
     // ignore: avoid_print
     print('SMOKE_WALLET_ADDRESS=$address');

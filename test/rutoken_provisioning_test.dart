@@ -23,7 +23,6 @@ import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_discovery.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
-import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
@@ -155,24 +154,6 @@ void main() {
       );
       expect(adapter.closeCount, 1);
       expect(await service.loadPublicAccount(), isNotNull);
-    },
-  );
-
-  test(
-    'generates a 24-word backup valid for BIP-39 and TON with the passphrase',
-    () async {
-      final service = RutokenProvisioningService(
-        adapter: _ProvisioningAdapter(),
-        store: _RecordingStore(),
-      );
-
-      final backup = await service.generateBackup(passphrase: 'offline secret');
-
-      final analysis = WalletPhrase.analyze(backup.mnemonic);
-      expect(analysis.words, hasLength(24));
-      expect(analysis.bip39, isTrue);
-      expect(analysis.ton, TonPhraseKind.basic);
-      expect(backup.passphrase, 'offline secret');
     },
   );
 
@@ -442,9 +423,7 @@ void main() {
       rutokenNativeAdapter: _ProvisioningAdapter(serial: 'RT-A'),
     );
     await controller.loadInitialState();
-    await controller.createWallet(pin: '1234');
-    controller.finishSeedBackup();
-    await controller.completeBiometricChoice(false);
+    await createPhoneWallet(controller);
     final phoneAddress = controller.summary!.address;
     controller.openAddCard();
     await controller.provisionImportedRutoken(
@@ -705,10 +684,12 @@ void main() {
       reason: 'opening «Новая карта» must not change the active wallet',
     );
 
-    // The card's create stage returns to «Новая карта», not to the welcome
-    // screen with its phone-wallet creation.
+    // A new phrase made from here goes only to a card and returns to «Новая
+    // карта», not to the welcome screen with its phone-wallet creation.
     controller.goToRutokenCreate();
-    expect(controller.stage, WalletFlowStage.rutokenCreate);
+    expect(controller.stage, WalletFlowStage.phraseCreate);
+    expect(controller.phraseOnPhone, isFalse);
+    expect(controller.phraseOnCard, isTrue);
     controller.leaveCardSetup();
     expect(controller.stage, WalletFlowStage.addCard);
 

@@ -18,6 +18,8 @@ import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 
+import 'fixtures/phrase_create_fixture.dart';
+
 class _Pose {
   const _Pose(this.name, this.size, this.padding, {this.fold});
 
@@ -134,12 +136,7 @@ Future<void> _tapShown(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> _createWallet(WidgetTester tester) async {
-  await _tapShown(tester, find.text('Создать кошелёк'));
-  final fields = find.byType(TextField);
-  await tester.enterText(fields.at(0), '1234');
-  await tester.enterText(fields.at(1), '1234');
-  await _tapShown(tester, find.text('Создать кошелёк'));
-  await _tapShown(tester, find.text('Я сохранил seed-фразу'));
+  await createWalletInApp(tester);
   await _tapShown(tester, find.text('Пока без биометрии'));
 }
 

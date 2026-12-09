@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
@@ -18,16 +17,6 @@ import 'key_derivation.dart';
 import 'rutoken_method_channel_adapter.dart';
 import 'rutoken_ton_vault.dart';
 import 'secure_key_value_store.dart';
-
-class RutokenGeneratedBackup {
-  const RutokenGeneratedBackup({
-    required this.mnemonic,
-    required this.passphrase,
-  });
-
-  final String mnemonic;
-  final String passphrase;
-}
 
 class RutokenProvisioningResult {
   const RutokenProvisioningResult({
@@ -94,17 +83,6 @@ class RutokenProvisioningService {
 
   final RutokenNativeAdapter _adapter;
   final SecureKeyValueStore _store;
-
-  /// A new phrase of 24 words, valid for BIP-39 and TON (owner decision,
-  /// docs/JOURNAL.md 2026-12-09), generated on the phone.
-  Future<RutokenGeneratedBackup> generateBackup({
-    String passphrase = '',
-  }) async => RutokenGeneratedBackup(
-    mnemonic: await runKeyDerivation(_newPhrase),
-    passphrase: passphrase,
-  );
-
-  static String _newPhrase() => WalletPhrase.generateWith(Random.secure());
 
   /// The phrase's TON key by [scheme], or by its default one
   /// ([PhraseKeys.defaultTonScheme]): the private seed the card stores and

@@ -23,6 +23,8 @@ import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 
 import 'fixtures/bitcoin_explorer_fake.dart';
+import 'fixtures/phone_wallet_fixture.dart';
+import 'fixtures/phrase_create_fixture.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
   @override
@@ -59,9 +61,7 @@ void main() {
       walletConnectService: service,
     );
     await controller.loadInitialState();
-    await controller.createWallet(pin: '1234');
-    controller.finishSeedBackup();
-    await controller.completeBiometricChoice(false);
+    await createPhoneWallet(controller);
     final address = controller.summary!.address;
 
     // TON comes from the same phrase: its key, what was read for it, and a
@@ -147,9 +147,11 @@ void main() {
     );
     await restarted.loadInitialState();
     expect(restarted.stage, WalletFlowStage.welcome);
-    await restarted.createWallet(pin: '5678');
-    restarted.finishSeedBackup();
-    await restarted.completeBiometricChoice(false);
+    await createPhoneWallet(
+      restarted,
+      pin: '5678',
+      phrase: await WalletFlowController.generatePhrase(),
+    );
     expect(restarted.summary!.address, isNot(address));
     restarted.dispose();
     await service.dispose();
@@ -176,12 +178,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tapShown(find.text('Создать кошелёк'));
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), '1234');
-    await tester.enterText(fields.at(1), '1234');
-    await tapShown(find.text('Создать кошелёк'));
-    await tapShown(find.text('Я сохранил seed-фразу'));
+    await createWalletInApp(tester);
     await tapShown(find.text('Пока без биометрии'));
     await tapShown(find.text('Настройки'));
 

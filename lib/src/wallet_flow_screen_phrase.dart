@@ -26,8 +26,6 @@ class _PhraseImportStage extends StatefulWidget {
 class _PhraseImportStageState extends State<_PhraseImportStage> {
   final _phrase = TextEditingController();
   final _passphrase = TextEditingController();
-  final _pin = TextEditingController();
-  final _pinConfirm = TextEditingController();
   late final BitcoinExplorerClient _bitcoin =
       widget.bitcoinClient ?? BitcoinExplorerClient();
   late final TonCenterClient _ton = widget.tonClient ?? TonCenterClient();
@@ -45,7 +43,6 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   PhraseDiscovery? _discovery;
   TonKeyScheme? _tonScheme;
   Object? _error;
-  String? _pinError;
 
   /// Counts searches, so a skipped or abandoned one lands nowhere.
   int _search = 0;
@@ -63,8 +60,6 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
     _search++;
     _phrase.dispose();
     _passphrase.dispose();
-    _pin.dispose();
-    _pinConfirm.dispose();
     if (widget.bitcoinClient == null) _bitcoin.close();
     if (widget.tonClient == null) _ton.close();
     super.dispose();
@@ -140,27 +135,15 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       (_keys?.tonPublicKeys.length ?? 0) > 1 &&
       (_discovery?.tonSchemesFound.length ?? 0) != 1;
 
-  Future<void> _saveOnPhone() async {
-    final l10n = AppLocalizations.of(context);
-    final pin = _pin.text.trim();
-    if (pin.length < 4) {
-      setState(() => _pinError = l10n.pinTooShort);
-      return;
-    }
-    if (pin != _pinConfirm.text.trim()) {
-      setState(() => _pinError = l10n.pinMismatch);
-      return;
-    }
-    setState(() => _pinError = null);
-    await _controller.savePhraseOnPhone(
-      phrase: _phrase.text,
-      passphrase: _passphrase.text,
-      pin: pin,
-      keys: _keys!,
-      discovery: _discovery,
-      tonScheme: _tonScheme,
-    );
-  }
+  Future<void> _saveOnPhone({required String pin}) =>
+      _controller.savePhraseOnPhone(
+        phrase: _phrase.text,
+        passphrase: _passphrase.text,
+        pin: pin,
+        keys: _keys!,
+        discovery: _discovery,
+        tonScheme: _tonScheme,
+      );
 
   Future<void> _saveOnCard() {
     final l10n = AppLocalizations.of(context);
@@ -185,13 +168,22 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    if (_step == _PhraseStep.phonePin) {
+      return _PinSetupStage(
+        title: l10n.phrasePinTitle,
+        description: l10n.phrasePinBody,
+        actionLabel: l10n.importWalletAction,
+        onSubmit: _saveOnPhone,
+        onBack: () => setState(() => _step = _PhraseStep.found),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: switch (_step) {
         _PhraseStep.enter => _enter(l10n),
         _PhraseStep.searching => _searching(l10n),
         _PhraseStep.found => _found(l10n),
-        _PhraseStep.phonePin => _phonePin(l10n),
+        _PhraseStep.phonePin => const [],
       },
     );
   }
@@ -454,12 +446,12 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         spacing: 12,
         runSpacing: 12,
         children: [
-          if (_controller.phraseImportOnPhone)
+          if (_controller.phraseOnPhone)
             FilledButton(
               onPressed: () => setState(() => _step = _PhraseStep.phonePin),
               child: Text(l10n.phraseSaveOnPhone),
             ),
-          if (_controller.phraseImportOnCard)
+          if (_controller.phraseOnCard)
             OutlinedButton.icon(
               onPressed: _saveOnCard,
               icon: const Icon(Icons.nfc),
@@ -473,50 +465,4 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       ),
     ];
   }
-
-  List<Widget> _phonePin(AppLocalizations l10n) => [
-    _SectionTitle(l10n.phrasePinTitle),
-    const SizedBox(height: 12),
-    Text(l10n.phrasePinBody),
-    const SizedBox(height: 20),
-    TextField(
-      controller: _pin,
-      obscureText: true,
-      decoration: InputDecoration(
-        labelText: l10n.pinLabel,
-        border: const OutlineInputBorder(),
-      ),
-    ),
-    const SizedBox(height: 12),
-    TextField(
-      controller: _pinConfirm,
-      obscureText: true,
-      decoration: InputDecoration(
-        labelText: l10n.pinConfirmLabel,
-        border: const OutlineInputBorder(),
-      ),
-    ),
-    if (_pinError case final String message) ...[
-      const SizedBox(height: 12),
-      Text(
-        message,
-        style: TextStyle(color: Theme.of(context).colorScheme.error),
-      ),
-    ],
-    const SizedBox(height: 20),
-    Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      children: [
-        FilledButton(
-          onPressed: _saveOnPhone,
-          child: Text(l10n.importWalletAction),
-        ),
-        TextButton(
-          onPressed: () => setState(() => _step = _PhraseStep.found),
-          child: Text(l10n.actionBack),
-        ),
-      ],
-    ),
-  ];
 }
