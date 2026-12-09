@@ -23,6 +23,9 @@ drill share usage priority wire clever army hard dentist client infant avoid
 
 ## TON Testnet (GRAM)
 
+Адреса Wallet V5R1 из тех же фраз по мультичейн-схеме TON: сид BIP-39 → SLIP-10 Ed25519 `m/44'/607'/0'`
+(сверено 2026-12-09, `docs/JOURNAL.md`).
+
 | Тестовый кошелёк | Адрес TON Testnet |
 | --- | --- |
 | Первый | `0QCHFvex_61lZBvEPwYWCkFl2gU0n3BurUeHvBDsmhO9Maw8` |
