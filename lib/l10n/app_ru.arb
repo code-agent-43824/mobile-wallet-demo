@@ -573,5 +573,6 @@
   "phraseWhereBody": "На этом телефоне ключи зашифрованы PIN. На карту они записываются и не покидают её: каждая подпись — PIN карты и касание.",
   "tonOnlyWalletTitle": "Кошелёк только для TON",
   "tonOnlyWalletBody": "Фраза этого кошелька подходит только для TON: Ethereum и Bitcoin у него нет. Баланс, переводы, история и подключения TON — на странице TON.",
-  "tonOnlyOpen": "Открыть TON"
+  "tonOnlyOpen": "Открыть TON",
+  "cardTonProvisionSuccess": "Ключ TON записан на карту. Её кошелёк — на странице TON."
 }

@@ -451,8 +451,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
               onPressed: () => setState(() => _step = _PhraseStep.phonePin),
               child: Text(l10n.phraseSaveOnPhone),
             ),
-          // A TON-only phrase goes to a card in the next step.
-          if (_controller.phraseOnCard && keys.ethereumAddress != null)
+          if (_controller.phraseOnCard)
             OutlinedButton.icon(
               onPressed: _saveOnCard,
               icon: const Icon(Icons.nfc),

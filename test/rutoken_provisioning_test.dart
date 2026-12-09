@@ -282,6 +282,83 @@ void main() {
     );
   });
 
+  test('a TON-only phrase writes only its TON key to the card', () async {
+    final store = InMemorySecureKeyValueStore();
+    final adapter = _TonProvisioningAdapter();
+    final service = RutokenProvisioningService(adapter: adapter, store: store);
+    final keys = PhraseKeys.deriveSync(_tonOnly);
+
+    // A BIP-39 phrase is not a TON-only one: refused before the tap.
+    await expectLater(
+      service.provisionTon(mnemonic: phoneTestPhrase, pin: '1234'),
+      throwsA(
+        isA<RutokenNativeException>().having(
+          (error) => error.errorCode,
+          'code',
+          AppErrorCode.invalidMnemonic,
+        ),
+      ),
+    );
+    expect(adapter.calls, isEmpty);
+
+    final profile = await service.provisionTon(mnemonic: _tonOnly, pin: '1234');
+    expect(adapter.calls, ['importTonKey']);
+    expect(adapter.closeCount, 1);
+    expect(adapter.tonSeed, everyElement(0));
+    final native = hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!);
+    expect(profile.key.account.publicKeyHex, native);
+    expect(profile.serial, 'SERIAL-A');
+    expect(
+      (await RutokenTonVault(
+        adapter: adapter,
+        store: store,
+      ).profiles()).single.key.account.publicKeyHex,
+      native,
+    );
+    expect(await service.loadPublicAccount(), isNull);
+    expect(await store.read(BitcoinKeyStore.storageKey), isNull);
+  });
+
+  test(
+    'saving a TON-only phrase on a card leaves no Ethereum wallet',
+    () async {
+      final store = InMemorySecureKeyValueStore();
+      final adapter = _TonProvisioningAdapter();
+      final controller = WalletFlowController(
+        store: store,
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+        rutokenNativeAdapter: adapter,
+      );
+      addTearDown(controller.dispose);
+      await controller.loadInitialState();
+      controller.goToRutokenImport();
+      final keys = PhraseKeys.deriveSync(_tonOnly);
+      await controller.savePhraseOnCard(
+        phrase: _tonOnly,
+        passphrase: '',
+        pin: '1234',
+        keys: keys,
+        tonScheme: TonKeyScheme.native,
+      );
+
+      expect(controller.errorMessage, isNull);
+      expect(controller.stage, WalletFlowStage.welcome);
+      expect(controller.summary, isNull);
+      expect(
+        controller.rutokenProvisioningResult,
+        'Ключ TON записан на карту. Её кошелёк — на странице TON.',
+      );
+      expect(adapter.calls, ['importTonKey']);
+      expect(
+        (await RutokenTonVault(
+          adapter: adapter,
+          store: store,
+        ).profiles()).single.key.account.publicKeyHex,
+        hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!),
+      );
+    },
+  );
+
   test('a card that returns another TON key gets no master key', () async {
     final adapter = _TonProvisioningAdapter(wrongTonKey: true);
     final store = InMemorySecureKeyValueStore();
@@ -1215,3 +1292,9 @@ class _RecordingStore implements SecureKeyValueStore {
     values[key] = value;
   }
 }
+
+// A TON phrase that is not BIP-39 (also in phrase_keys_test.dart).
+const _tonOnly =
+    'skate achieve plate stereo noise scrub aspect online winter figure beef '
+    'prison crunch release expire senior record twenty federal turn bone junk '
+    'kick gun';

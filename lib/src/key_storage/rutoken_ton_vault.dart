@@ -99,6 +99,25 @@ final class RutokenTonVault {
         return _register(serial, keys, replaceCard: true);
       });
 
+  /// Writes a TON-only phrase's key — [seed] with its [publicKey] — to the
+  /// card and remembers it; the card gets nothing else
+  /// (`RutokenProvisioningService.provisionTon`).
+  Future<RutokenTonProfile> importKey({
+    required String pin,
+    required Uint8List seed,
+    required Uint8List publicKey,
+  }) => _withSession(pin, (session, serial) async {
+    final key = await _adapter.importTonKey(
+      session: session,
+      seed: seed,
+      publicKey: publicKey,
+    );
+    if (key.account.publicKeyHex != hex.encode(publicKey)) {
+      throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
+    }
+    return (await _register(serial, [key])).single;
+  });
+
   /// Remembers the TON key that writing the wallet's phrase put on the card
   /// [serial] (`RutokenProvisioningService.provision`).
   Future<RutokenTonProfile> remember(String serial, RutokenTonKey key) async =>

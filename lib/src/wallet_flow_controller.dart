@@ -1063,18 +1063,57 @@ class WalletFlowController extends ChangeNotifier {
     required PhraseKeys keys,
     PhraseDiscovery? discovery,
     TonKeyScheme? tonScheme,
-  }) => _provisionRutoken(
-    mnemonic: phrase,
-    passphrase: passphrase,
-    pin: pin,
-    tonScheme: tonScheme,
-    keep: (address) => PhraseWalletRecords(_store).save(
-      walletAddress: address,
-      keys: keys,
-      discovery: discovery,
-      tonScheme: tonScheme,
-    ),
-  );
+  }) => keys.ethereumAddress == null
+      ? _saveTonPhraseOnCard(
+          phrase: phrase,
+          pin: pin,
+          keys: keys,
+          discovery: discovery,
+        )
+      : _provisionRutoken(
+          mnemonic: phrase,
+          passphrase: passphrase,
+          pin: pin,
+          tonScheme: tonScheme,
+          keep: (address) => PhraseWalletRecords(_store).save(
+            walletAddress: address,
+            keys: keys,
+            discovery: discovery,
+            tonScheme: tonScheme,
+          ),
+        );
+
+  /// A TON-only phrase on a card: only its TON key is written, and no
+  /// wallet of this app becomes active — the card's wallet is on the TON
+  /// page.
+  Future<void> _saveTonPhraseOnCard({
+    required String phrase,
+    required String pin,
+    required PhraseKeys keys,
+    PhraseDiscovery? discovery,
+  }) async {
+    final provisioning = _rutokenProvisioning;
+    if (provisioning == null) return;
+    await _runBusy(
+      _messages.busyTapEmptyCard,
+      () async {
+        await provisioning.provisionTon(mnemonic: phrase, pin: pin);
+        await PhraseWalletRecords(_store).save(
+          walletAddress: null,
+          keys: keys,
+          discovery: discovery,
+          tonScheme: TonKeyScheme.native,
+        );
+        _rutokenProvisioningResult = _messages.cardTonProvisionSuccess;
+        _cardSetupReturnStage = WalletFlowStage.welcome;
+        _stage = _summary == null
+            ? WalletFlowStage.welcome
+            : WalletFlowStage.unlocked;
+      },
+      onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
+      awaitingCard: true,
+    );
+  }
 
   void goToRutokenCreate() {
     if (_rutokenProvisioning == null) return;

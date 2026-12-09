@@ -1101,5 +1101,6 @@
   "phraseWhereBody": "On this phone the keys are encrypted under a PIN. On a card they are written inside and never leave it: each signature takes the card PIN and a tap.",
   "tonOnlyWalletTitle": "A TON-only wallet",
   "tonOnlyWalletBody": "This wallet's phrase suits TON only: it has no Ethereum or Bitcoin. TON balance, transfers, history and connections are on the TON page.",
-  "tonOnlyOpen": "Open TON"
+  "tonOnlyOpen": "Open TON",
+  "cardTonProvisionSuccess": "The TON key is on the card. Its wallet is on the TON page."
 }

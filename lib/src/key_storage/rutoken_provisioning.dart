@@ -258,6 +258,39 @@ class RutokenProvisioningService {
     }
   }
 
+  /// Writes a TON-only phrase (TON, not BIP-39) to the card: only its native
+  /// Ed25519 key, no master key and no Ethereum profile. The card's wallet is
+  /// on the TON page.
+  Future<RutokenTonProfile> provisionTon({
+    required String mnemonic,
+    required String pin,
+  }) async {
+    final normalized = _normalizeMnemonic(mnemonic);
+    final analysis = WalletPhrase.analyze(normalized);
+    if (analysis.bip39 || analysis.ton != TonPhraseKind.basic) {
+      throw const RutokenNativeException.coded(AppErrorCode.invalidMnemonic);
+    }
+    final adapter = _adapter;
+    if (adapter is! RutokenTonAdapter) {
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardProfileUnsupported,
+      );
+    }
+    final (seed, publicKey) = await _tonKey(
+      normalized,
+      '',
+      TonKeyScheme.native,
+    );
+    try {
+      return await RutokenTonVault(
+        adapter: adapter,
+        store: _store,
+      ).importKey(pin: pin, seed: seed, publicKey: publicKey);
+    } finally {
+      seed.fillRange(0, seed.length, 0);
+    }
+  }
+
   /// Registers a compatible card that already contains the supported BIP-32
   /// master. The token is read only; no key object is created or replaced.
   Future<WalletAccountDescriptor> adoptExisting({required String pin}) async {
