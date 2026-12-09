@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
+import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
@@ -48,7 +49,11 @@ void main() {
 
         expect(await vault.hasWallet(), isTrue);
         expect(material.address, startsWith('0x'));
-        expect(material.mnemonic.split(' '), hasLength(12));
+        // One phrase for every chain: 24 words, valid for BIP-39 and TON.
+        final phrase = WalletPhrase.analyze(material.mnemonic);
+        expect(phrase.words, hasLength(24));
+        expect(phrase.bip39, isTrue);
+        expect(phrase.ton, TonPhraseKind.basic);
         expect(storedPayload, isNotNull);
         expect(storedPayload, isNot(contains(material.mnemonic)));
 

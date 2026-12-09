@@ -101,20 +101,25 @@ class TonTransferService {
 
   int get _nowSeconds => _now().millisecondsSinceEpoch ~/ 1000;
 
-  String _submissionKey(TonAccount account) =>
+  static String _submissionKey(TonAccount account) =>
       'wallet.ton_${account.network.name}.submission.${account.rawAddress}';
 
-  String _dappSubmissionKey(TonAccount account) =>
+  static String _dappSubmissionKey(TonAccount account) =>
       '${_submissionKey(account)}.dapp';
 
-  /// Forgets everything kept about [account] on every network: cached reads
-  /// and the transfers awaiting confirmation. For a deleted wallet.
-  Future<void> forget(TonAccount account) async {
+  /// Forgets everything kept in [store] about [account] on every network:
+  /// cached reads and the transfers awaiting confirmation. For a deleted
+  /// wallet.
+  static Future<void> forget(
+    SecureKeyValueStore store,
+    TonAccount account,
+  ) async {
+    final cache = _TonSnapshotCache(store);
     for (final network in TonNetwork.values) {
       final onNetwork = account.onNetwork(network);
-      await _cache.forget(onNetwork);
-      await _store.delete(_submissionKey(onNetwork));
-      await _store.delete(_dappSubmissionKey(onNetwork));
+      await cache.forget(onNetwork);
+      await store.delete(_submissionKey(onNetwork));
+      await store.delete(_dappSubmissionKey(onNetwork));
     }
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:bip32/bip32.dart' as bip32;
@@ -8,6 +9,7 @@ import 'package:web3dart/web3dart.dart';
 import '../auth/biometric_auth.dart';
 import '../auth/pin_unlock_session.dart';
 import '../errors/app_error.dart';
+import '../phrase/wallet_phrase.dart';
 import 'biometric_secret_store.dart';
 import 'encrypted_mnemonic_vault.dart';
 import 'key_storage_backend.dart';
@@ -27,6 +29,7 @@ class PhoneSecureVault implements KeyStorageBackend {
     Random? random,
     BiometricPromptText? biometricPromptText,
   }) : _session = session ?? PinUnlockSession(ttl: unlockTtl),
+       _phraseRandom = random,
        _vault = EncryptedMnemonicVault(
          store: store,
          storageKey: storageKey,
@@ -54,6 +57,7 @@ class PhoneSecureVault implements KeyStorageBackend {
 
   final EncryptedMnemonicVault _vault;
   final PinUnlockSession _session;
+  final Random? _phraseRandom;
   WalletMaterial? _cachedMaterial;
 
   @override
@@ -76,9 +80,31 @@ class PhoneSecureVault implements KeyStorageBackend {
     );
   }
 
+  /// A new wallet on a new phrase of [WalletPhrase.generatedWordCount]
+  /// words, valid for BIP-39 and TON (docs/JOURNAL.md 2026-12-09).
   @override
-  Future<WalletMaterial> createWallet({required String pin}) =>
-      _persistMnemonic(mnemonic: bip39.generateMnemonic(), pin: pin);
+  Future<WalletMaterial> createWallet({required String pin}) async =>
+      _persistMnemonic(mnemonic: await _newPhrase(), pin: pin);
+
+  /// Generated off the UI isolate; inline under a test's random or
+  /// iteration override, where an isolate would stall the fake clock.
+  Future<String> _newPhrase() {
+    final random = _phraseRandom;
+    if (random == null && debugIterationsOverride == null) {
+      return WalletPhrase.generate();
+    }
+    return Future.value(WalletPhrase.generateWith(random ?? Random.secure()));
+  }
+
+  /// Runs [use] with the phone's phrase, opened by [pin] or, without one, by
+  /// biometrics, under the same attempt limit as unlocking; nothing is kept.
+  /// The other chains' keys (TON) come from it.
+  Future<T> withPhrase<T>({
+    String? pin,
+    required FutureOr<T> Function(String phrase) use,
+  }) => pin == null
+      ? _vault.withBiometrics((phrase, _) => use(phrase))
+      : _vault.withPin(pin: pin, use: (phrase, _) => use(phrase));
 
   @override
   Future<WalletMaterial> importWallet({

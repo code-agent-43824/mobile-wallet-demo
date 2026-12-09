@@ -5,7 +5,6 @@ import 'dart:math';
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:blockchain_utils/blockchain_utils.dart' hide hex;
 import 'package:convert/convert.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 /// How a phrase reads as a TON mnemonic.
@@ -150,7 +149,7 @@ abstract final class WalletPhrase {
   static Future<String> generate() =>
       Isolate.run(() => generateWith(Random.secure()));
 
-  @visibleForTesting
+  /// [generate] on the calling isolate, with [random].
   static String generateWith(Random random) {
     while (true) {
       final entropy = List<int>.generate(32, (_) => random.nextInt(256));

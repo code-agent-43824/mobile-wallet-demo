@@ -1,147 +1,190 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 
-import '../auth/biometric_auth.dart';
 import '../errors/app_error.dart';
+import '../phrase/phrase_keys.dart';
+import '../phrase/wallet_phrase.dart';
 import '../ton/ton_account.dart';
-import '../ton/ton_network.dart';
-import 'biometric_secret_store.dart';
 import 'encrypted_mnemonic_vault.dart';
 import 'key_storage_backend.dart';
+import 'phone_secure_vault.dart';
 import 'secure_key_value_store.dart';
-import 'ton_mnemonic.dart';
 
-/// Keeps signing and seed derivation inside the vault, without an unlock cache.
+/// The phone wallet's TON key. It comes from the phone's one phrase
+/// (docs/JOURNAL.md 2026-12-09) by the scheme chosen when TON was turned on,
+/// opened with the same PIN or biometrics; only its public key is kept here,
+/// bound to the phone wallet it was derived from.
 final class PhoneTonVault {
   PhoneTonVault({
+    required PhoneSecureVault vault,
     required SecureKeyValueStore store,
-    BiometricAuthGateway? biometricAuth,
-    BiometricSecretStore? biometricSecretStore,
-    BiometricPromptText? biometricPromptText,
-    int pbkdf2Iterations = EncryptedMnemonicVault.defaultPinIterations,
-  }) : _vault = EncryptedMnemonicVault(
-         store: store,
-         storageKey: storageKey,
-         backendId: 'phone_ton_vault',
-         biometricSecretId: 'ton.testnet',
-         biometricAuth: biometricAuth,
-         biometricSecretStore: biometricSecretStore,
-         biometricPromptText: biometricPromptText,
-         pbkdf2Iterations: pbkdf2Iterations,
-       );
+  }) : _vault = vault,
+       _store = store;
 
-  static const storageKey = 'wallet.phone_ton_testnet.v1';
-  static const _derivation = 'ton-mnemonic';
-  final EncryptedMnemonicVault _vault;
+  static const storageKey = 'wallet.phone.ton.v1';
 
-  Future<TonAccount?> getAccount() async {
-    final record = await _vault.read();
-    return record == null ? null : _accountFromRecord(record);
-  }
+  final PhoneSecureVault _vault;
+  final SecureKeyValueStore _store;
 
-  /// Called after the user supplies or confirms a backed-up phrase.
-  Future<TonAccount> importMnemonic({
-    required String mnemonic,
-    required String pin,
-    String? expectedAddress,
-    TonNetwork network = TonNetwork.testnet,
-  }) async {
-    if (await _vault.hasWallet()) {
-      throw const VaultFailure.coded(AppErrorCode.walletAlreadyExists);
-    }
-    final phrase = TonMnemonic.normalize(mnemonic);
-    final account = await _withKeyPair(phrase, (keyPair) async {
-      return TonAccount((await keyPair.extractPublicKey()).bytes);
-    });
-    account.onNetwork(network).checkRecoveryAddress(expectedAddress);
-    // Existing records use the canonical Testnet address to bind the key.
-    await _vault.create(
-      mnemonic: phrase,
+  /// Whether the phone holds a wallet TON can be turned on for.
+  Future<bool> hasWallet() => _vault.hasWallet();
+
+  /// The TON account, or null when the phone holds no wallet or TON is not
+  /// on for the one it holds.
+  Future<TonAccount?> getAccount() async => (await _read())?.account;
+
+  /// Derives the phrase's TON key by its default scheme
+  /// ([PhraseKeys.defaultTonScheme]) and keeps the public key.
+  Future<TonAccount> enable({String? pin}) async {
+    final summary = await _vault.getWalletSummary();
+    if (summary == null) throw const WalletNotInitializedFailure();
+    final (scheme, publicKey) = await _vault.withPhrase(
       pin: pin,
-      address: account.rawAddress,
-      derivationPath: _derivation,
-      publicKeyHex: account.publicKeyHex,
+      use: _defaultKey,
     );
-    return account;
+    final record = _PhoneTonRecord(
+      wallet: _walletId(summary),
+      scheme: scheme,
+      publicKeyHex: hex.encode(publicKey),
+    );
+    await _store.write(storageKey, jsonEncode(record.toJson()));
+    return record.account;
   }
 
-  /// Erases the encrypted TON phrase and its biometric key. Without the
-  /// phrase saved elsewhere the wallet cannot be restored.
-  Future<void> delete() => _vault.clear();
+  /// Forgets the public key; the phrase stays with the phone wallet.
+  Future<void> forget() => _store.delete(storageKey);
 
   Future<bool> isBiometricUnlockAvailable() =>
       _vault.isBiometricUnlockAvailable();
 
   Future<bool> isBiometricUnlockEnabled() => _vault.isBiometricUnlockEnabled();
 
-  Future<void> setBiometricUnlockEnabled({
-    required bool enabled,
-    required String pin,
-  }) => _vault.setBiometricUnlockEnabled(enabled: enabled, pin: pin);
-
+  /// Signs a TON cell [hash] for [account], the phone key's wallet of any
+  /// version on either network.
   Future<Uint8List> sign({
     required TonAccount account,
     required Uint8List hash,
     String? pin,
-  }) {
+  }) async {
     if (hash.length != 32) throw ArgumentError('Expected a TON cell hash');
-    final message = Uint8List.fromList(hash);
-    Future<Uint8List> signOnce(
-      String phrase,
-      EncryptedMnemonicRecord record,
-    ) async {
-      if (_accountFromRecord(record)
-              .onNetwork(account.network)
-              .withVersion(account.version)
-              .rawAddress !=
-          account.rawAddress) {
-        throw const VaultFailure.coded(AppErrorCode.txSenderMismatch);
-      }
-      return _withKeyPair(phrase, (keyPair) async {
-        final actual = await keyPair.extractPublicKey();
-        if (hex.encode(actual.bytes) != account.publicKeyHex) {
-          throw const CorruptVaultPayloadFailure();
-        }
-        final signature = await Ed25519().sign(message, keyPair: keyPair);
-        return Uint8List.fromList(signature.bytes);
-      });
+    final record = await _read();
+    if (record == null) throw const WalletNotInitializedFailure();
+    if (record.account
+            .onNetwork(account.network)
+            .withVersion(account.version)
+            .rawAddress !=
+        account.rawAddress) {
+      throw const VaultFailure.coded(AppErrorCode.txSenderMismatch);
     }
-
-    return pin == null
-        ? _vault.withBiometrics(signOnce)
-        : _vault.withPin(pin: pin, use: signOnce);
+    final message = Uint8List.fromList(hash);
+    final scheme = record.scheme;
+    return _vault.withPhrase(
+      pin: pin,
+      use: (phrase) async {
+        final seed = await _privateSeed(phrase, scheme);
+        try {
+          final pair = await (await Ed25519().newKeyPairFromSeed(
+            seed,
+          )).extract();
+          try {
+            final actual = await pair.extractPublicKey();
+            if (hex.encode(actual.bytes) != record.publicKeyHex) {
+              throw const CorruptVaultPayloadFailure();
+            }
+            final signature = await Ed25519().sign(message, keyPair: pair);
+            return Uint8List.fromList(signature.bytes);
+          } finally {
+            pair.destroy();
+          }
+        } finally {
+          seed.fillRange(0, seed.length, 0);
+        }
+      },
+    );
   }
 
-  TonAccount _accountFromRecord(EncryptedMnemonicRecord record) {
+  /// The record of the wallet the phone holds now; a record left by a
+  /// deleted wallet reads as none.
+  Future<_PhoneTonRecord?> _read() async {
+    final raw = await _store.read(storageKey);
+    if (raw == null) return null;
+    final summary = await _vault.getWalletSummary();
+    if (summary == null) return null;
+    final _PhoneTonRecord record;
     try {
-      final account = TonAccount(hex.decode(record.publicKeyHex!));
-      if (record.derivationPath != _derivation ||
-          account.rawAddress != record.address) {
-        throw const CorruptVaultPayloadFailure();
-      }
-      return account;
+      record = _PhoneTonRecord.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
     } catch (_) {
       throw const CorruptVaultPayloadFailure();
     }
+    return record.wallet == _walletId(summary) ? record : null;
   }
 
-  Future<T> _withKeyPair<T>(
-    String phrase,
-    FutureOr<T> Function(SimpleKeyPairData) use,
-  ) async {
-    final seed = await TonMnemonic.deriveSeed(phrase);
-    try {
-      final pair = await (await Ed25519().newKeyPairFromSeed(seed)).extract();
+  static String _walletId(StoredWalletSummary summary) =>
+      '${summary.address}|${summary.createdAtUtc.toIso8601String()}';
+
+  // TON's native scheme runs 100 000 PBKDF2 rounds: off the UI isolate,
+  // except in tests, where an isolate would stall the fake clock. Static, so
+  // the closures sent to the isolate hold nothing but their arguments.
+
+  static Future<(TonKeyScheme, Uint8List)> _defaultKey(String phrase) {
+    (TonKeyScheme, Uint8List) derive() {
+      final scheme = PhraseKeys.defaultTonScheme(WalletPhrase.analyze(phrase));
+      final seed = PhraseKeys.tonPrivateSeed(phrase, scheme);
       try {
-        return await use(pair);
+        return (scheme, PhraseKeys.tonPublicKey(seed));
       } finally {
-        pair.destroy();
+        seed.fillRange(0, seed.length, 0);
       }
-    } finally {
-      seed.fillRange(0, seed.length, 0);
     }
+
+    return _offload(derive);
   }
+
+  static Future<Uint8List> _privateSeed(String phrase, TonKeyScheme scheme) =>
+      _offload(() => PhraseKeys.tonPrivateSeed(phrase, scheme));
+
+  static Future<T> _offload<T>(T Function() work) =>
+      EncryptedMnemonicVault.debugIterationsOverride == null
+      ? Isolate.run(work)
+      : Future.value(work());
+}
+
+final class _PhoneTonRecord {
+  const _PhoneTonRecord({
+    required this.wallet,
+    required this.scheme,
+    required this.publicKeyHex,
+  });
+
+  factory _PhoneTonRecord.fromJson(Map<String, dynamic> json) {
+    final publicKeyHex = json['publicKeyHex'] as String;
+    if (hex.decode(publicKeyHex).length != 32) {
+      throw const FormatException('TON public key');
+    }
+    return _PhoneTonRecord(
+      wallet: json['wallet'] as String,
+      scheme: TonKeyScheme.values.byName(json['scheme'] as String),
+      publicKeyHex: publicKeyHex,
+    );
+  }
+
+  /// The phone wallet the key was derived from.
+  final String wallet;
+  final TonKeyScheme scheme;
+  final String publicKeyHex;
+
+  TonAccount get account => TonAccount(hex.decode(publicKeyHex));
+
+  Map<String, Object> toJson() => {
+    'wallet': wallet,
+    'scheme': scheme.name,
+    'publicKeyHex': publicKeyHex,
+  };
 }

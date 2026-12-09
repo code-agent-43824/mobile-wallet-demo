@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/l10n/app_localizations.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
@@ -23,29 +25,57 @@ import 'package:mobile_wallet_demo/src/ton/ton_wallet_controller.dart';
 import 'package:ton_dart/ton_dart.dart'
     show beginCell, Cell, CommonMessageInfoExternalIn, Message, TonAddress;
 
-import 'fixtures/ton_test_vectors.dart';
+import 'fixtures/phone_wallet_fixture.dart';
 import 'package:convert/convert.dart';
 
-const _address = '0QC2w3H-ofk4DSeQynfr5fUiDdiVjxYoi8PGzW9Zd7X-sz0t';
-const _publicKey =
-    'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd';
+// The phone key's W5 wallet ([phoneTonPublicKey]) on each network.
+const _address = '0QAv8yxABtwIU3PWbF9IaoqHU3bxnwQULF284VGebGTTG8-4';
+const _publicKey = phoneTonPublicKey;
 final _master = '0:${'22' * 32}';
 final _mainnetOwner = TonAddress(
-  'UQDSLOFVamNZzdy4LulclcCBEFkRReZ7WscBCLAw3Pg53h3h',
+  'UQDgqUrPw2Cf81f34ZhbBxzfEfjKhTSYGkYLma7zuWcXiYxq',
 );
+
+class _FakeBlockchainProvider implements BlockchainProvider {
+  @override
+  Future<WalletChainSnapshot> loadSnapshot({
+    required EvmNetwork network,
+    required String address,
+  }) async => WalletChainSnapshot(
+    network: network,
+    address: address,
+    nativeBalanceWei: BigInt.zero,
+    nativeBalanceFormatted: '0',
+    baseFeeGwei: 1,
+    providerLabel: 'fake-rpc.local',
+    fetchedAtUtc: DateTime.utc(2026, 12, 9),
+    tokenBalances: const <TokenBalanceSnapshot>[],
+    recentTransactions: const <RecentTransactionSnapshot>[],
+  );
+}
+
+/// Opens the TON page from the wallet's network picker.
+Future<void> _openTon(WidgetTester tester) async {
+  await tester.tap(find.text('Ethereum Mainnet'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('TON').last);
+  await tester.pumpAndSettle();
+}
+
+/// Turns TON on for the phone wallet with its PIN.
+Future<void> _enableTon(WidgetTester tester, AppLocalizations l10n) async {
+  await tester.tap(find.text(l10n.tonEnablePhone));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), phoneTestPin);
+  await tester.tap(find.text(l10n.authConfirmAction));
+}
 
 void main() {
   testWidgets(
     'TON starts on Mainnet and restores an explicit network after restart',
     (tester) async {
       final store = _NetworkStore();
-      await tester.runAsync(
-        () => PhoneTonVault(store: store, pbkdf2Iterations: 1).importMnemonic(
-          mnemonic: tonTestMnemonic,
-          pin: '123456',
-          expectedAddress: _address,
-        ),
-      );
+      await seedPhoneWallet(tester, store);
       final reads = <(String, String?)>[];
       final client = TonCenterClient(
         requestInterval: Duration.zero,
@@ -76,12 +106,12 @@ void main() {
           MobileWalletDemoApp(
             store: store,
             tonClient: client,
+            blockchainProvider: _FakeBlockchainProvider(),
             locale: const Locale('ru'),
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('TON'));
-        await tester.pumpAndSettle();
+        await _openTon(tester);
       }
 
       final selector = find.byType(DropdownButton<TonNetwork>);
@@ -145,94 +175,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
-
-  testWidgets('the TON phone wallet can be deleted from its danger zone', (
-    tester,
-  ) async {
-    final store = InMemorySecureKeyValueStore();
-    await tester.runAsync(
-      () => PhoneTonVault(store: store, pbkdf2Iterations: 1).importMnemonic(
-        mnemonic: tonTestMnemonic,
-        pin: '123456',
-        expectedAddress: _address,
-      ),
-    );
-    // What the wallet left behind on both networks: cached reads and a
-    // transfer awaiting confirmation. Wallet V5R1 has a different address on
-    // each network.
-    final raws = {
-      TonNetwork.testnet: TonAddress(_address).toRawAddress(),
-      TonNetwork.mainnet: _mainnetOwner.toRawAddress(),
-    };
-    final leftovers = <String>[
-      for (final MapEntry(key: network, value: raw) in raws.entries) ...[
-        'wallet.ton.snapshot.v1.${network.name}.$raw',
-        'wallet.ton.jettons.v1.${network.name}.$raw',
-        'wallet.ton_${network.name}.submission.$raw',
-      ],
-    ];
-    for (final key in leftovers) {
-      await store.write(key, '{}');
-    }
-    final client = TonCenterClient(
-      requestInterval: Duration.zero,
-      client: MockClient((request) async {
-        final url = request.url;
-        if (url.path.endsWith('/getAddressInformation')) {
-          return http.Response(
-            '{"ok":true,"result":{"state":"nonexist","balance":"0"}}',
-            200,
-          );
-        }
-        if (url.path.endsWith('/getTransactions')) {
-          return http.Response('{"ok":true,"result":[]}', 200);
-        }
-        if (url.path.endsWith('/jettons/history')) {
-          return http.Response('{"operations":[]}', 200);
-        }
-        if (url.path.endsWith('/jettons')) {
-          return http.Response('{"balances":[]}', 200);
-        }
-        return http.Response('{"ok":true,"result":[]}', 200);
-      }),
-    );
-    addTearDown(client.close);
-    await tester.binding.setSurfaceSize(const Size(430, 1400));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        store: store,
-        tonClient: client,
-        locale: const Locale('ru'),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('TON'));
-    await tester.pumpAndSettle();
-
-    final delete = find.text('Удалить кошелёк с телефона');
-    await tester.scrollUntilVisible(delete, 200);
-    await tester.tap(delete);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('будут потеряны навсегда'), findsOneWidget);
-    await tester.tap(
-      find.text('Я сохранил seed-фразу или согласен потерять средства'),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Удалить навсегда'));
-    await tester.pumpAndSettle();
-
-    expect(await store.read(PhoneTonVault.storageKey), isNull);
-    for (final key in leftovers) {
-      expect(await store.read(key), isNull, reason: key);
-    }
-    final l10n = AppLocalizations.of(
-      tester.element(find.byType(DropdownButton<TonNetwork>)),
-    );
-    expect(find.text(l10n.tonCreatePhone), findsOneWidget);
-    expect(delete, findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
 
   testWidgets(
     'TON card generation requires acknowledging custody on the card',
@@ -351,28 +293,23 @@ void main() {
     );
     addTearDown(client.close);
 
+    await seedPhoneWallet(tester, store, ton: false);
     await tester.pumpWidget(
       MobileWalletDemoApp(
         store: store,
         tonClient: client,
+        blockchainProvider: _FakeBlockchainProvider(),
         locale: const Locale('ru'),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('TON'));
-    await tester.pumpAndSettle();
+    await _openTon(tester);
     final l10n = AppLocalizations.of(
       tester.element(find.text('TON Mainnet').first),
     );
     await _selectNetwork(tester, l10n.tonNetwork);
-    await tester.tap(find.text(l10n.tonImportPhone));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), tonTestMnemonic);
-    await tester.enterText(find.byType(TextField).at(1), _address);
-    await tester.enterText(find.byType(TextField).at(2), '123456');
-    await tester.enterText(find.byType(TextField).at(3), '123456');
-    await tester.tap(find.text(l10n.authConfirmAction));
-    // The import looks up the key's older versions and remembers them.
+    await _enableTon(tester, l10n);
+    // Turning TON on looks up the key's older versions and remembers them.
     await _pumpUntil(
       tester,
       () async =>
@@ -531,27 +468,22 @@ void main() {
       );
       addTearDown(client.close);
 
+      await seedPhoneWallet(tester, store, ton: false);
       await tester.pumpWidget(
         MobileWalletDemoApp(
           store: store,
           tonClient: client,
+          blockchainProvider: _FakeBlockchainProvider(),
           locale: const Locale('ru'),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('TON'));
-      await tester.pumpAndSettle();
+      await _openTon(tester);
       final l10n = AppLocalizations.of(
         tester.element(find.text('TON Mainnet').first),
       );
       await _selectNetwork(tester, l10n.tonNetwork);
-      await tester.tap(find.text(l10n.tonImportPhone));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(0), tonTestMnemonic);
-      await tester.enterText(find.byType(TextField).at(1), _address);
-      await tester.enterText(find.byType(TextField).at(2), '123456');
-      await tester.enterText(find.byType(TextField).at(3), '123456');
-      await tester.tap(find.text(l10n.authConfirmAction));
+      await _enableTon(tester, l10n);
       await _pumpUntil(
         tester,
         () async => await store.read(PhoneTonVault.storageKey) != null,
@@ -618,9 +550,7 @@ void main() {
       await tester.tap(find.text(l10n.tonAirGap));
       await tester.pumpAndSettle();
       final offlineAccount = TonAccount(
-        hex.decode(
-          'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
-        ),
+        hex.decode(_publicKey),
         network: TonNetwork.mainnet,
       );
       final offlinePayment = TonTransactionRequest.parse(

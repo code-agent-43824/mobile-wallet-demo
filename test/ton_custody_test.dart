@@ -1,16 +1,21 @@
 import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/ton_mnemonic.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 
+import 'fixtures/phone_wallet_fixture.dart';
 import 'fixtures/ton_test_vectors.dart';
 
 const _publicKey =
@@ -22,24 +27,46 @@ const _signature =
 final _hash = Uint8List.fromList(List.generate(32, (index) => index));
 
 void main() {
-  test(
-    'phone vault restores the reference address and signs after a restart',
-    () async {
-      final store = InMemorySecureKeyValueStore();
-      final original = PhoneTonVault(store: store, pbkdf2Iterations: 1);
-      final account = await original.importMnemonic(
-        mnemonic: tonTestMnemonic,
-        pin: '123456',
-      );
-      expect(account.publicKeyHex, _publicKey);
-      expect(account.address, _address);
-      final stored = await store.read(PhoneTonVault.storageKey);
-      expect(stored, isNot(contains(tonTestMnemonic)));
-      expect(stored, isNot(contains('123456')));
+  group('phone', () {
+    setUp(() => PhoneSecureVault.debugIterationsOverride = 1);
+    tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
-      final restarted = PhoneTonVault(store: store, pbkdf2Iterations: 1);
+    Future<bool> verifies(List<int> signature, String publicKeyHex) =>
+        Ed25519().verify(
+          _hash,
+          signature: Signature(
+            signature,
+            publicKey: SimplePublicKey(
+              hex.decode(publicKeyHex),
+              type: KeyPairType.ed25519,
+            ),
+          ),
+        );
+
+    test('the TON key comes from the phone phrase and signs after a '
+        'restart', () async {
+      final store = InMemorySecureKeyValueStore();
+      final wallet = PhoneSecureVault(store: store);
+      await wallet.importWallet(mnemonic: phoneTestPhrase, pin: '123456');
+      final ton = PhoneTonVault(vault: wallet, store: store);
+      expect(await ton.getAccount(), isNull);
+      await expectLater(
+        ton.enable(pin: '654321'),
+        throwsA(isA<InvalidPinFailure>()),
+      );
+      final account = await ton.enable(pin: '123456');
+      // A TON phrase takes TON's own scheme.
+      expect(account.publicKeyHex, phoneTonPublicKey);
+      final stored = await store.read(PhoneTonVault.storageKey);
+      expect(stored, contains('"scheme":"native"'));
+      expect(stored, isNot(contains(phoneTestPhrase.split(' ').first)));
+
+      final restarted = PhoneTonVault(
+        vault: PhoneSecureVault(store: store),
+        store: store,
+      );
       final restored = (await restarted.getAccount())!;
-      expect(restored.address, _address);
+      expect(restored.address, account.address);
       await expectLater(
         restarted.sign(account: restored, hash: _hash, pin: '654321'),
         throwsA(isA<InvalidPinFailure>()),
@@ -49,25 +76,77 @@ void main() {
         hash: _hash,
         pin: '123456',
       );
-      expect(hex.encode(signature), _signature);
-      final mainnetSignature = await restarted.sign(
-        account: restored.onNetwork(TonNetwork.mainnet),
+      expect(await verifies(signature, phoneTonPublicKey), isTrue);
+      // The same key signs for its other versions and networks.
+      final older = await restarted.sign(
+        account: restored
+            .onNetwork(TonNetwork.mainnet)
+            .withVersion(TonWalletVersion.v4r2),
         hash: _hash,
         pin: '123456',
       );
-      expect(hex.encode(mainnetSignature), _signature);
+      expect(older, signature);
+      // Another key's wallet is refused before the PIN is asked.
       await expectLater(
-        restarted.importMnemonic(mnemonic: tonTestMnemonic, pin: '654321'),
+        restarted.sign(
+          account: TonAccount(hex.decode(_publicKey)),
+          hash: _hash,
+          pin: '123456',
+        ),
         throwsA(
           isA<VaultFailure>().having(
             (error) => error.errorCode,
             'code',
-            AppErrorCode.walletAlreadyExists,
+            AppErrorCode.txSenderMismatch,
           ),
         ),
       );
-    },
-  );
+    });
+
+    test(
+      'a BIP-39 phrase that TON does not take gets the SLIP-10 key',
+      () async {
+        final store = InMemorySecureKeyValueStore();
+        final wallet = PhoneSecureVault(store: store);
+        const phrase =
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about';
+        await wallet.importWallet(mnemonic: phrase, pin: '123456');
+        final ton = PhoneTonVault(vault: wallet, store: store);
+        final account = await ton.enable(pin: '123456');
+        expect(
+          account.publicKeyHex,
+          hex.encode(
+            PhraseKeys.deriveSync(phrase).tonPublicKeys[TonKeyScheme.slip10]!,
+          ),
+        );
+        expect(
+          await store.read(PhoneTonVault.storageKey),
+          contains('"scheme":"slip10"'),
+        );
+        final signature = await ton.sign(
+          account: account,
+          hash: _hash,
+          pin: '123456',
+        );
+        expect(await verifies(signature, account.publicKeyHex), isTrue);
+      },
+    );
+
+    test('a key left by a deleted wallet is not the next wallet\'s', () async {
+      final store = InMemorySecureKeyValueStore();
+      final wallet = PhoneSecureVault(store: store);
+      await wallet.importWallet(mnemonic: phoneTestPhrase, pin: '123456');
+      final ton = PhoneTonVault(vault: wallet, store: store);
+      await ton.enable(pin: '123456');
+      await wallet.clear();
+      expect(await ton.hasWallet(), isFalse);
+      expect(await ton.getAccount(), isNull);
+      await wallet.createWallet(pin: '123456');
+      expect(await ton.getAccount(), isNull);
+      expect(await store.read(PhoneTonVault.storageKey), isNotNull);
+    });
+  });
 
   test('generated words satisfy native TON validation', () async {
     final phrase = await TonMnemonic.generate();

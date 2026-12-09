@@ -278,7 +278,7 @@ class _SettingsTab extends StatelessWidget {
     Future<void> Function() deleteWallet,
   ) async {
     // Bitcoin is derived from the same phrase, so its funds go with it.
-    final note = AppLocalizations.of(context).deleteWalletBitcoinNote;
+    final note = AppLocalizations.of(context).deleteWalletOtherChainsNote;
     if (await _confirmWalletDeletion(context, address, note: note)) {
       await deleteWallet();
     }

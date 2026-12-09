@@ -14,18 +14,16 @@ import 'ton_requests.dart';
 import 'ton_transfer_service.dart';
 import 'ton_wallet_versions.dart';
 
+/// How a card gets a TON key. The phone's comes from its wallet's phrase
+/// ([TonWalletController.enablePhone]).
 enum TonSetupMethod {
-  phoneCreate,
-  phoneImport,
   cardCreate,
   cardImport,
   cardGenerate,
   cardAdopt;
 
-  bool get usesCard => this != phoneCreate && this != phoneImport;
-  bool get createsPhrase => this == phoneCreate || this == cardCreate;
-  bool get usesPhrase =>
-      createsPhrase || this == phoneImport || this == cardImport;
+  bool get createsPhrase => this == cardCreate;
+  bool get usesPhrase => createsPhrase || this == cardImport;
 }
 
 /// One wallet on the TON page: a key (the phone's or a card's) and one of
@@ -91,6 +89,9 @@ class TonWalletController extends ChangeNotifier {
   /// The phone key's W5 wallet.
   TonWalletSelection? phone;
 
+  /// The phone holds a wallet whose phrase TON is not on for yet.
+  bool phoneCanEnable = false;
+
   /// Each card key's W5 wallet.
   List<TonWalletSelection> cards = const [];
   TonWalletSelection? selection;
@@ -121,7 +122,6 @@ class TonWalletController extends ChangeNotifier {
   bool networkPreferenceUnavailable = false;
   bool refreshing = false;
   bool awaitingTransfer = false;
-  bool biometricsAvailable = false;
   bool biometricsEnabled = false;
   bool _disposed = false;
   bool _authorizing = false;
@@ -142,6 +142,7 @@ class TonWalletController extends ChangeNotifier {
     try {
       final account = await _phone.getAccount();
       if (account != null) phone = TonWalletSelection.phone(account);
+      phoneCanEnable = account == null && await _phone.hasWallet();
     } catch (failure) {
       error = failure;
     }
@@ -198,24 +199,15 @@ class TonWalletController extends ChangeNotifier {
     }
   }
 
-  /// Deletes the phone wallet: its encrypted phrase, biometric key, cached
-  /// reads and pending transfers. A registered card, if any, takes its place.
-  Future<void> deletePhone() async {
-    final wallet = phone;
-    if (_disposed || wallet == null) return;
-    await _phone.delete();
-    for (final version in TonWalletVersion.values) {
-      await _transfers.forget(wallet.account.withVersion(version));
-    }
-    final publicKey = wallet.account.publicKeyHex;
-    phone = null;
-    if (!_keys.any((key) => key.account.publicKeyHex == publicKey)) {
-      await _versions.forget(publicKey);
-      _older.remove(publicKey);
-    }
-    biometricsEnabled = false;
-    selection = cards.firstOrNull;
-    _reloadSelection();
+  /// Turns TON on for the phone wallet: its key comes from the wallet's
+  /// phrase, opened with [pin] or, without one, biometrics.
+  Future<void> enablePhone({String? pin}) async {
+    final wallet = TonWalletSelection.phone(await _phone.enable(pin: pin));
+    if (_disposed) return;
+    phone = wallet;
+    phoneCanEnable = false;
+    select(wallet);
+    unawaited(_scanVersions());
   }
 
   void select(TonWalletSelection wallet) {
@@ -332,38 +324,24 @@ class TonWalletController extends ChangeNotifier {
     required String pin,
     String? expectedAddress,
   }) async {
-    if (method.usesCard) {
-      final vault = _card!;
-      final created = switch (method) {
-        TonSetupMethod.cardGenerate => [await vault.generateOnCard(pin: pin)],
-        TonSetupMethod.cardAdopt => await vault.adopt(pin: pin),
-        _ => [
-          await vault.importMnemonic(
-            mnemonic: phrase,
-            pin: pin,
-            expectedAddress: expectedAddress,
-            network: network,
-          ),
-        ],
-      };
-      // The vault's list is the truth: adopting replaces the card's keys,
-      // generating or importing adds one.
-      cards = (await vault.profiles()).map(TonWalletSelection.card).toList();
-      select(TonWalletSelection.card(created.first));
-      unawaited(_scanVersions());
-    } else {
-      final account = await _phone.importMnemonic(
-        mnemonic: phrase,
-        pin: pin,
-        expectedAddress: expectedAddress,
-        network: network,
-      );
-      final wallet = TonWalletSelection.phone(account);
-      phone = wallet;
-      select(wallet);
-      unawaited(_scanVersions());
-      await _loadBiometrics();
-    }
+    final vault = _card!;
+    final created = switch (method) {
+      TonSetupMethod.cardGenerate => [await vault.generateOnCard(pin: pin)],
+      TonSetupMethod.cardAdopt => await vault.adopt(pin: pin),
+      _ => [
+        await vault.importMnemonic(
+          mnemonic: phrase,
+          pin: pin,
+          expectedAddress: expectedAddress,
+          network: network,
+        ),
+      ],
+    };
+    // The vault's list is the truth: adopting replaces the card's keys,
+    // generating or importing adds one.
+    cards = (await vault.profiles()).map(TonWalletSelection.card).toList();
+    select(TonWalletSelection.card(created.first));
+    unawaited(_scanVersions());
   }
 
   Future<TonTransferQuote> prepare(
@@ -459,19 +437,14 @@ class TonWalletController extends ChangeNotifier {
     }
   }
 
-  Future<void> setBiometrics({
-    required bool enabled,
-    required String pin,
-  }) async {
-    await _phone.setBiometricUnlockEnabled(enabled: enabled, pin: pin);
-    await _loadBiometrics();
-  }
-
+  /// Whether the phone wallet's biometrics, switched in its settings, can
+  /// open the phrase here.
   Future<void> _loadBiometrics() async {
-    if (phone == null) return;
+    if (phone == null && !phoneCanEnable) return;
     try {
-      biometricsAvailable = await _phone.isBiometricUnlockAvailable();
-      biometricsEnabled = await _phone.isBiometricUnlockEnabled();
+      biometricsEnabled =
+          await _phone.isBiometricUnlockAvailable() &&
+          await _phone.isBiometricUnlockEnabled();
       _changed();
     } catch (failure) {
       error = failure;

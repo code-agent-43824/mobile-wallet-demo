@@ -119,6 +119,29 @@ final class TonConnectService extends ChangeNotifier {
 
   Future<void> init() => _init ??= _restore();
 
+  /// Drops the stored sessions of the accounts [owned] picks, without telling
+  /// their dApps: for a wallet deleted while no service runs. A dApp finds
+  /// out when its next request goes unanswered.
+  static Future<void> forgetStored(
+    SecureKeyValueStore store,
+    bool Function(TonNetwork network, String rawAddress) owned,
+  ) async {
+    final stored = await store.read(storageKey);
+    if (stored == null) return;
+    final rows = jsonDecode(stored) as List;
+    final kept = [
+      for (final row in rows)
+        if (!owned(
+          TonNetwork.values.byName(row['network'] as String),
+          row['address'] as String,
+        ))
+          row,
+    ];
+    if (kept.length != rows.length) {
+      await store.write(storageKey, jsonEncode(kept));
+    }
+  }
+
   Future<TonConnectProposal> inspect(String input) async {
     if (input.length > 16000) throw invalidTonRequest;
     final uri = Uri.tryParse(input.trim());

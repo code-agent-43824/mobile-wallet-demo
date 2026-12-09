@@ -9,13 +9,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
-import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
+import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 
-import 'fixtures/ton_test_vectors.dart';
+import 'fixtures/phone_wallet_fixture.dart';
 
-const _address = '0QC2w3H-ofk4DSeQynfr5fUiDdiVjxYoi8PGzW9Zd7X-sz0t';
+class _FakeBlockchainProvider implements BlockchainProvider {
+  @override
+  Future<WalletChainSnapshot> loadSnapshot({
+    required EvmNetwork network,
+    required String address,
+  }) async => WalletChainSnapshot(
+    network: network,
+    address: address,
+    nativeBalanceWei: BigInt.zero,
+    nativeBalanceFormatted: '0',
+    baseFeeGwei: 1,
+    providerLabel: 'fake-rpc.local',
+    fetchedAtUtc: DateTime.utc(2026, 12, 9),
+    tokenBalances: const <TokenBalanceSnapshot>[],
+    recentTransactions: const <RecentTransactionSnapshot>[],
+  );
+}
+
+/// Opens the TON page from the wallet's network picker.
+Future<void> _openTon(WidgetTester tester) async {
+  await _tapShown(tester, find.text('Ethereum Mainnet'));
+  await _tapShown(tester, find.text('TON'));
+}
 
 const List<(String, Size, EdgeInsets)> _duoPoses = [
   ('closed, portrait', Size(466, 678), EdgeInsets.only(right: 84, bottom: 34)),
@@ -84,50 +107,40 @@ void main() {
           tester.platformDispatcher.textScaleFactorTestValue = textScale;
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
           final store = InMemorySecureKeyValueStore();
-          await tester.runAsync(
-            () =>
-                PhoneTonVault(store: store, pbkdf2Iterations: 1).importMnemonic(
-                  mnemonic: tonTestMnemonic,
-                  pin: '123456',
-                  expectedAddress: _address,
-                ),
-          );
+          await seedPhoneWallet(tester, store);
           final client = _client();
           addTearDown(client.close);
           await tester.pumpWidget(
             MobileWalletDemoApp(
               store: store,
               tonClient: client,
+              blockchainProvider: _FakeBlockchainProvider(),
               locale: const Locale('ru'),
             ),
           );
           await tester.pumpAndSettle();
-          await _tapShown(tester, find.text('TON'));
+          await _openTon(tester);
 
           await _visitSheet(tester, 'Получить');
           await _visitSheet(tester, 'Отправить');
           await _visitSheet(tester, 'Подключения TON');
           await _visitSheet(tester, 'TON AirGap');
 
-          // The danger zone's warning, cancelled.
-          await _tapShown(tester, find.text('Удалить кошелёк с телефона'));
-          expect(find.text('Удалить кошелёк?'), findsOneWidget);
-          await _tapShown(tester, find.text('Отмена'));
-
-          // A fresh store offers creating and restoring a TON wallet.
+          // A phone wallet without TON yet offers turning it on.
           await tester.pumpWidget(const SizedBox.shrink());
+          final fresh = InMemorySecureKeyValueStore();
+          await seedPhoneWallet(tester, fresh, ton: false);
           await tester.pumpWidget(
             MobileWalletDemoApp(
-              store: InMemorySecureKeyValueStore(),
+              store: fresh,
               tonClient: client,
+              blockchainProvider: _FakeBlockchainProvider(),
               locale: const Locale('ru'),
             ),
           );
           await tester.pumpAndSettle();
-          await _tapShown(tester, find.text('TON'));
-          // The create sheet is the same sheet with a generated phrase, which
-          // takes seconds of real PBKDF2 work; the restore sheet stands in.
-          await _visitSheet(tester, 'Восстановить кошелёк TON');
+          await _openTon(tester);
+          await _visitSheet(tester, 'Включить TON');
           await tester.pumpWidget(const SizedBox.shrink());
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),

@@ -201,6 +201,13 @@ class WalletFlowController extends ChangeNotifier {
   set messages(AppLocalizations value) => _messages = value;
 
   late final PhoneSecureVault _vault;
+
+  /// The phone wallet's TON key, for the TON page: it comes from the same
+  /// phrase and opens with the same PIN.
+  late final PhoneTonVault phoneTon = PhoneTonVault(
+    vault: _vault,
+    store: _store,
+  );
   late final WalletBackendRegistry _backendRegistry;
   final SecureKeyValueStore _store;
   final AirGapSignedRequestLog _airGapSignedRequests;
@@ -789,6 +796,7 @@ class WalletFlowController extends ChangeNotifier {
     if (effectiveBackendId != _vault.backendId) return;
     await _runBusy(_messages.busyDeletingWallet, () async {
       final address = (await _vault.getWalletSummary())?.address;
+      await _forgetPhoneTon();
       await _vault.clear();
       // The Bitcoin account keys come from the same phrase, so they go too.
       if (address != null) {
@@ -820,6 +828,50 @@ class WalletFlowController extends ChangeNotifier {
       _errorMessage = null;
       await _closeWalletConnectSessionsOfOtherAccounts();
     });
+  }
+
+  /// What the phone wallet's TON key left behind: its public key, the cached
+  /// reads and pending transfers of each version, the versions found, and
+  /// its dApp sessions (TON Connect and WalletConnect).
+  Future<void> _forgetPhoneTon() async {
+    TonAccount? key;
+    try {
+      key = await phoneTon.getAccount();
+    } on Object {
+      key = null; // Unreadable: only the record itself can go.
+    }
+    await phoneTon.forget();
+    if (key == null) return;
+    final accounts = [
+      for (final network in TonNetwork.values)
+        for (final version in TonWalletVersion.values)
+          key.onNetwork(network).withVersion(version),
+    ];
+    for (final version in TonWalletVersion.values) {
+      await TonTransferService.forget(_store, key.withVersion(version));
+    }
+    await TonWalletVersionStore(_store).forget(key.publicKeyHex);
+    await TonConnectService.forgetStored(
+      _store,
+      (network, rawAddress) => accounts.any(
+        (account) =>
+            account.network == network && account.rawAddress == rawAddress,
+      ),
+    );
+    if (_walletConnectService case final TonWalletConnectService relay) {
+      final caip = {
+        for (final account in accounts)
+          '${account.network.caipId}:${account.address}',
+      };
+      for (final session in relay.tonSessions.toList()) {
+        if (!session.accounts.any(caip.contains)) continue;
+        try {
+          await relay.disconnect(topic: session.topic);
+        } on Object {
+          // Offline relay: the dApp drops the session later.
+        }
+      }
+    }
   }
 
   /// The account QR and any AirGap request belong to the account they were

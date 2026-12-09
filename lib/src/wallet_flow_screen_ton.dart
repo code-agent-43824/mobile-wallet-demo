@@ -4,7 +4,7 @@ class _TonWalletPage extends StatefulWidget {
   const _TonWalletPage({
     required this.store,
     required this.networkPreference,
-    required this.biometricAuth,
+    required this.phone,
     required this.adapter,
     required this.client,
     required this.scanner,
@@ -13,7 +13,7 @@ class _TonWalletPage extends StatefulWidget {
 
   final SecureKeyValueStore store;
   final TonNetworkPreference networkPreference;
-  final BiometricAuthGateway biometricAuth;
+  final PhoneTonVault phone;
   final RutokenNativeAdapter? adapter;
   final TonCenterClient? client;
   final QrScanner scanner;
@@ -37,12 +37,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     _tonConnect = TonConnectService(store: widget.store);
     _wallet = TonWalletController(
       networkPreference: widget.networkPreference,
-      phone: PhoneTonVault(
-        store: widget.store,
-        biometricAuth: widget.biometricAuth,
-        biometricPromptText: (prompt) =>
-            biometricPromptText(AppLocalizations.of(context), prompt),
-      ),
+      phone: widget.phone,
       card: adapter is RutokenTonAdapter
           ? RutokenTonVault(adapter: adapter, store: widget.store)
           : null,
@@ -273,12 +268,6 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           child: Text(_tonStatus(l10n, status)),
                         ),
-                      if (selected.card == null && _wallet.biometricsAvailable)
-                        SwitchListTile(
-                          title: Text(l10n.settingsBiometrics),
-                          value: _wallet.biometricsEnabled,
-                          onChanged: _biometrics,
-                        ),
                       if (selected.card?.key.generatedOnCard == true)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -319,14 +308,6 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           ),
                         ),
                     ],
-                    // Only the phone keeps a TON key that can be erased; a
-                    // card's key stays on the card. Every version of the
-                    // phone key goes with it.
-                    if (_wallet.phone case final TonWalletSelection phone
-                        when selected?.sameKey(phone) ?? false) ...[
-                      const SizedBox(height: NocturneSpacing.x8 * 2),
-                      _DangerZone(onDeleteWallet: () => _deletePhone(phone)),
-                    ],
                   ],
                 ),
               ),
@@ -337,70 +318,21 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     );
   }
 
-  /// Deletes the phone's TON wallet after the same two-step warning as the
-  /// Ethereum one. Its dApp sessions go with it: TON Connect and WalletConnect
-  /// sessions on this address, on either network.
-  Future<void> _deletePhone(TonWalletSelection phone) async {
-    final address = _wallet.accountFor(phone).address;
-    if (!await _confirmWalletDeletion(context, address)) return;
-    final versions = [
-      for (final version in TonWalletVersion.values)
-        phone.account.withVersion(version),
-    ];
-    final raw = {for (final account in versions) account.rawAddress};
-    try {
-      await _tonConnect.init();
-      for (final session
-          in _tonConnect.sessions
-              .where((session) => raw.contains(session.rawAddress))
-              .toList()) {
-        await _tonConnect.disconnect(session);
-      }
-    } on Object {
-      // Offline bridge: the session is gone here; the dApp drops it later.
-    }
-    final walletConnect = widget.walletConnect;
-    if (walletConnect != null) {
-      final accounts = {
-        for (final network in TonNetwork.values)
-          for (final account in versions)
-            '${network.caipId}:${account.onNetwork(network).address}',
-      };
-      for (final session
-          in walletConnect.tonSessions
-              .where((session) => session.accounts.any(accounts.contains))
-              .toList()) {
-        try {
-          await walletConnect.disconnect(topic: session.topic);
-        } on Object {
-          // As above: the relay may be unreachable.
-        }
-      }
-    }
-    await _wallet.deletePhone();
-  }
-
   Widget _setupActions(AppLocalizations l10n) => Wrap(
     spacing: 12,
     runSpacing: 8,
     children: [
-      if (_wallet.phone == null) ...[
-        OutlinedButton(
-          onPressed: () => _setup(TonSetupMethod.phoneCreate),
-          child: Text(l10n.tonCreatePhone),
+      if (_wallet.phoneCanEnable)
+        FilledButton(
+          onPressed: () =>
+              _tonShowSheet(context, _TonEnableSheet(wallet: _wallet)),
+          child: Text(l10n.tonEnablePhone),
         ),
-        OutlinedButton(
-          onPressed: () => _setup(TonSetupMethod.phoneImport),
-          child: Text(l10n.tonImportPhone),
-        ),
-      ],
       if (_wallet.cardAvailable)
         PopupMenuButton<TonSetupMethod>(
           onSelected: _setup,
           itemBuilder: (_) => [
-            for (final method in TonSetupMethod.values.where(
-              (method) => method.usesCard,
-            ))
+            for (final method in TonSetupMethod.values)
               PopupMenuItem(
                 value: method,
                 child: Text(_tonSetupLabel(l10n, method)),
@@ -433,11 +365,6 @@ class _TonWalletPageState extends State<_TonWalletPage> {
       ),
     );
   }
-
-  void _biometrics(bool enabled) => _tonShowSheet(
-    context,
-    _TonBiometricSheet(wallet: _wallet, enabled: enabled),
-  );
 
   void _receive(TonWalletSelection selected) {
     final l10n = AppLocalizations.of(context);
@@ -663,28 +590,18 @@ class _TonSetupSheetState extends State<_TonSetupSheet> {
           _ErrorBanner(message: _tonError(l10n, failure)),
         if (_busy) ...[
           const LinearProgressIndicator(),
-          if (method.usesCard) ...[
-            Text(l10n.tonTapCard),
-            TextButton(
-              onPressed: widget.wallet.cancelCardOperation,
-              child: Text(l10n.busyCancelNfc),
-            ),
-          ],
-        ] else if (canContinue)
-          if (method.usesCard) ...[
-            _tonPinField(_cardPin, l10n.errorEnterCardPin),
-            FilledButton(
-              onPressed: () => _submit(pin: _cardPin.text),
-              child: Text(l10n.authConfirmAction),
-            ),
-          ] else
-            _PinSetupStage(
-              title: l10n.pinLabel,
-              description: l10n.tonPhonePin,
-              actionLabel: l10n.authConfirmAction,
-              onSubmit: _submit,
-              onBack: () => Navigator.of(context).pop(),
-            ),
+          Text(l10n.tonTapCard),
+          TextButton(
+            onPressed: widget.wallet.cancelCardOperation,
+            child: Text(l10n.busyCancelNfc),
+          ),
+        ] else if (canContinue) ...[
+          _tonPinField(_cardPin, l10n.errorEnterCardPin),
+          FilledButton(
+            onPressed: () => _submit(pin: _cardPin.text),
+            child: Text(l10n.authConfirmAction),
+          ),
+        ],
       ],
     );
   }
@@ -891,16 +808,16 @@ class _TonSendSheetState extends State<_TonSendSheet> {
   }
 }
 
-class _TonBiometricSheet extends StatefulWidget {
-  const _TonBiometricSheet({required this.wallet, required this.enabled});
+/// Turns TON on for the phone wallet with its PIN or biometrics.
+class _TonEnableSheet extends StatefulWidget {
+  const _TonEnableSheet({required this.wallet});
   final TonWalletController wallet;
-  final bool enabled;
 
   @override
-  State<_TonBiometricSheet> createState() => _TonBiometricSheetState();
+  State<_TonEnableSheet> createState() => _TonEnableSheetState();
 }
 
-class _TonBiometricSheetState extends State<_TonBiometricSheet> {
+class _TonEnableSheetState extends State<_TonEnableSheet> {
   bool _busy = false;
   Object? _error;
   final _pin = TextEditingController();
@@ -911,17 +828,14 @@ class _TonBiometricSheetState extends State<_TonBiometricSheet> {
     super.dispose();
   }
 
-  Future<void> _apply() async {
+  Future<void> _apply({String? pin}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.wallet.setBiometrics(
-        enabled: widget.enabled,
-        pin: _pin.text,
-      );
+      await widget.wallet.enablePhone(pin: pin);
       if (mounted) Navigator.of(context).pop();
     } catch (failure) {
       if (mounted) setState(() => _error = failure);
@@ -934,17 +848,25 @@ class _TonBiometricSheetState extends State<_TonBiometricSheet> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return _TonSheet(
-      title: l10n.settingsBiometrics,
+      title: l10n.tonEnablePhone,
       busy: _busy,
       children: [
-        Text(_tonNetworkLabel(l10n, widget.wallet.network)),
+        Text(l10n.tonEnableBody),
         if (_error case final Object failure)
           _ErrorBanner(message: _tonError(l10n, failure)),
         if (_busy)
           const LinearProgressIndicator()
         else ...[
-          if (widget.enabled) _tonPinField(_pin, l10n.pinLabel),
-          FilledButton(onPressed: _apply, child: Text(l10n.authConfirmAction)),
+          _tonPinField(_pin, l10n.pinLabel),
+          FilledButton(
+            onPressed: () => _apply(pin: _pin.text),
+            child: Text(l10n.authConfirmAction),
+          ),
+          if (widget.wallet.biometricsEnabled)
+            OutlinedButton(
+              onPressed: _apply,
+              child: Text(l10n.unlockWithBiometrics),
+            ),
         ],
       ],
     );
@@ -1001,8 +923,6 @@ String _tonError(AppLocalizations l10n, Object failure) =>
 
 String _tonSetupLabel(AppLocalizations l10n, TonSetupMethod method) =>
     switch (method) {
-      TonSetupMethod.phoneCreate => l10n.tonCreatePhone,
-      TonSetupMethod.phoneImport => l10n.tonImportPhone,
       TonSetupMethod.cardCreate => l10n.tonCreateCard,
       TonSetupMethod.cardImport => l10n.tonImportCard,
       TonSetupMethod.cardGenerate => l10n.tonGenerateOnCard,

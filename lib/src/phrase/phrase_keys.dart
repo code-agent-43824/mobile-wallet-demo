@@ -148,6 +148,52 @@ final class PhraseKeys {
     );
   }
 
+  /// The scheme a phrase's TON wallet uses unless the user picks another:
+  /// the native one for a TON phrase, SLIP-10 otherwise (owner decision,
+  /// docs/JOURNAL.md 2026-12-09).
+  static TonKeyScheme defaultTonScheme(PhraseAnalysis analysis) =>
+      analysis.ton == TonPhraseKind.basic
+      ? TonKeyScheme.native
+      : TonKeyScheme.slip10;
+
+  /// The 32-byte Ed25519 seed of [phrase]'s TON key under [scheme]; the
+  /// caller clears it. A phrase that does not take [scheme] fails with
+  /// [InvalidMnemonicFailure].
+  static Uint8List tonPrivateSeed(String phrase, TonKeyScheme scheme) {
+    final analysis = WalletPhrase.analyze(phrase);
+    final normalized = analysis.words.join(' ');
+    switch (scheme) {
+      case TonKeyScheme.native:
+        if (analysis.ton != TonPhraseKind.basic) {
+          throw const InvalidMnemonicFailure();
+        }
+        final mnemonic = Mnemonic.fromString(normalized);
+        final seed = TonSeedGenerator(mnemonic).generate();
+        try {
+          return Uint8List.fromList(seed.sublist(0, 32));
+        } finally {
+          seed.zero();
+          mnemonic.dispose();
+        }
+      case TonKeyScheme.slip10:
+        if (!analysis.bip39) throw const InvalidMnemonicFailure();
+        final seed = bip39.mnemonicToSeed(normalized);
+        try {
+          return Uint8List.fromList(
+            Bip32Slip10Ed25519.fromSeed(
+              seed,
+            ).derivePath(tonSlip10Path).privateKey.privKey.toBytes(),
+          );
+        } finally {
+          seed.fillRange(0, seed.length, 0);
+        }
+    }
+  }
+
+  /// The TON public key of a private seed from [tonPrivateSeed].
+  static Uint8List tonPublicKey(List<int> privateSeed) =>
+      _tonPublicKey(privateSeed);
+
   static Uint8List _tonPublicKey(List<int> privateSeed) => Uint8List.fromList(
     TonPrivateKey.fromBytes(privateSeed).toPublicKey().toBytes(),
   );

@@ -204,7 +204,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           builder: (_) => _TonWalletPage(
             store: widget.store,
             networkPreference: _tonNetworkPreference,
-            biometricAuth: widget.biometricAuthGateway,
+            phone: _controller.phoneTon,
             adapter: widget.rutokenNativeAdapter,
             client: widget.tonClient,
             scanner: widget.qrScanner,

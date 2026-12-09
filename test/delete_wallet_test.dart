@@ -1,5 +1,7 @@
 // Deleting the phone wallet (owner, 2026-11-26): what is erased, what is
 // closed, and that the settings make it hard to do by accident.
+import 'dart:convert';
+
 // Flutter 3.50 deprecates the library in favour of package:material_ui;
 // see docs/PLAN.md for the migration.
 // ignore: deprecated_member_use
@@ -13,7 +15,10 @@ import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/blockchain/snapshot_cache.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_connect_service.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 
@@ -59,6 +64,35 @@ void main() {
     await controller.completeBiometricChoice(false);
     final address = controller.summary!.address;
 
+    // TON comes from the same phrase: its key, what was read for it, and a
+    // dApp session of its W5 wallet must go with the phrase; another
+    // wallet's session stays.
+    final ton = await controller.phoneTon.enable(pin: '1234');
+    final tonLeftovers = <String>[
+      for (final network in TonNetwork.values) ...[
+        'wallet.ton.snapshot.v1.${network.name}.${ton.onNetwork(network).rawAddress}',
+        'wallet.ton_${network.name}.submission.${ton.onNetwork(network).rawAddress}',
+        'wallet.ton.versions.v1.${network.name}.${ton.publicKeyHex}',
+      ],
+    ];
+    for (final key in tonLeftovers) {
+      await store.write(key, '{}');
+    }
+    Map<String, Object> tonConnectRow(String rawAddress) => {
+      'peer': '00' * 32,
+      'name': 'dApp',
+      'domain': 'dapp.example',
+      'address': rawAddress,
+      'network': 'testnet',
+      'publicKey': '11' * 32,
+      'secretKey': '22' * 32,
+    };
+    final otherWallet = '0:${'44' * 32}';
+    await store.write(
+      TonConnectService.storageKey,
+      jsonEncode([tonConnectRow(ton.rawAddress), tonConnectRow(otherWallet)]),
+    );
+
     // Bitcoin keys come from the same phrase and must go with it.
     await BitcoinKeyStore(store: store).remember(
       walletAddress: address,
@@ -93,6 +127,17 @@ void main() {
     }
     expect(controller.walletConnectSessions, isEmpty);
     expect(controller.airGapAccountExportPayload, isNull);
+    expect(await store.read(PhoneTonVault.storageKey), isNull);
+    for (final key in tonLeftovers) {
+      expect(await store.read(key), isNull, reason: key);
+    }
+    expect(jsonDecode((await store.read(TonConnectService.storageKey))!), [
+      isA<Map<String, dynamic>>().having(
+        (row) => row['address'],
+        'address',
+        otherWallet,
+      ),
+    ]);
 
     // A fresh start finds no wallet, and a new one gets a new address.
     controller.dispose();
@@ -144,8 +189,8 @@ void main() {
     await tapShown(find.text('Удалить кошелёк с телефона'));
     expect(find.text('Удалить кошелёк?'), findsOneWidget);
     expect(find.textContaining('будут потеряны навсегда'), findsOneWidget);
-    // Bitcoin comes from the same phrase; the warning says so.
-    expect(find.textContaining('Bitcoin этого кошелька'), findsOneWidget);
+    // Bitcoin and TON come from the same phrase; the warning says so.
+    expect(find.textContaining('Bitcoin и TON этого кошелька'), findsOneWidget);
     FilledButton deleteButton() => tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, 'Удалить навсегда'),
     );
