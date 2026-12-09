@@ -229,18 +229,16 @@ void main() {
           // AirGap: the coordinator's data, then a PSBT's review.
           await _tapShown(tester, find.text('AirGap: подпись PSBT'));
           await _tapShown(tester, find.text('Данные для координатора'));
+          // The accounts for a watching wallet fit: QR, then descriptors.
+          await _show(tester, _accountsQr);
+          await _show(tester, find.text('BIP-44 · Legacy: дескриптор сдачи'));
           final mainnet = bitcoinTestAccount(
             BitcoinPurpose.bip84,
             BitcoinChain.mainnet,
           ).owned(index: 0);
           // The paste field sits below the opened data: scroll to it.
           final pasteField = find.byType(TextField);
-          final airGapList = _mainList(tester);
-          await tester.scrollUntilVisible(
-            pasteField,
-            120,
-            scrollable: airGapList,
-          );
+          await _show(tester, pasteField);
           await tester.enterText(pasteField.last, _coordinatorPsbt(mainnet));
           // Without a keyboard to close, the focused field would keep
           // scrolling itself back into view.
@@ -292,3 +290,10 @@ void main() {
     }
   }
 }
+
+/// The accounts' QR for a watching wallet, by its semantics label.
+final _accountsQr = find.byWidgetPredicate(
+  (widget) =>
+      widget is Semantics &&
+      widget.properties.label == 'QR счетов для Sparrow.',
+);

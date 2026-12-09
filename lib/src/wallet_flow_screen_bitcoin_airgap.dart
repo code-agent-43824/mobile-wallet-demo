@@ -5,11 +5,14 @@ part of 'wallet_flow_screen.dart';
 /// reviews it, signs its own inputs — those spending an address of [wallet]
 /// — on the shared confirmation sheet and answers with a QR of the signed
 /// PSBT. A PSBT whose every input is the wallet's can also be finalised and
-/// broadcast here.
+/// broadcast here. A watching wallet such as Sparrow, which builds those
+/// PSBTs, takes the wallet's accounts from here as `ur:crypto-account` or
+/// as descriptors.
 class _BitcoinAirGapPage extends StatefulWidget {
   const _BitcoinAirGapPage({
     required this.controller,
     required this.wallet,
+    required this.keys,
     required this.client,
     required this.scanner,
     required this.onSent,
@@ -17,6 +20,10 @@ class _BitcoinAirGapPage extends StatefulWidget {
 
   final WalletFlowController controller;
   final BitcoinWalletState wallet;
+
+  /// The account keys [wallet] was read with, exported for a watching
+  /// wallet.
+  final BitcoinWalletKeys? keys;
   final BitcoinExplorerClient client;
   final QrScanner scanner;
 
@@ -165,12 +172,44 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
 
   List<Widget> _loadStep(AppLocalizations l10n) {
     final scanner = widget.scanner;
+    final keys = widget.keys;
+    final accounts = keys == null
+        ? const <BitcoinAccountKey>[]
+        : BitcoinAccountExport.accountsOf(keys, _wallet.chain);
     return [
       Text(l10n.btcAirGapIntro),
       ExpansionTile(
         tilePadding: EdgeInsets.zero,
         title: Text(l10n.btcAirGapCoordinator),
         children: [
+          if (accounts.isNotEmpty) ...[
+            Text(l10n.btcWatchOnlyBody),
+            const SizedBox(height: NocturneSpacing.x4),
+            _UrQrDisplay(
+              payload: BitcoinAccountExport.ur(accounts),
+              semanticsLabel: l10n.btcWatchOnlyQr,
+            ),
+            const SizedBox(height: NocturneSpacing.x4),
+          ],
+          // Descriptors are only copied: a hundred-odd characters each,
+          // they would fill screens at a large text size.
+          for (final account in accounts)
+            for (final change in const [false, true]) ...[
+              Text(
+                change
+                    ? l10n.btcDescriptorChange(_btcAccountName(account))
+                    : l10n.btcDescriptorReceive(_btcAccountName(account)),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: () => _copy(
+                    BitcoinAccountExport.descriptor(account, change: change),
+                  ),
+                  child: Text(l10n.btcCopy),
+                ),
+              ),
+            ],
           for (final (label, value) in [
             (l10n.receiveTitle, _wallet.receive.address),
           ]) ...[
@@ -272,6 +311,13 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
     ];
   }
 }
+
+/// An account as watching wallets name it: the BIP and the script type
+/// (Sparrow's «Native Segwit», «Legacy»).
+String _btcAccountName(BitcoinAccountKey account) => switch (account.purpose) {
+  BitcoinPurpose.bip84 => 'BIP-84 · Native SegWit',
+  BitcoinPurpose.bip44 => 'BIP-44 · Legacy',
+};
 
 /// What a PSBT does to the wallet: what leaves its addresses, every output
 /// (change marked), the fee when it can be known, and the Mainnet warning.

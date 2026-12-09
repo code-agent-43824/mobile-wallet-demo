@@ -7,10 +7,12 @@ import 'package:blockchain_utils/blockchain_utils.dart'
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_account_export.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
@@ -220,7 +222,48 @@ void main() {
       await _tap(tester, find.text('Bitcoin Mainnet'));
       await _tap(tester, find.text('Bitcoin testnet4'));
       await _tap(tester, find.text('AirGap: подпись PSBT'));
-      expect(find.text('Данные для координатора'), findsOneWidget);
+      // A watching wallet such as Sparrow takes the accounts from the
+      // coordinator's data: their QR and descriptors.
+      await _tap(tester, find.text('Данные для координатора'));
+      expect(_accountsQr, findsOneWidget);
+      expect(find.text('BIP-44 · Legacy: дескриптор сдачи'), findsOneWidget);
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add(
+              (call.arguments as Map<Object?, Object?>)['text']! as String,
+            );
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      // The first «Копировать» is BIP-84's receive descriptor.
+      await tester.ensureVisible(find.text('Копировать').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Копировать').first);
+      await tester.pumpAndSettle();
+      expect(copied, [BitcoinAccountExport.descriptor(segwit)]);
+      expect(
+        copied.single,
+        startsWith(
+          "wpkh([${segwit.masterFingerprint.toRadixString(16).padLeft(8, '0')}/84h/1h/0h]tpub",
+        ),
+      );
+      expect(
+        copied.single,
+        endsWith(
+          '/0/*)#${BitcoinAccountExport.checksum(copied.single.split('#').first)}',
+        ),
+      );
+      await _tap(tester, find.text('Данные для координатора'));
       final psbt = _coordinatorPsbt(segwit.owned(index: 0));
       await tester.enterText(find.byType(TextField).last, psbt);
       await _tap(tester, find.text('Проверить перевод'));
@@ -262,3 +305,10 @@ void main() {
     },
   );
 }
+
+/// The accounts' QR for a watching wallet, by its semantics label.
+final _accountsQr = find.byWidgetPredicate(
+  (widget) =>
+      widget is Semantics &&
+      widget.properties.label == 'QR счетов для Sparrow.',
+);

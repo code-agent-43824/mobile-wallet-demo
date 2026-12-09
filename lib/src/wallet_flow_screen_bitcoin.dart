@@ -369,6 +369,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         builder: (_) => _BitcoinAirGapPage(
           controller: _controller,
           wallet: wallet,
+          keys: _keys,
           client: _client,
           scanner: widget.scanner,
           onSent: _sent,
