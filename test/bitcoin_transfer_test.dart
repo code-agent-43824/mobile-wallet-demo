@@ -207,15 +207,8 @@ void main() {
     'spends legacy and Native SegWit coins, each with its own key',
     () async {
       final root = bip32.BIP32.fromSeed(bip39.mnemonicToSeed(_mnemonic));
-      BitcoinAccountKey account(BitcoinPurpose purpose) {
-        final node = root.derivePath("m/${purpose.number}'/1'/0'");
-        return BitcoinAccountKey(
-          purpose: purpose,
-          chain: BitcoinChain.testnet4,
-          publicKey: node.publicKey,
-          chainCode: node.chainCode,
-        );
-      }
+      BitcoinAccountKey account(BitcoinPurpose purpose) =>
+          BitcoinAccountKey.fromRoot(root, purpose, BitcoinChain.testnet4);
 
       final segwit = account(BitcoinPurpose.bip84).owned(index: 0);
       final legacy = account(BitcoinPurpose.bip44).owned(index: 0);

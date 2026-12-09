@@ -16,15 +16,8 @@ const _mnemonic =
 
 final _root = bip32.BIP32.fromSeed(bip39.mnemonicToSeed(_mnemonic));
 
-BitcoinAccountKey _account(BitcoinPurpose purpose) {
-  final node = _root.derivePath("m/${purpose.number}'/1'/0'");
-  return BitcoinAccountKey(
-    purpose: purpose,
-    chain: BitcoinChain.testnet4,
-    publicKey: node.publicKey,
-    chainCode: node.chainCode,
-  );
-}
+BitcoinAccountKey _account(BitcoinPurpose purpose) =>
+    BitcoinAccountKey.fromRoot(_root, purpose, BitcoinChain.testnet4);
 
 final _segwit = _account(BitcoinPurpose.bip84);
 final _legacy = _account(BitcoinPurpose.bip44);

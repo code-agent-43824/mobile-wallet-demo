@@ -97,12 +97,16 @@ final class BitcoinCoin {
 
 /// One Bitcoin account `m/purpose'/coin'/0'` as public key and chain code:
 /// enough to derive every receive and change address, never a private key.
+/// With the master's and the parent's fingerprints it is the account's xpub
+/// and its origin, as watching wallets take it.
 final class BitcoinAccountKey {
   BitcoinAccountKey({
     required this.purpose,
     required this.chain,
     required this.publicKey,
     required this.chainCode,
+    required this.masterFingerprint,
+    required this.parentFingerprint,
   });
 
   /// The account at `m/purpose'/coin'/0'` under [root], a BIP-32 master
@@ -118,6 +122,8 @@ final class BitcoinAccountKey {
       chain: chain,
       publicKey: Uint8List.fromList(node.publicKey),
       chainCode: Uint8List.fromList(node.chainCode),
+      masterFingerprint: root.fingerprint.buffer.asByteData().getUint32(0),
+      parentFingerprint: node.parentFingerprint,
     );
   }
 
@@ -136,6 +142,11 @@ final class BitcoinAccountKey {
   final BitcoinChain chain;
   final Uint8List publicKey;
   final Uint8List chainCode;
+
+  /// BIP-32 fingerprints, big-endian: of the master key the account comes
+  /// from, and of `m/purpose'/coin'`.
+  final int masterFingerprint;
+  final int parentFingerprint;
 
   String get path => pathOf(purpose, chain);
 
@@ -165,6 +176,8 @@ final class BitcoinAccountKey {
     'chain': chain.name,
     'publicKey': hex.encode(publicKey),
     'chainCode': hex.encode(chainCode),
+    'masterFingerprint': masterFingerprint,
+    'parentFingerprint': parentFingerprint,
   };
 
   factory BitcoinAccountKey.fromJson(Map<String, dynamic> json) =>
@@ -175,6 +188,8 @@ final class BitcoinAccountKey {
         chain: BitcoinChain.values.byName(json['chain'] as String),
         publicKey: Uint8List.fromList(hex.decode(json['publicKey'] as String)),
         chainCode: Uint8List.fromList(hex.decode(json['chainCode'] as String)),
+        masterFingerprint: json['masterFingerprint'] as int,
+        parentFingerprint: json['parentFingerprint'] as int,
       );
 }
 
