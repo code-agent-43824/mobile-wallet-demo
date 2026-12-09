@@ -45,8 +45,8 @@ internal class RutokenMethodChannel(
                     chainCode = call.requiredBytes("chainCode"),
                 )
             }
-            "readTonKey" -> execute(result) {
-                runtime.readTonKey(call.requiredString("sessionId"))
+            "readTonKeys" -> execute(result) {
+                runtime.readTonKeys(call.requiredString("sessionId"))
             }
             "generateTonKey" -> execute(result) {
                 runtime.generateTonKey(call.requiredString("sessionId"))

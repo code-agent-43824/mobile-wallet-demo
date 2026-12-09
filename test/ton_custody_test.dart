@@ -136,12 +136,84 @@ void main() {
       final generated = await vault.generateOnCard(pin: '123456');
       expect(generated.key.generatedOnCard, isTrue);
       final adopted = await vault.adopt(pin: '123456');
-      expect(adopted.key.account.address, generated.key.account.address);
+      expect(adopted.single.key.account.address, generated.key.account.address);
       expect(await vault.profiles(), hasLength(1));
       expect(adapter.imports, 0);
       expect(adapter.closes, 2);
     },
   );
+
+  test('every Ed25519 key on a card is a wallet of its own', () async {
+    final adapter = _Card();
+    final store = InMemorySecureKeyValueStore();
+    final vault = RutokenTonVault(adapter: adapter, store: store);
+    // Keys another application made: other ids, one not 16 bytes long.
+    final other = RutokenTonKey(
+      id: List.filled(20, 7),
+      publicKey: List.filled(32, 9),
+      generatedOnCard: true,
+    );
+    adapter.keys
+      ..add(other)
+      ..add(
+        RutokenTonKey(
+          id: List.filled(16, 1),
+          publicKey: hex.decode(_publicKey),
+          generatedOnCard: false,
+        ),
+      );
+    final adopted = await vault.adopt(pin: '123456');
+    expect(adopted.map((profile) => profile.key.idHex), [
+      other.idHex,
+      '01' * 16,
+    ]);
+    expect(await vault.profiles(), hasLength(2));
+
+    // Each signs with its own key, found by its id.
+    final second = adopted.last;
+    expect(
+      hex.encode(await vault.sign(profile: second, pin: '123456', hash: _hash)),
+      _signature,
+    );
+    expect(adapter.signedWith, second.key.id);
+
+    // A key gone from the card is refused; adopting again forgets it.
+    adapter.keys.remove(other);
+    await expectLater(
+      vault.sign(profile: adopted.first, pin: '123456', hash: _hash),
+      throwsA(
+        isA<VaultFailure>().having(
+          (error) => error.errorCode,
+          'code',
+          AppErrorCode.cardAddressMismatch,
+        ),
+      ),
+    );
+    expect((await vault.adopt(pin: '123456')).single.key.idHex, '01' * 16);
+    expect(await vault.profiles(), hasLength(1));
+
+    // Another card's keys stay when this one is adopted again.
+    adapter.serial = 'serial-b';
+    await vault.adopt(pin: '123456');
+    adapter.serial = 'serial-a';
+    await vault.adopt(pin: '123456');
+    expect((await vault.profiles()).map((profile) => profile.serial), [
+      'serial-b',
+      'serial-a',
+    ]);
+
+    adapter.keys.clear();
+    await expectLater(
+      vault.adopt(pin: '123456'),
+      throwsA(
+        isA<VaultFailure>().having(
+          (error) => error.errorCode,
+          'code',
+          AppErrorCode.cardNoCompatibleWallet,
+        ),
+      ),
+    );
+  });
 }
 
 class _Card implements RutokenTonAdapter {
@@ -149,7 +221,15 @@ class _Card implements RutokenTonAdapter {
   int imports = 0;
   int closes = 0;
   int signs = 0;
-  RutokenTonKey? key;
+  final keys = <RutokenTonKey>[];
+  Uint8List? signedWith;
+
+  RutokenTonKey _keep(RutokenTonKey key) {
+    keys
+      ..removeWhere((known) => known.idHex == key.idHex)
+      ..add(key);
+    return key;
+  }
 
   @override
   Future<RutokenNativeSession> openSession({required String pin}) async =>
@@ -163,14 +243,17 @@ class _Card implements RutokenTonAdapter {
   Future<void> closeSession(RutokenNativeSession session) async => closes++;
 
   @override
-  Future<RutokenTonKey?> readTonKey(RutokenNativeSession session) async => key;
+  Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session) async =>
+      List.of(keys);
 
   @override
   Future<RutokenTonKey> generateTonKey(RutokenNativeSession session) async =>
-      key = RutokenTonKey(
-        id: List.filled(16, 1),
-        publicKey: hex.decode(_publicKey),
-        generatedOnCard: true,
+      _keep(
+        RutokenTonKey(
+          id: List.filled(16, 1),
+          publicKey: hex.decode(_publicKey),
+          generatedOnCard: true,
+        ),
       );
 
   @override
@@ -182,10 +265,12 @@ class _Card implements RutokenTonAdapter {
     imports++;
     expect(seed, hasLength(32));
     expect(hex.encode(publicKey), _publicKey);
-    return key = RutokenTonKey(
-      id: List.filled(16, 1),
-      publicKey: publicKey,
-      generatedOnCard: false,
+    return _keep(
+      RutokenTonKey(
+        id: List.filled(16, 1),
+        publicKey: publicKey,
+        generatedOnCard: false,
+      ),
     );
   }
 
@@ -196,7 +281,8 @@ class _Card implements RutokenTonAdapter {
     required Uint8List hash,
   }) async {
     signs++;
-    expect(keyId, key!.id);
+    signedWith = keyId;
+    expect(keys.map((key) => key.idHex), contains(hex.encode(keyId)));
     expect(hash, _hash);
     return Uint8List.fromList(hex.decode(_signature));
   }

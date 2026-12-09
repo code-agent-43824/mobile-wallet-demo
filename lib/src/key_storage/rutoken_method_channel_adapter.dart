@@ -171,9 +171,32 @@ class MethodChannelRutokenNativeAdapter implements RutokenTonAdapter {
   }
 
   @override
-  Future<RutokenTonKey?> readTonKey(RutokenNativeSession session) async {
-    final response = await _invokeMap('readTonKey', {'sessionId': session.id});
-    return response.isEmpty ? null : _tonKey(response);
+  Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session) async {
+    try {
+      final response = await _channel.invokeMethod<Object?>('readTonKeys', {
+        'sessionId': session.id,
+      });
+      if (response is! List<Object?>) {
+        throw const RutokenNativeException(
+          'readTonKeys returned an invalid response.',
+        );
+      }
+      return [
+        for (final key in response)
+          if (key is Map<Object?, Object?>)
+            _tonKey(key)
+          else
+            throw const RutokenNativeException(
+              'Invalid TON key from the card.',
+            ),
+      ];
+    } on PlatformException catch (error) {
+      throw _nativeFailure(error);
+    } on MissingPluginException {
+      throw const RutokenNativeException(
+        'Rutoken native bridge is available only in the Android build.',
+      );
+    }
   }
 
   @override

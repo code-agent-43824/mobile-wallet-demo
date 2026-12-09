@@ -335,21 +335,21 @@ class TonWalletController extends ChangeNotifier {
     if (method.usesCard) {
       final vault = _card!;
       final created = switch (method) {
-        TonSetupMethod.cardGenerate => await vault.generateOnCard(pin: pin),
+        TonSetupMethod.cardGenerate => [await vault.generateOnCard(pin: pin)],
         TonSetupMethod.cardAdopt => await vault.adopt(pin: pin),
-        _ => await vault.importMnemonic(
-          mnemonic: phrase,
-          pin: pin,
-          expectedAddress: expectedAddress,
-          network: network,
-        ),
+        _ => [
+          await vault.importMnemonic(
+            mnemonic: phrase,
+            pin: pin,
+            expectedAddress: expectedAddress,
+            network: network,
+          ),
+        ],
       };
-      final wallet = TonWalletSelection.card(created);
-      cards = [
-        ...cards.where((candidate) => candidate.card!.serial != created.serial),
-        wallet,
-      ];
-      select(wallet);
+      // The vault's list is the truth: adopting replaces the card's keys,
+      // generating or importing adds one.
+      cards = (await vault.profiles()).map(TonWalletSelection.card).toList();
+      select(TonWalletSelection.card(created.first));
       unawaited(_scanVersions());
     } else {
       final account = await _phone.importMnemonic(

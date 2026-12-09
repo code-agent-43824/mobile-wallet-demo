@@ -142,8 +142,8 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         }
     }
 
-    fun readTonKey(sessionId: String): Map<String, Any> =
-        onCard(sessionId) { RutokenTonKeys(it.session).read() }
+    fun readTonKeys(sessionId: String): List<Map<String, Any>> =
+        onCard(sessionId) { RutokenTonKeys(it.session).readAll() }
 
     fun generateTonKey(sessionId: String): Map<String, Any> =
         onCard(sessionId) { RutokenTonKeys(it.session).generate(randomObjectId()) }

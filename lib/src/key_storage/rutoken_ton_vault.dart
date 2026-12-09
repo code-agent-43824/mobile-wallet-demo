@@ -12,7 +12,9 @@ import 'key_storage_backend.dart';
 import 'secure_key_value_store.dart';
 import 'ton_mnemonic.dart';
 
-/// The token exposes only its object identity and public key.
+/// An Ed25519 key pair on the card: its CKA_ID and public key. Wallet
+/// Demo's own and Rutoken's demo wallet's use 16-byte ids; any non-empty id
+/// up to 64 bytes is taken.
 final class RutokenTonKey {
   RutokenTonKey({
     required List<int> id,
@@ -20,7 +22,7 @@ final class RutokenTonKey {
     required this.generatedOnCard,
   }) : id = Uint8List.fromList(id).asUnmodifiableView(),
        account = TonAccount(publicKey) {
-    if (this.id.length != 16) {
+    if (this.id.isEmpty || this.id.length > 64) {
       throw const FormatException('Invalid Rutoken TON key identity');
     }
   }
@@ -33,7 +35,8 @@ final class RutokenTonKey {
 }
 
 abstract interface class RutokenTonAdapter implements RutokenNativeAdapter {
-  Future<RutokenTonKey?> readTonKey(RutokenNativeSession session);
+  /// Every Ed25519 key pair on the card, whoever made it.
+  Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session);
   Future<RutokenTonKey> generateTonKey(RutokenNativeSession session);
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
@@ -88,19 +91,22 @@ final class RutokenTonVault {
     }
   }
 
-  Future<RutokenTonProfile> adopt({required String pin}) =>
+  /// Takes every Ed25519 key on the card as a wallet of its own (owner
+  /// decision, docs/JOURNAL.md 2026-12-09), in place of what was known of
+  /// this card before.
+  Future<List<RutokenTonProfile>> adopt({required String pin}) =>
       _withSession(pin, (session, serial) async {
-        final key = await _adapter.readTonKey(session);
-        if (key == null) {
+        final keys = await _adapter.readTonKeys(session);
+        if (keys.isEmpty) {
           throw const VaultFailure.coded(AppErrorCode.cardNoCompatibleWallet);
         }
-        return _register(serial, key);
+        return _register(serial, keys, replaceCard: true);
       });
 
   Future<RutokenTonProfile> generateOnCard({required String pin}) =>
       _withSession(pin, (session, serial) async {
         final key = await _adapter.generateTonKey(session);
-        return _register(serial, key);
+        return (await _register(serial, [key])).single;
       });
 
   Future<RutokenTonProfile> importMnemonic({
@@ -131,7 +137,7 @@ final class RutokenTonVault {
         if (key.account.publicKeyHex != hex.encode(publicKey)) {
           throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
         }
-        return _register(serial, key);
+        return (await _register(serial, [key])).single;
       });
     } finally {
       seed.fillRange(0, seed.length, 0);
@@ -149,9 +155,10 @@ final class RutokenTonVault {
       if (serial != profile.serial) {
         throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
       }
-      final actual = await _adapter.readTonKey(session);
+      final actual = (await _adapter.readTonKeys(
+        session,
+      )).where((key) => key.idHex == profile.key.idHex).singleOrNull;
       if (actual == null ||
-          actual.idHex != profile.key.idHex ||
           actual.account.publicKeyHex != profile.key.account.publicKeyHex) {
         throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
       }
@@ -174,13 +181,26 @@ final class RutokenTonVault {
     await _adapter.cancelPendingOperation();
   }
 
-  Future<RutokenTonProfile> _register(String serial, RutokenTonKey key) async {
+  /// Remembers [keys] of the card [serial]: they replace that card's known
+  /// keys with [replaceCard], else the ones with the same ids.
+  Future<List<RutokenTonProfile>> _register(
+    String serial,
+    List<RutokenTonKey> keys, {
+    bool replaceCard = false,
+  }) async {
     _assertActive();
     final known = await profiles();
-    final profile = RutokenTonProfile(serial: serial, key: key);
+    final added = [
+      for (final key in keys) RutokenTonProfile(serial: serial, key: key),
+    ];
+    final ids = {for (final key in keys) key.idHex};
     final updated = [
-      ...known.where((candidate) => candidate.serial != serial),
-      profile,
+      ...known.where(
+        (candidate) =>
+            candidate.serial != serial ||
+            (!replaceCard && !ids.contains(candidate.key.idHex)),
+      ),
+      ...added,
     ];
     _assertActive();
     await _store.write(
@@ -195,7 +215,7 @@ final class RutokenTonVault {
           },
       ]),
     );
-    return profile;
+    return added;
   }
 
   Future<T> _withSession<T>(

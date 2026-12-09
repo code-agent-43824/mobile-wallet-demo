@@ -23,15 +23,38 @@ import ru.rutoken.pkcs11wrapper.`object`.key.Pkcs11PrivateKeyObject
 import ru.rutoken.pkcs11wrapper.`object`.key.Pkcs11PublicKeyObject
 import ru.rutoken.pkcs11wrapper.rutoken.main.RtPkcs11Session
 
-/** Owns Wallet Demo's Ed25519 objects. Call only within the runtime's NFC session. */
+/**
+ * Reads every Ed25519 key pair on the card and owns Wallet Demo's own (the
+ * labelled ones it generates or imports). Call only within the runtime's NFC
+ * session.
+ */
 internal class RutokenTonKeys(private val session: RtPkcs11Session) {
     private val attributes = session.attributeFactory
     private val objects = session.objectManager
 
-    fun read(): Map<String, Any> {
-        val publicKey = findPublic() ?: return emptyMap()
-        val privateKey = findPrivate(id(publicKey)) ?: return emptyMap()
-        return describe(publicKey, privateKey)
+    /**
+     * Every Ed25519 pair, whoever made it (owner decision, docs/JOURNAL.md
+     * 2026-12-09): a public key and the one private key with its CKA_ID, as
+     * Rutoken's demo wallet pairs them. Objects that are not such a pair (no
+     * private half, a shared CKA_ID, another curve) are left out; a card
+     * failure still fails the whole read.
+     */
+    fun readAll(): List<Map<String, Any>> {
+        val publicKeys = objects.findObjectsAtOnce(
+            Pkcs11PublicKeyObject::class.java,
+            listOf(
+                attributes.makeAttribute(CKA_CLASS, CKO_PUBLIC_KEY),
+                attributes.makeAttribute(CKA_KEY_TYPE, CKK_EC_EDWARDS),
+                attributes.makeAttribute(CKA_TOKEN, true),
+            ),
+        )
+        return publicKeys.mapNotNull { publicKey ->
+            try {
+                findPrivate(id(publicKey))?.let { describe(publicKey, it) }
+            } catch (unusable: IllegalStateException) {
+                null
+            }
+        }
     }
 
     fun generate(keyId: ByteArray): Map<String, Any> {
@@ -43,6 +66,7 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
             publicTemplate(keyId),
             privateTemplate(keyId),
         )
+        assertProtected(pair.privateKey)
         return describe(pair.publicKey, pair.privateKey)
     }
 
@@ -67,13 +91,17 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
                 attributes.makeAttribute(CKA_VALUE, seed),
             ),
         )
+        assertProtected(privateKey)
         return describe(publicKey, privateKey)
     }
 
     fun sign(keyId: ByteArray, hash: ByteArray): ByteArray {
-        require(keyId.size == 16 && hash.size == 32)
+        require(keyId.isNotEmpty() && keyId.size <= MAX_ID_BYTES && hash.size == 32)
+        // Any Ed25519 key qualifies, so the private key is found by its
+        // CKA_ID alone. Rutoken's demo wallet imports keys without setting
+        // CKA_SENSITIVE or CKA_EXTRACTABLE, so protection is checked only
+        // where Wallet Demo creates a key.
         val key = checkNotNull(findPrivate(keyId)) { "TON signing key was not found on the card." }
-        assertProtected(key)
         // Null parameters select PureEdDSA. The TON cell hash is the message.
         return session.signManager.signAtOnce(hash, Pkcs11Mechanism.make(CKM_EDDSA), key).also {
             check(it.size == 64) { "Invalid Ed25519 signature length from the card." }
@@ -92,8 +120,10 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
     private fun findPrivate(id: ByteArray): Pkcs11PrivateKeyObject? {
         val keys = objects.findObjectsAtOnce(
             Pkcs11PrivateKeyObject::class.java,
-            keyFilter() + listOf(
+            listOf(
                 attributes.makeAttribute(CKA_CLASS, CKO_PRIVATE_KEY),
+                attributes.makeAttribute(CKA_KEY_TYPE, CKK_EC_EDWARDS),
+                attributes.makeAttribute(CKA_TOKEN, true),
                 attributes.makeAttribute(CKA_ID, id),
             ),
         )
@@ -126,14 +156,11 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
     private fun describe(
         publicKey: Pkcs11PublicKeyObject,
         privateKey: Pkcs11PrivateKeyObject,
-    ): Map<String, Any> {
-        assertProtected(privateKey)
-        return mapOf(
-            "keyId" to id(publicKey),
-            "publicKey" to publicBytes(publicKey),
-            "generatedOnCard" to (privateKey.getLocalAttributeValue(session).value == true),
-        )
-    }
+    ): Map<String, Any> = mapOf(
+        "keyId" to id(publicKey),
+        "publicKey" to publicBytes(publicKey),
+        "generatedOnCard" to (privateKey.getLocalAttributeValue(session).value == true),
+    )
 
     private fun assertProtected(privateKey: Pkcs11PrivateKeyObject) {
         check(
@@ -143,7 +170,9 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
     }
 
     private fun id(key: Pkcs11PublicKeyObject): ByteArray =
-        key.getIdAttributeValue(session).byteArrayValue.also { check(it.size == 16) }
+        key.getIdAttributeValue(session).byteArrayValue.also {
+            check(it.isNotEmpty() && it.size <= MAX_ID_BYTES) { "Unusable CKA_ID." }
+        }
 
     private fun publicBytes(key: Pkcs11PublicKeyObject): ByteArray {
         val point = key.getByteArrayAttributeValue(session, CKA_EC_POINT).byteArrayValue
@@ -161,6 +190,9 @@ internal class RutokenTonKeys(private val session: RtPkcs11Session) {
         private val CKK_EC_EDWARDS = IPkcs11KeyType.getInstance(0x40L)
         private val ED25519_OID = byteArrayOf(0x06, 0x03, 0x2B, 0x65, 0x70)
         private const val LABEL = "Wallet Demo TON Ed25519"
+
+        /** Ours and Rutoken's demo wallet's are 16 bytes; others may differ. */
+        private const val MAX_ID_BYTES = 64
     }
 }
 
