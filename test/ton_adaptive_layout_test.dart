@@ -126,21 +126,6 @@ void main() {
           await _visitSheet(tester, 'Подключения TON');
           await _visitSheet(tester, 'TON AirGap');
 
-          // A phone wallet without TON yet offers turning it on.
-          await tester.pumpWidget(const SizedBox.shrink());
-          final fresh = InMemorySecureKeyValueStore();
-          await seedPhoneWallet(tester, fresh, ton: false);
-          await tester.pumpWidget(
-            MobileWalletDemoApp(
-              store: fresh,
-              tonClient: client,
-              blockchainProvider: _FakeBlockchainProvider(),
-              locale: const Locale('ru'),
-            ),
-          );
-          await tester.pumpAndSettle();
-          await _openTon(tester);
-          await _visitSheet(tester, 'Включить TON');
           await tester.pumpWidget(const SizedBox.shrink());
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),

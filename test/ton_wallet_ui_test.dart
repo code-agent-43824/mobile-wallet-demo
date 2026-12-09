@@ -62,14 +62,6 @@ Future<void> _openTon(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Turns TON on for the phone wallet with its PIN.
-Future<void> _enableTon(WidgetTester tester, AppLocalizations l10n) async {
-  await tester.tap(find.text(l10n.tonEnablePhone));
-  await tester.pumpAndSettle();
-  await tester.enterText(find.byType(TextField), phoneTestPin);
-  await tester.tap(find.text(l10n.authConfirmAction));
-}
-
 void main() {
   testWidgets(
     'TON starts on Mainnet and restores an explicit network after restart',
@@ -210,7 +202,6 @@ void main() {
     final l10n = AppLocalizations.of(
       tester.element(find.text('TON Mainnet').first),
     );
-    expect(find.text(l10n.tonEnablePhone), findsNothing);
     await tester.tap(find.text(l10n.tonAdoptCard));
     await tester.pumpAndSettle();
     expect(find.text(l10n.tonAdoptCardBody), findsOneWidget);
@@ -289,7 +280,7 @@ void main() {
     );
     addTearDown(client.close);
 
-    await seedPhoneWallet(tester, store, ton: false);
+    await seedPhoneWallet(tester, store);
     await tester.pumpWidget(
       MobileWalletDemoApp(
         store: store,
@@ -304,8 +295,8 @@ void main() {
       tester.element(find.text('TON Mainnet').first),
     );
     await _selectNetwork(tester, l10n.tonNetwork);
-    await _enableTon(tester, l10n);
-    // Turning TON on looks up the key's older versions and remembers them.
+    // The network's first visit looks up the key's older versions and
+    // remembers them.
     await _pumpUntil(
       tester,
       () async =>
@@ -464,7 +455,7 @@ void main() {
       );
       addTearDown(client.close);
 
-      await seedPhoneWallet(tester, store, ton: false);
+      await seedPhoneWallet(tester, store);
       await tester.pumpWidget(
         MobileWalletDemoApp(
           store: store,
@@ -479,11 +470,6 @@ void main() {
         tester.element(find.text('TON Mainnet').first),
       );
       await _selectNetwork(tester, l10n.tonNetwork);
-      await _enableTon(tester, l10n);
-      await _pumpUntil(
-        tester,
-        () async => await store.read(PhoneTonVault.storageKey) != null,
-      );
       await tester.pumpAndSettle();
       expect(find.text('GRAM'), findsOneWidget);
 

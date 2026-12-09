@@ -42,19 +42,17 @@ void main() {
           ),
         );
 
-    test('the TON key comes from the phone phrase and signs after a '
+    test('the TON key kept at save signs from the phone phrase after a '
         'restart', () async {
       final store = InMemorySecureKeyValueStore();
       final wallet = PhoneSecureVault(store: store);
       await wallet.importWallet(mnemonic: phoneTestPhrase, pin: '123456');
       final ton = PhoneTonVault(vault: wallet, store: store);
       expect(await ton.getAccount(), isNull);
-      await expectLater(
-        ton.enable(pin: '654321'),
-        throwsA(isA<InvalidPinFailure>()),
+      final account = await ton.remember(
+        scheme: TonKeyScheme.native,
+        publicKey: hex.decode(phoneTonPublicKey),
       );
-      final account = await ton.enable(pin: '123456');
-      // A TON phrase takes TON's own scheme.
       expect(account.publicKeyHex, phoneTonPublicKey);
       final stored = await store.read(PhoneTonVault.storageKey);
       expect(stored, contains('"scheme":"native"'));
@@ -103,7 +101,7 @@ void main() {
     });
 
     test(
-      'a BIP-39 phrase that TON does not take gets the SLIP-10 key',
+      'a BIP-39 phrase that TON does not take signs with its SLIP-10 key',
       () async {
         final store = InMemorySecureKeyValueStore();
         final wallet = PhoneSecureVault(store: store);
@@ -112,12 +110,11 @@ void main() {
             'abandon abandon abandon about';
         await wallet.importWallet(mnemonic: phrase, pin: '123456');
         final ton = PhoneTonVault(vault: wallet, store: store);
-        final account = await ton.enable(pin: '123456');
-        expect(
-          account.publicKeyHex,
-          hex.encode(
-            PhraseKeys.deriveSync(phrase).tonPublicKeys[TonKeyScheme.slip10]!,
-          ),
+        final keys = PhraseKeys.deriveSync(phrase);
+        expect(keys.tonPublicKeys.keys, [TonKeyScheme.slip10]);
+        final account = await ton.remember(
+          scheme: TonKeyScheme.slip10,
+          publicKey: keys.tonPublicKeys[TonKeyScheme.slip10]!,
         );
         expect(
           await store.read(PhoneTonVault.storageKey),
@@ -173,9 +170,11 @@ void main() {
       final wallet = PhoneSecureVault(store: store);
       await wallet.importWallet(mnemonic: phoneTestPhrase, pin: '123456');
       final ton = PhoneTonVault(vault: wallet, store: store);
-      await ton.enable(pin: '123456');
+      await ton.remember(
+        scheme: TonKeyScheme.native,
+        publicKey: hex.decode(phoneTonPublicKey),
+      );
       await wallet.clear();
-      expect(await ton.hasWallet(), isFalse);
       expect(await ton.getAccount(), isNull);
       await wallet.createWallet(pin: '123456');
       expect(await ton.getAccount(), isNull);

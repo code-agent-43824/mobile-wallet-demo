@@ -1,3 +1,4 @@
+import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
@@ -24,20 +25,20 @@ const phoneTonSlip10PublicKey =
 
 const phoneTestPin = '123456';
 
-/// Puts the phone wallet of [phoneTestPhrase] into [store], with TON turned
-/// on unless [ton] is false.
+/// Puts the phone wallet of [phoneTestPhrase] into [store], with its TON key
+/// (TON's own scheme) kept as the app keeps it at save.
 Future<void> seedPhoneWallet(
   WidgetTester tester,
-  SecureKeyValueStore store, {
-  bool ton = true,
-}) async {
+  SecureKeyValueStore store,
+) async {
   await tester.runAsync(() async {
     final vault = PhoneSecureVault(store: store, pbkdf2Iterations: 1);
     await vault.importWallet(mnemonic: phoneTestPhrase, pin: phoneTestPin);
     vault.lock();
-    if (ton) {
-      await PhoneTonVault(vault: vault, store: store).enable(pin: phoneTestPin);
-    }
+    await PhoneTonVault(vault: vault, store: store).remember(
+      scheme: TonKeyScheme.native,
+      publicKey: hex.decode(phoneTonPublicKey),
+    );
   });
 }
 

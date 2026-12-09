@@ -67,7 +67,7 @@ void main() {
     // TON comes from the same phrase: its key, what was read for it, and a
     // dApp session of its W5 wallet must go with the phrase; another
     // wallet's session stays.
-    final ton = await controller.phoneTon.enable(pin: '1234');
+    final ton = (await controller.phoneTon.getAccount())!;
     final tonLeftovers = <String>[
       for (final network in TonNetwork.values) ...[
         'wallet.ton.snapshot.v1.${network.name}.${ton.onNetwork(network).rawAddress}',

@@ -322,12 +322,6 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     spacing: 12,
     runSpacing: 8,
     children: [
-      if (_wallet.phoneCanEnable)
-        FilledButton(
-          onPressed: () =>
-              _tonShowSheet(context, _TonEnableSheet(wallet: _wallet)),
-          child: Text(l10n.tonEnablePhone),
-        ),
       // A card's TON key comes with its wallet's phrase; keys already on a
       // card (another app's included) are taken from here.
       if (_wallet.cardAvailable)
@@ -705,71 +699,6 @@ class _TonSendSheetState extends State<_TonSendSheet> {
             onPressed: widget.wallet.cancelCardOperation,
             child: Text(l10n.busyCancelNfc),
           ),
-        ],
-      ],
-    );
-  }
-}
-
-/// Turns TON on for the phone wallet with its PIN or biometrics.
-class _TonEnableSheet extends StatefulWidget {
-  const _TonEnableSheet({required this.wallet});
-  final TonWalletController wallet;
-
-  @override
-  State<_TonEnableSheet> createState() => _TonEnableSheetState();
-}
-
-class _TonEnableSheetState extends State<_TonEnableSheet> {
-  bool _busy = false;
-  Object? _error;
-  final _pin = TextEditingController();
-
-  @override
-  void dispose() {
-    _pin.dispose();
-    super.dispose();
-  }
-
-  Future<void> _apply({String? pin}) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.wallet.enablePhone(pin: pin);
-      if (mounted) Navigator.of(context).pop();
-    } catch (failure) {
-      if (mounted) setState(() => _error = failure);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return _TonSheet(
-      title: l10n.tonEnablePhone,
-      busy: _busy,
-      children: [
-        Text(l10n.tonEnableBody),
-        if (_error case final Object failure)
-          _ErrorBanner(message: _tonError(l10n, failure)),
-        if (_busy)
-          const LinearProgressIndicator()
-        else ...[
-          _tonPinField(_pin, l10n.pinLabel),
-          FilledButton(
-            onPressed: () => _apply(pin: _pin.text),
-            child: Text(l10n.authConfirmAction),
-          ),
-          if (widget.wallet.biometricsEnabled)
-            OutlinedButton(
-              onPressed: _apply,
-              child: Text(l10n.unlockWithBiometrics),
-            ),
         ],
       ],
     );

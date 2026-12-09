@@ -77,9 +77,6 @@ class TonWalletController extends ChangeNotifier {
   /// The phone key's W5 wallet.
   TonWalletSelection? phone;
 
-  /// The phone holds a wallet whose phrase TON is not on for yet.
-  bool phoneCanEnable = false;
-
   /// Each card key's W5 wallet.
   List<TonWalletSelection> cards = const [];
   TonWalletSelection? selection;
@@ -130,7 +127,6 @@ class TonWalletController extends ChangeNotifier {
     try {
       final account = await _phone.getAccount();
       if (account != null) phone = TonWalletSelection.phone(account);
-      phoneCanEnable = account == null && await _phone.hasWallet();
     } catch (failure) {
       error = failure;
     }
@@ -185,17 +181,6 @@ class TonWalletController extends ChangeNotifier {
         _scanning.remove(job);
       }
     }
-  }
-
-  /// Turns TON on for the phone wallet: its key comes from the wallet's
-  /// phrase, opened with [pin] or, without one, biometrics.
-  Future<void> enablePhone({String? pin}) async {
-    final wallet = TonWalletSelection.phone(await _phone.enable(pin: pin));
-    if (_disposed) return;
-    phone = wallet;
-    phoneCanEnable = false;
-    select(wallet);
-    unawaited(_scanVersions());
   }
 
   void select(TonWalletSelection wallet) {
@@ -414,7 +399,7 @@ class TonWalletController extends ChangeNotifier {
   /// Whether the phone wallet's biometrics, switched in its settings, can
   /// open the phrase here.
   Future<void> _loadBiometrics() async {
-    if (phone == null && !phoneCanEnable) return;
+    if (phone == null) return;
     try {
       biometricsEnabled =
           await _phone.isBiometricUnlockAvailable() &&

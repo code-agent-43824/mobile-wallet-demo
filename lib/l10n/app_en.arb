@@ -910,8 +910,6 @@
   "errTonAirGapW5Only": "Tonkeeper AirGap works only with the W5 (v5R1) wallet. Send from older wallet versions in the app.",
   "tonNetwork": "TON Testnet",
   "tonPhone": "On this phone",
-  "tonEnablePhone": "Turn on TON",
-  "tonEnableBody": "The TON key comes from this wallet's recovery phrase: by TON's own scheme when the phrase allows it, otherwise at m/44'/607'/0'. Confirm once; only the public key is kept.",
   "tonCard": "Rutoken",
   "tonAdoptCard": "Connect TON keys from a card",
   "tonAdoptCardBody": "The app takes every Ed25519 key on the card — the one written with the wallet's phrase and those other apps made; each becomes a TON wallet of its own.",

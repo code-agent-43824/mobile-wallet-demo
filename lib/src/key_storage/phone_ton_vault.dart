@@ -7,7 +7,6 @@ import 'package:cryptography/cryptography.dart';
 
 import '../errors/app_error.dart';
 import '../phrase/phrase_keys.dart';
-import '../phrase/wallet_phrase.dart';
 import '../ton/ton_account.dart';
 import 'encrypted_mnemonic_vault.dart';
 import 'key_derivation.dart';
@@ -31,24 +30,9 @@ final class PhoneTonVault {
   final PhoneSecureVault _vault;
   final SecureKeyValueStore _store;
 
-  /// Whether the phone holds a wallet TON can be turned on for.
-  Future<bool> hasWallet() => _vault.hasWallet();
-
   /// The TON account, or null when the phone holds no wallet or TON is not
   /// on for the one it holds.
   Future<TonAccount?> getAccount() async => (await _read())?.account;
-
-  /// Derives the phrase's TON key by its default scheme
-  /// ([PhraseKeys.defaultTonScheme]) and keeps the public key.
-  Future<TonAccount> enable({String? pin}) async {
-    final summary = await _vault.getWalletSummary();
-    if (summary == null) throw const WalletNotInitializedFailure();
-    final (scheme, publicKey) = await _vault.withPhrase(
-      pin: pin,
-      use: _defaultKey,
-    );
-    return _write(summary, scheme, publicKey);
-  }
 
   /// Keeps the TON key of [scheme] the user chose when the wallet was saved:
   /// its [publicKey], computed from the phrase just stored. Signing checks it
@@ -152,25 +136,6 @@ final class PhoneTonVault {
 
   // Off the UI isolate ([runKeyDerivation]); static, so the closures sent
   // there hold nothing but their arguments.
-
-  static Future<(TonKeyScheme, Uint8List)> _defaultKey(UnlockedPhrase secret) {
-    final UnlockedPhrase(:phrase, :passphrase) = secret;
-    (TonKeyScheme, Uint8List) derive() {
-      final scheme = PhraseKeys.defaultTonScheme(WalletPhrase.analyze(phrase));
-      final seed = PhraseKeys.tonPrivateSeed(
-        phrase,
-        scheme,
-        passphrase: passphrase,
-      );
-      try {
-        return (scheme, PhraseKeys.tonPublicKey(seed));
-      } finally {
-        seed.fillRange(0, seed.length, 0);
-      }
-    }
-
-    return runKeyDerivation(derive);
-  }
 
   static Future<Uint8List> _privateSeed(
     UnlockedPhrase secret,
