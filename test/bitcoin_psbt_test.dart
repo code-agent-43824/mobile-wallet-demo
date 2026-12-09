@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:bip32/bip32.dart' as bip32;
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:blockchain_utils/blockchain_utils.dart'
+    show Bip32KeyIndex, BytesUtils, StringEncoding, StringUtils;
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
@@ -179,6 +181,85 @@ List<int> _replaceOnce(List<int> bytes, String from, String to) {
     for (var i = 0; i < changed.length; i += 2)
       int.parse(changed.substring(i, i + 2), radix: 16),
   ];
+}
+
+/// The BIP-32 derivation record of [owned] as Sparrow writes it: [master]
+/// fingerprint, the path's indexes and [publicKeyHex] (the address's own
+/// key unless given).
+({List<int> fingerprint, List<Bip32KeyIndex> indexes, List<int> publicKey})
+_record(BitcoinOwnedAddress owned, int master, {String? publicKeyHex}) => (
+  fingerprint: [
+    for (final shift in const [24, 16, 8, 0]) (master >> shift) & 0xff,
+  ],
+  indexes: [
+    for (final part in owned.path.split('/').skip(1))
+      part.endsWith("'")
+          ? Bip32KeyIndex.hardenIndex(
+              int.parse(part.substring(0, part.length - 1)),
+            )
+          : Bip32KeyIndex(int.parse(part)),
+  ],
+  publicKey: [
+    for (var i = 0; i < (publicKeyHex ?? owned.publicKeyHex).length; i += 2)
+      int.parse(
+        (publicKeyHex ?? owned.publicKeyHex).substring(i, i + 2),
+        radix: 16,
+      ),
+  ],
+);
+
+/// A watching wallet's PSBT: 60 000 sat of [spent] — an address the wallet
+/// has not read — 40 000 sat to [_theirs] and 19 000 sat of change to
+/// [change], each of the wallet's with the derivation record [input] and
+/// [output] (the address's own unless given).
+String _watcherPsbt(
+  BitcoinOwnedAddress spent,
+  BitcoinOwnedAddress change,
+  int master, {
+  String? inputKeyHex,
+}) {
+  final inputRecord = _record(spent, master, publicKeyHex: inputKeyHex);
+  final outputRecord = _record(change, master);
+  final builder = btc.PsbtBuilderV0.create();
+  builder.addInput(
+    btc.PsbtTransactionInput.witnessV0(
+      outIndex: 0,
+      txId: 'e' * 64,
+      sequence: btc.BitcoinOpCodeConst.replaceByFeeSequence,
+      amount: BigInt.from(60000),
+      scriptPubKey: spent.baseAddress.toScriptPubKey(),
+      bip32derivationPath: [
+        btc.PsbtInputBip32DerivationPath(
+          fingerprint: inputRecord.fingerprint,
+          indexes: inputRecord.indexes,
+          publicKey: inputRecord.publicKey,
+        ),
+      ],
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput(
+      amount: BigInt.from(40000),
+      address: btc.P2wpkhAddress.fromAddress(
+        address: _theirs,
+        network: btc.BitcoinNetwork.testnet4,
+      ),
+    ),
+  );
+  builder.addOutput(
+    btc.PsbtTransactionOutput.witnessV0(
+      amount: BigInt.from(19000),
+      address: change.baseAddress,
+      bip32derivationPath: [
+        btc.PsbtOutputBip32DerivationPath(
+          fingerprint: outputRecord.fingerprint,
+          indexes: outputRecord.indexes,
+          publicKey: outputRecord.publicKey,
+        ),
+      ],
+    ),
+  );
+  return StringUtils.decode(builder.toBytes(), encoding: StringEncoding.base64);
 }
 
 Matcher _failsWith(AppErrorCode code) =>
@@ -364,6 +445,104 @@ void main() {
       "m/84'/1'/0'/0/0",
       "m/44'/1'/0'/0/0",
     ]);
+  });
+
+  group('a watching wallet\'s PSBT', () {
+    final root = bip32.BIP32.fromSeed(bip39.mnemonicToSeed(_hdMnemonic));
+    final accounts = BitcoinAccountKey.allFromRoot(root);
+    final segwit = accounts.singleWhere(
+      (a) =>
+          a.chain == BitcoinChain.testnet4 && a.purpose == BitcoinPurpose.bip84,
+    );
+    final master = segwit.masterFingerprint;
+    // The wallet has read only its first addresses; Sparrow spends a later
+    // one and sends change further along the change branch.
+    final wallet = BitcoinWalletState(
+      chain: BitcoinChain.testnet4,
+      addresses: const [],
+      receive: segwit.owned(index: 0),
+      change: segwit.owned(change: true, index: 0),
+      activity: const [],
+      source: 'test',
+    );
+    final spent = segwit.owned(index: 7);
+    final change = segwit.owned(change: true, index: 3);
+
+    test('finds the wallet\'s input and change by their derivation', () async {
+      final psbt = _watcherPsbt(spent, change, master);
+      // Without the account keys the input is no one's.
+      expect(
+        () => BitcoinPsbt.read(psbt, wallet),
+        _failsWith(AppErrorCode.bitcoinPsbtNothingToSign),
+      );
+      final review = BitcoinPsbt.read(psbt, wallet, accounts: accounts);
+      expect(review.inputs.single.owner, spent);
+      expect(review.outputs.map((o) => (o.owner?.path, o.amount.toInt())), [
+        (null, 40000),
+        ("m/84'/1'/0'/1/3", 19000),
+      ]);
+      expect(review.fee, BigInt.from(1000));
+      expect(review.onlyOurs, isTrue);
+
+      // The phone signs it with the key at that path.
+      final phone = PhoneBitcoinAccess(
+        const WalletMaterial(
+          address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
+          mnemonic: _hdMnemonic,
+          privateKeyHex: '00',
+        ),
+      );
+      final sign = phone.inputSigner();
+      var verified = 0;
+      final signed = await BitcoinPsbt.sign(review, (
+        owner,
+        digest,
+        sighash,
+      ) async {
+        expect(owner, spent);
+        final signature = await sign(owner, digest, sighash);
+        // DER, then the sighash byte: valid for the address's own key.
+        final der = BytesUtils.fromHexString(signature);
+        expect(
+          btc.ECPublic.fromHex(spent.publicKeyHex).verifyDerSignature(
+            digest: digest,
+            signature: der.sublist(0, der.length - 1),
+          ),
+          isTrue,
+        );
+        verified++;
+        return signature;
+      });
+      expect(verified, 1);
+      expect(BitcoinPsbt.finalize(signed).rawHex, contains(spent.publicKeyHex));
+    });
+
+    test('ignores another wallet\'s fingerprint', () {
+      expect(
+        () => BitcoinPsbt.read(
+          _watcherPsbt(spent, change, master ^ 1),
+          wallet,
+          accounts: accounts,
+        ),
+        _failsWith(AppErrorCode.bitcoinPsbtNothingToSign),
+      );
+    });
+
+    test('refuses the wallet\'s path with another key', () {
+      expect(
+        () => BitcoinPsbt.read(
+          _watcherPsbt(
+            spent,
+            change,
+            master,
+            inputKeyHex: segwit.owned(index: 8).publicKeyHex,
+          ),
+          wallet,
+          accounts: accounts,
+        ),
+        _failsWith(AppErrorCode.bitcoinPsbtMalformed),
+      );
+    });
   });
 
   group('QR', () {

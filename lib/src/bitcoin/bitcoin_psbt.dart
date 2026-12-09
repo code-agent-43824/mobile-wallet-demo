@@ -154,7 +154,15 @@ abstract final class BitcoinPsbt {
   /// Reads [base64] for [wallet]. Throws a coded [TransactionFailure] when
   /// it is not a PSBT, spends nothing of [wallet], or asks for what the
   /// wallet does not sign.
-  static BitcoinPsbtReview read(String base64, BitcoinWalletState wallet) {
+  ///
+  /// An address [wallet] has not read is still the wallet's when the
+  /// PSBT's BIP-32 derivation records name it under one of [accounts], as
+  /// a watching wallet such as Sparrow writes them ([_derivedOwner]).
+  static BitcoinPsbtReview read(
+    String base64,
+    BitcoinWalletState wallet, {
+    List<BitcoinAccountKey> accounts = const [],
+  }) {
     final btc.PsbtBuilder builder;
     try {
       builder = btc.PsbtBuilder.fromBase64<btc.PsbtBuilder>(base64.trim());
@@ -163,19 +171,31 @@ abstract final class BitcoinPsbt {
         'detail': '$failure',
       });
     }
-    return _review(builder, wallet);
+    return _review(builder, wallet, [
+      for (final account in accounts)
+        if (account.chain == wallet.chain) account,
+    ]);
   }
 
   static BitcoinPsbtReview _review(
     btc.PsbtBuilder builder,
     BitcoinWalletState wallet,
+    List<BitcoinAccountKey> accounts,
   ) {
     final network = wallet.chain.network;
-    BitcoinOwnedAddress? ownerOf(btc.Script script) =>
-        switch (_address(script, network)) {
-          final String address => wallet.owner(address),
-          null => null,
-        };
+    BitcoinOwnedAddress? ownerOf(
+      btc.Script script,
+      List<_Derivation> records,
+      String where,
+    ) {
+      final address = _address(script, network);
+      if (address == null) return null;
+      // Checked even for a known address: a record naming the wallet's
+      // path with another key is refused either way.
+      final derived = _derivedOwner(records, accounts, address, where);
+      return wallet.owner(address) ?? derived;
+    }
+
     final List<btc.TxInput> txInputs;
     final List<btc.TxOutput> txOutputs;
     try {
@@ -195,7 +215,16 @@ abstract final class BitcoinPsbt {
       } on Object {
         // Says nothing of what it spends: someone else's input.
       }
-      final owner = data == null ? null : ownerOf(data.scriptPubKey);
+      final owner = data == null
+          ? null
+          : ownerOf(data.scriptPubKey, [
+              for (final record in data.bip32derivationPath ?? const [])
+                _Derivation.of(
+                  record.fingerprint,
+                  record.indexes,
+                  record.publicKey,
+                ),
+            ], 'input $index');
       BigInt? amount = data?.witnessUtxo?.amount;
       final previous = data?.nonWitnessUtxo?.transaction;
       if (previous != null) {
@@ -238,11 +267,15 @@ abstract final class BitcoinPsbt {
       );
     }
     final outputs = [
-      for (final output in txOutputs)
+      for (var index = 0; index < txOutputs.length; index++)
         BitcoinPsbtOutput(
-          amount: output.amount,
-          owner: ownerOf(output.scriptPubKey),
-          address: _address(output.scriptPubKey, network),
+          amount: txOutputs[index].amount,
+          owner: ownerOf(
+            txOutputs[index].scriptPubKey,
+            _outputRecords(builder, index),
+            'output $index',
+          ),
+          address: _address(txOutputs[index].scriptPubKey, network),
         ),
     ];
     return BitcoinPsbtReview._(
@@ -256,6 +289,62 @@ abstract final class BitcoinPsbt {
       ),
       builder: builder,
     );
+  }
+
+  static List<_Derivation> _outputRecords(btc.PsbtBuilder builder, int index) {
+    final List<btc.PsbtOutputBip32DerivationPath>? records;
+    try {
+      records = builder.psbtOutput(index).bip32derivationPath;
+    } on Object {
+      // Says nothing of where it goes: not change the wallet can name.
+      return const [];
+    }
+    return [
+      for (final record
+          in records ?? const <btc.PsbtOutputBip32DerivationPath>[])
+        _Derivation.of(record.fingerprint, record.indexes, record.publicKey),
+    ];
+  }
+
+  static const _hardened = 0x80000000;
+
+  /// The wallet's address that BIP-32 derivation records
+  /// (`PSBT_IN_BIP32_DERIVATION`, `PSBT_OUT_BIP32_DERIVATION`) name for
+  /// [address]: the master fingerprint of one of [accounts], its path, then
+  /// `change/index`. The key is derived from the account key, never taken
+  /// from the record, and the address must be the one it makes. A record
+  /// that names the wallet's path with another key is refused: whoever
+  /// wrote it is wrong about the wallet.
+  static BitcoinOwnedAddress? _derivedOwner(
+    List<_Derivation> records,
+    List<BitcoinAccountKey> accounts,
+    String address,
+    String where,
+  ) {
+    BitcoinOwnedAddress? found;
+    for (final record in records) {
+      final path = record.path;
+      if (path.length != 5) continue;
+      for (final account in accounts) {
+        if (account.masterFingerprint != record.fingerprint ||
+            path[0] != _hardened + account.purpose.number ||
+            path[1] != _hardened + account.chain.coinType ||
+            path[2] != _hardened ||
+            path[3] > 1 ||
+            path[4] >= _hardened) {
+          continue;
+        }
+        final owned = account.owned(change: path[3] == 1, index: path[4]);
+        if (owned.publicKeyHex != record.publicKeyHex) {
+          throw TransactionFailure.coded(AppErrorCode.bitcoinPsbtMalformed, {
+            'detail':
+                '$where: BIP-32 derivation ${owned.path} names another key',
+          });
+        }
+        if (owned.address == address) found ??= owned;
+      }
+    }
+    return found;
   }
 
   static String? _address(btc.Script script, btc.BitcoinNetwork network) {
@@ -350,4 +439,20 @@ class _DigestSigner
       signerPublicKey: signerPublicKey,
     );
   }
+}
+
+/// A BIP-32 derivation record of a PSBT input or output: the master
+/// fingerprint (big-endian), the path's indexes and the key.
+final class _Derivation {
+  _Derivation.of(
+    List<int> fingerprint,
+    List<Bip32KeyIndex> indexes,
+    List<int> publicKey,
+  ) : fingerprint = IntUtils.fromBytes(fingerprint),
+      path = [for (final index in indexes) index.index],
+      publicKeyHex = BytesUtils.toHexString(publicKey);
+
+  final int fingerprint;
+  final List<int> path;
+  final String publicKeyHex;
 }

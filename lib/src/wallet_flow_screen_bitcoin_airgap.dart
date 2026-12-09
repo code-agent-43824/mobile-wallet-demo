@@ -61,7 +61,11 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
       final raw = await load();
       if (!mounted || raw == null || raw.trim().isEmpty) return;
       final qr = BitcoinPsbtUr.decode(raw);
-      final review = BitcoinPsbt.read(qr.base64, _wallet);
+      final review = BitcoinPsbt.read(
+        qr.base64,
+        _wallet,
+        accounts: widget.keys?.accounts ?? const [],
+      );
       setState(() {
         _review = review;
         _urType = qr.urType;

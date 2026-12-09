@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart'
-    show StringUtils, StringEncoding;
+    show Bip32KeyIndex, BytesUtils, StringUtils, StringEncoding;
 
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
@@ -61,10 +61,25 @@ Future<void> _confirmWithPin(WidgetTester tester, String result) async {
 
 /// An unsigned PSBT, as a coordinator would build it, spending one 50 000
 /// sat coin of the wallet's address [owned]: 30 000 sat away, 19 800 sat
-/// back, 200 sat fee, replaceable (BIP125).
-String _coordinatorPsbt(BitcoinOwnedAddress owned) {
+/// back, 200 sat fee, replaceable (BIP125). With [master] the input
+/// carries its BIP-32 derivation record, as a watching wallet writes it.
+String _coordinatorPsbt(BitcoinOwnedAddress owned, {int? master}) {
   final builder = btc.PsbtBuilderV0.create();
   final ours = owned.baseAddress;
+  final fingerprint = master == null
+      ? null
+      : [
+          for (final shift in const [24, 16, 8, 0]) (master >> shift) & 0xff,
+        ];
+  final indexes = [
+    for (final part in owned.path.split('/').skip(1))
+      part.endsWith("'")
+          ? Bip32KeyIndex.hardenIndex(
+              int.parse(part.substring(0, part.length - 1)),
+            )
+          : Bip32KeyIndex(int.parse(part)),
+  ];
+  final publicKey = BytesUtils.fromHexString(owned.publicKeyHex);
   builder.addInput(
     btc.PsbtTransactionInput.witnessV0(
       outIndex: 0,
@@ -72,6 +87,15 @@ String _coordinatorPsbt(BitcoinOwnedAddress owned) {
       sequence: btc.BitcoinOpCodeConst.replaceByFeeSequence,
       amount: BigInt.from(50000),
       scriptPubKey: ours.toScriptPubKey(),
+      bip32derivationPath: fingerprint == null
+          ? null
+          : [
+              btc.PsbtInputBip32DerivationPath(
+                fingerprint: fingerprint,
+                indexes: indexes,
+                publicKey: publicKey,
+              ),
+            ],
     ),
   );
   builder.addOutput(
@@ -84,7 +108,19 @@ String _coordinatorPsbt(BitcoinOwnedAddress owned) {
     ),
   );
   builder.addOutput(
-    btc.PsbtTransactionOutput(amount: BigInt.from(19800), address: ours),
+    btc.PsbtTransactionOutput.witnessV0(
+      amount: BigInt.from(19800),
+      address: ours,
+      bip32derivationPath: fingerprint == null
+          ? null
+          : [
+              btc.PsbtOutputBip32DerivationPath(
+                fingerprint: fingerprint,
+                indexes: indexes,
+                publicKey: publicKey,
+              ),
+            ],
+    ),
   );
   return StringUtils.decode(builder.toBytes(), encoding: StringEncoding.base64);
 }
@@ -264,7 +300,12 @@ void main() {
         ),
       );
       await _tap(tester, find.text('Данные для координатора'));
-      final psbt = _coordinatorPsbt(segwit.owned(index: 0));
+      // Sparrow's PSBT for an address the wallet has not read yet: its
+      // derivation record names it.
+      final psbt = _coordinatorPsbt(
+        segwit.owned(index: 9),
+        master: segwit.masterFingerprint,
+      );
       await tester.enterText(find.byType(TextField).last, psbt);
       await _tap(tester, find.text('Проверить перевод'));
       expect(find.text('С ваших адресов: 0.0005 tBTC'), findsOneWidget);
