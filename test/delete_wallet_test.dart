@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/blockchain/snapshot_cache.dart';
@@ -15,6 +16,8 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
+
+import 'fixtures/bitcoin_explorer_fake.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
   @override
@@ -59,8 +62,7 @@ void main() {
     // Bitcoin keys come from the same phrase and must go with it.
     await BitcoinKeyStore(store: store).remember(
       walletAddress: address,
-      publicKeyHex:
-          '0237b0bb7a8288d38ed49a524b5dc98cff3eb5ca824c9f9dc0dfdb3d9cd600f299',
+      keys: BitcoinWalletKeys(accounts: bitcoinTestAccounts),
     );
     final cache = SnapshotCache(store);
     for (final network in EvmNetwork.values) {

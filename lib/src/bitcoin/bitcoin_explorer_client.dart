@@ -118,9 +118,6 @@ class BitcoinExplorerClient {
   final bool _ownsClient;
   final Duration timeout;
 
-  Future<BitcoinAddressState> addressState(BitcoinAccount account) =>
-      addressStateAt(account.chain, account.address);
-
   /// Balance, coins and the latest history of one address.
   Future<BitcoinAddressState> addressStateAt(
     BitcoinChain chain,
@@ -197,13 +194,8 @@ class BitcoinExplorerClient {
     });
   }
 
-  /// Older history than [afterTxid], the last one shown: the explorer pages
-  /// confirmed transactions 25 at a time.
-  Future<List<BitcoinActivity>> moreActivity(
-    BitcoinAccount account,
-    String afterTxid,
-  ) => moreActivityAt(account.chain, account.address, afterTxid);
-
+  /// Older history of [address] than [afterTxid], the last one shown: the
+  /// explorer pages confirmed transactions 25 at a time.
   Future<List<BitcoinActivity>> moreActivityAt(
     BitcoinChain chain,
     String address,

@@ -5,13 +5,9 @@ import '../transactions/transaction_service.dart';
 import 'bitcoin_hd.dart';
 import 'bitcoin_network.dart';
 
-/// Signs one digest and returns the DER signature with the sighash byte,
-/// hex.
-typedef BitcoinDigestSigner =
-    Future<String> Function(List<int> digest, int sighash);
-
-/// Signs one input's digest with the key of the address that owns it: the
-/// phone derives that key from the phrase, a card signs on its path.
+/// Signs one input's digest with the key of the address that owns it — the
+/// phone derives that key from the phrase, a card signs on its path — and
+/// returns the DER signature with the sighash byte, hex.
 typedef BitcoinInputSigner =
     Future<String> Function(
       BitcoinOwnedAddress owner,

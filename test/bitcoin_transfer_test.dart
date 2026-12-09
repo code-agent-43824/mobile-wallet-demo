@@ -8,7 +8,6 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
-import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
 const _mnemonic =
@@ -28,10 +27,22 @@ final String _privateKey = hex.encode(
       .privateKey!,
 );
 
-final _account = BitcoinAccount(
+final _owned = BitcoinOwnedAddress(
   chain: BitcoinChain.testnet4,
   publicKeyHex: btc.ECPrivate.fromHex(_privateKey).getPublic().toHex(),
+  path: "m/84'/1'/0'/0/0",
 );
+
+List<BitcoinCoin> _coins(List<BitcoinUtxo> utxos) => [
+  for (final utxo in utxos) BitcoinCoin(utxo, _owned),
+];
+
+/// Signs with one private key, hex.
+BitcoinInputSigner _keySigner(String privateKeyHex) {
+  final key = btc.ECPrivate.fromHex(privateKeyHex);
+  return (owner, digest, sighash) async =>
+      key.signECDSA(digest, sighash: sighash);
+}
 
 BitcoinUtxo _coin(String fill, int sats, {bool confirmed = true}) =>
     BitcoinUtxo(
@@ -42,11 +53,7 @@ BitcoinUtxo _coin(String fill, int sats, {bool confirmed = true}) =>
     );
 
 /// Every input is the one test key's.
-Future<String> _signer(
-  BitcoinOwnedAddress owner,
-  List<int> digest,
-  int sighash,
-) => privateKeySigner(_privateKey)(digest, sighash);
+final BitcoinInputSigner _signer = _keySigner(_privateKey);
 
 Matcher _fails(AppErrorCode code) =>
     throwsA(isA<TransactionFailure>().having((f) => f.errorCode, 'code', code));
@@ -54,12 +61,12 @@ Matcher _fails(AppErrorCode code) =>
 void main() {
   test('signs a P2WPKH send that an independent library verifies', () async {
     final plan = BitcoinTransferBuilder.plan(
-      chain: _account.chain,
-      changeAddress: _account.owned,
+      chain: BitcoinChain.testnet4,
+      changeAddress: _owned,
       recipient: _recipient,
       amount: BigInt.from(40000),
       feeRate: 2,
-      coins: _account.coins([_coin('a', 100000)]),
+      coins: _coins([_coin('a', 100000)]),
     );
     expect(plan.fee, BigInt.from(282));
     expect(plan.change, BigInt.from(59718));
@@ -88,12 +95,12 @@ void main() {
 
   test('change below the dust limit goes to the fee', () {
     final plan = BitcoinTransferBuilder.plan(
-      chain: _account.chain,
-      changeAddress: _account.owned,
+      chain: BitcoinChain.testnet4,
+      changeAddress: _owned,
       recipient: _recipient,
       amount: BigInt.from(40000),
       feeRate: 2,
-      coins: _account.coins([_coin('a', 40300)]),
+      coins: _coins([_coin('a', 40300)]),
     );
     expect(plan.change, BigInt.zero);
     expect(plan.fee, BigInt.from(300));
@@ -101,12 +108,12 @@ void main() {
 
   test('spends confirmed coins only, largest first', () {
     final plan = BitcoinTransferBuilder.plan(
-      chain: _account.chain,
-      changeAddress: _account.owned,
+      chain: BitcoinChain.testnet4,
+      changeAddress: _owned,
       recipient: _recipient,
       amount: BigInt.from(50000),
       feeRate: 1,
-      coins: _account.coins([
+      coins: _coins([
         _coin('b', 30000),
         _coin('c', 90000, confirmed: false),
         _coin('d', 60000),
@@ -121,12 +128,12 @@ void main() {
       int amount = 40000,
       List<BitcoinUtxo>? utxos,
     }) => BitcoinTransferBuilder.plan(
-      chain: _account.chain,
-      changeAddress: _account.owned,
+      chain: BitcoinChain.testnet4,
+      changeAddress: _owned,
       recipient: recipient,
       amount: BigInt.from(amount),
       feeRate: 2,
-      coins: _account.coins(utxos ?? [_coin('a', 100000)]),
+      coins: _coins(utxos ?? [_coin('a', 100000)]),
     );
     // A Mainnet address on testnet4, and no address at all.
     expect(
@@ -150,12 +157,12 @@ void main() {
 
   test('sends everything confirmed, less the fee, with no change', () {
     final plan = BitcoinTransferBuilder.plan(
-      chain: _account.chain,
-      changeAddress: _account.owned,
+      chain: BitcoinChain.testnet4,
+      changeAddress: _owned,
       recipient: _recipient,
       amount: BigInt.zero,
       feeRate: 2,
-      coins: _account.coins([
+      coins: _coins([
         _coin('a', 100000),
         _coin('b', 50000),
         _coin('c', 9, confirmed: false),
@@ -171,12 +178,12 @@ void main() {
     'a replacement keeps coins and amount and pays more from change',
     () async {
       final sent = BitcoinTransferBuilder.plan(
-        chain: _account.chain,
-        changeAddress: _account.owned,
+        chain: BitcoinChain.testnet4,
+        changeAddress: _owned,
         recipient: _recipient,
         amount: BigInt.from(40000),
         feeRate: 2,
-        coins: _account.coins([_coin('a', 100000)]),
+        coins: _coins([_coin('a', 100000)]),
       );
       final bumped = BitcoinTransferBuilder.bump(sent, 5);
       expect(bumped.inputs, sent.inputs);
@@ -239,7 +246,7 @@ void main() {
       ) {
         signedPaths.add(owner.path);
         final key = root.derivePath(owner.path).privateKey!;
-        return privateKeySigner(hex.encode(key))(digest, sighash);
+        return _keySigner(hex.encode(key))(owner, digest, sighash);
       });
       expect(
         signedPaths,
@@ -275,7 +282,7 @@ void main() {
       _coin(fill, 1000),
       BitcoinOwnedAddress(
         chain: BitcoinChain.testnet4,
-        publicKeyHex: _account.publicKeyHex,
+        publicKeyHex: _owned.publicKeyHex,
         path: "m/44'/1'/0'/0/0",
         legacy: true,
       ),

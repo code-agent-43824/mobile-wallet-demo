@@ -56,7 +56,9 @@ import 'bitcoin/bitcoin_local_data.dart';
 import 'bitcoin/bitcoin_network.dart';
 import 'bitcoin/bitcoin_psbt.dart';
 import 'bitcoin/bitcoin_psbt_ur.dart';
+import 'bitcoin/bitcoin_hd.dart';
 import 'bitcoin/bitcoin_transfer.dart';
+import 'bitcoin/bitcoin_wallet_reader.dart';
 import 'ton/ton_connect_service.dart';
 import 'ton/ton_network.dart';
 import 'ton/ton_network_preference.dart';
@@ -123,6 +125,7 @@ class WalletFlowScreen extends StatefulWidget {
     this.rutokenNativeAdapter,
     this.tonClient,
     this.bitcoinClient,
+    this.bitcoinReader,
     super.key,
   });
 
@@ -139,6 +142,9 @@ class WalletFlowScreen extends StatefulWidget {
   final RutokenNativeAdapter? rutokenNativeAdapter;
   final TonCenterClient? tonClient;
   final BitcoinExplorerClient? bitcoinClient;
+
+  /// Reads the Bitcoin wallet; tests pass one without pauses.
+  final BitcoinWalletReader? bitcoinReader;
 
   @override
   State<WalletFlowScreen> createState() => _WalletFlowScreenState();
@@ -174,6 +180,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             controller: _controller,
             store: widget.store,
             client: widget.bitcoinClient,
+            reader: widget.bitcoinReader,
             scanner: widget.qrScanner,
             walletConnect: relay is BitcoinWalletConnectService ? relay : null,
             showWalletConnect: showWalletConnect,

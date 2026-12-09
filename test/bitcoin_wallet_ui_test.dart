@@ -7,18 +7,19 @@ import 'package:blockchain_utils/blockchain_utils.dart'
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
-import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+
+import 'fixtures/bitcoin_explorer_fake.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
   @override
@@ -35,55 +36,6 @@ class _FakeBlockchainProvider implements BlockchainProvider {
     fetchedAtUtc: DateTime.utc(2026, 12, 8),
     tokenBalances: const <TokenBalanceSnapshot>[],
     recentTransactions: const <RecentTransactionSnapshot>[],
-  );
-}
-
-/// An explorer that holds one confirmed 100 000 sat coin for any address
-/// and accepts any transaction.
-class _Explorer {
-  final broadcasts = <String>[];
-  final txid = 'c' * 64;
-  bool down = false;
-
-  BitcoinExplorerClient client() => BitcoinExplorerClient(
-    client: MockClient((request) async {
-      if (down) return http.Response('down', 503);
-      final path = request.url.path;
-      if (request.method == 'POST' && path.endsWith('/tx')) {
-        broadcasts.add(request.body);
-        return http.Response(txid, 200);
-      }
-      if (path.endsWith('/utxo')) {
-        return http.Response(
-          jsonEncode([
-            {
-              'txid': 'a' * 64,
-              'vout': 0,
-              'value': 100000,
-              'status': {'confirmed': true},
-            },
-          ]),
-          200,
-        );
-      }
-      if (path.endsWith('/txs')) return http.Response('[]', 200);
-      if (path.endsWith('/fee-estimates')) {
-        return http.Response('{"3": 2.0}', 200);
-      }
-      if (path.endsWith('/status')) {
-        return http.Response('{"confirmed": false}', 200);
-      }
-      if (path.contains('/address/')) {
-        return http.Response(
-          jsonEncode({
-            'chain_stats': {'funded_txo_sum': 100000, 'spent_txo_sum': 0},
-            'mempool_stats': {'funded_txo_sum': 0, 'spent_txo_sum': 0},
-          }),
-          200,
-        );
-      }
-      return http.Response('not found', 404);
-    }),
   );
 }
 
@@ -106,11 +58,11 @@ Future<void> _confirmWithPin(WidgetTester tester, String result) async {
 }
 
 /// An unsigned PSBT, as a coordinator would build it, spending one 50 000
-/// sat coin of [account]: 30 000 sat away, 19 800 sat back, 200 sat fee,
-/// replaceable (BIP125).
-String _coordinatorPsbt(BitcoinAccount account) {
+/// sat coin of the wallet's address [owned]: 30 000 sat away, 19 800 sat
+/// back, 200 sat fee, replaceable (BIP125).
+String _coordinatorPsbt(BitcoinOwnedAddress owned) {
   final builder = btc.PsbtBuilderV0.create();
-  final ours = account.segwitAddress;
+  final ours = owned.baseAddress;
   builder.addInput(
     btc.PsbtTransactionInput.witnessV0(
       outIndex: 0,
@@ -145,23 +97,27 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(430, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final store = InMemorySecureKeyValueStore();
-      final explorer = _Explorer();
+      final segwit = bitcoinTestAccount(BitcoinPurpose.bip84);
+      final legacy = bitcoinTestAccount(BitcoinPurpose.bip44);
+      final explorer = FakeBitcoinExplorer()
+        ..coins[segwit.address(index: 0)] = [
+          (txid: 'a' * 64, vout: 0, value: 100000),
+        ]
+        ..coins[legacy.address(index: 0)] = [
+          (txid: 'b' * 64, vout: 1, value: 50000),
+        ];
+      final client = explorer.client();
       await tester.pumpWidget(
         MobileWalletDemoApp(
           locale: const Locale('ru'),
           store: store,
           blockchainProvider: _FakeBlockchainProvider(),
-          bitcoinClient: explorer.client(),
+          bitcoinClient: client,
+          bitcoinReader: FakeBitcoinExplorer.reader(client),
         ),
       );
       await tester.pumpAndSettle();
-      await _tap(tester, find.text('Создать кошелёк'));
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), '1234');
-      await tester.enterText(fields.at(1), '1234');
-      await _tap(tester, find.text('Создать кошелёк'));
-      await _tap(tester, find.text('Я сохранил seed-фразу'));
-      await _tap(tester, find.text('Пока без биометрии'));
+      await importBitcoinTestWallet(tester);
 
       // Bitcoin sits next to TON in the network picker.
       await _tap(tester, find.text('Ethereum Mainnet'));
@@ -170,16 +126,22 @@ void main() {
 
       await _tap(tester, find.text('Включить Bitcoin'));
       await _confirmWithPin(tester, 'Bitcoin включён.');
-      expect(await store.read(BitcoinKeyStore.storageKey), isNotNull);
+      final stored = await store.read(BitcoinKeyStore.storageKey);
+      expect(stored, isNotNull);
+      // Public keys only: the account keys, BIP-44 marked as used.
+      expect(stored, contains(hex.encode(segwit.publicKey)));
       expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is SelectableText &&
-              (widget.data?.startsWith('tb1q') ?? false),
+        jsonDecode(stored!),
+        isA<Map<String, dynamic>>().having(
+          (all) => (all.values.single as Map)['legacyUsed'],
+          'legacyUsed',
+          {'testnet4': true},
         ),
-        findsOneWidget,
       );
-      expect(find.text('0.001'), findsOneWidget);
+      // The balance is the sum over both accounts; coins arrive at the first
+      // unused BIP-84 address.
+      expect(find.text(segwit.address(index: 1)), findsOneWidget);
+      expect(find.text('0.0015'), findsOneWidget);
 
       await _tap(tester, find.text('Отправить'));
       await tester.enterText(
@@ -188,6 +150,7 @@ void main() {
       );
       await tester.enterText(find.byType(TextField).at(1), '0.0004');
       await _tap(tester, find.text('Проверить перевод'));
+      // The larger coin alone pays: one P2WPKH input, as before.
       expect(
         find.text('Комиссия: 0.00000282 tBTC (2.0 сат/vB)'),
         findsOneWidget,
@@ -199,6 +162,15 @@ void main() {
       await _confirmWithPin(tester, 'Перевод отправлен.');
       expect(explorer.broadcasts, hasLength(1));
       expect(explorer.broadcasts.single, startsWith('02000000000101'));
+      // Change goes to the first BIP-84 change address.
+      final changeScript = hex.encode(
+        segwit
+            .owned(change: true, index: 0)
+            .baseAddress
+            .toScriptPubKey()
+            .toBytes(),
+      );
+      expect(explorer.broadcasts.single, contains(changeScript));
       expect(
         find.text('Последний перевод ждёт подтверждения.'),
         findsOneWidget,
@@ -219,20 +191,21 @@ void main() {
       explorer.down = true;
       await _tap(tester, find.byTooltip('Повторить'));
       expect(find.byIcon(Icons.cloud_off), findsOneWidget);
-      expect(find.text('0.001'), findsOneWidget);
+      expect(find.text('0.0015'), findsOneWidget);
 
-      // Mainnet: the same key's bc1q address, real-money warning, BTC, and
-      // the choice is remembered.
+      // Mainnet: the Mainnet accounts' bc1q address, real-money warning,
+      // BTC, and the choice is remembered.
       explorer.down = false;
       await _tap(tester, find.text('Bitcoin testnet4'));
       await _tap(tester, find.text('Bitcoin Mainnet'));
       expect(await store.read(BitcoinChainPreference.storageKey), 'mainnet');
       expect(find.textContaining('Mainnet — настоящие биткоины'), findsOne);
       expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is SelectableText &&
-              (widget.data?.startsWith('bc1q') ?? false),
+        find.text(
+          bitcoinTestAccount(
+            BitcoinPurpose.bip84,
+            BitcoinChain.mainnet,
+          ).address(index: 0),
         ),
         findsOneWidget,
       );
@@ -243,24 +216,17 @@ void main() {
         reason: 'the testnet4 send stays with testnet4',
       );
 
-      // AirGap: a coordinator's PSBT for this address, reviewed, signed on
-      // the shared sheet, answered by QR and — every input being the
-      // wallet's — broadcast.
+      // AirGap: a coordinator's PSBT for one of the wallet's addresses,
+      // reviewed, signed on the shared sheet, answered by QR and — every
+      // input being the wallet's — broadcast.
       await _tap(tester, find.text('Bitcoin Mainnet'));
       await _tap(tester, find.text('Bitcoin testnet4'));
-      final keys =
-          jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
-              as Map<String, dynamic>;
-      final account = BitcoinAccount(
-        chain: BitcoinChain.testnet4,
-        publicKeyHex: keys.values.single as String,
-      );
       await _tap(tester, find.text('AirGap: подпись PSBT'));
       expect(find.text('Данные для координатора'), findsOneWidget);
-      final psbt = _coordinatorPsbt(account);
+      final psbt = _coordinatorPsbt(segwit.owned(index: 0));
       await tester.enterText(find.byType(TextField).last, psbt);
       await _tap(tester, find.text('Проверить перевод'));
-      expect(find.text('С вашего адреса: 0.0005 tBTC'), findsOneWidget);
+      expect(find.text('С ваших адресов: 0.0005 tBTC'), findsOneWidget);
       expect(find.text('Комиссия: 0.000002 tBTC'), findsOneWidget);
       expect(find.text('0.000198 tBTC · сдача на ваш адрес'), findsOneWidget);
       await _tap(tester, find.text('Подписать'));
@@ -278,7 +244,7 @@ void main() {
       final waiting =
           jsonDecode(
                 (await store.read(
-                  'wallet.bitcoin.pending.v1.testnet4.${account.address}',
+                  'wallet.bitcoin.pending.v2.${hex.encode(segwit.publicKey)}',
                 ))!,
               )
               as Map<String, dynamic>;

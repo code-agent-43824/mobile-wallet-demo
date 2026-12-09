@@ -8,11 +8,6 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
-final _account = BitcoinAccount(
-  chain: BitcoinChain.testnet4,
-  publicKeyHex:
-      '02e7ab2537b5d49e970309aae06e9e49f36ce1c9febbd44ec8e0d1cca0b4f9c319',
-);
 const _me = 'tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl';
 const _other = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
 final _txIn = 'a' * 64;
@@ -75,9 +70,8 @@ void main() {
     final client = BitcoinExplorerClient(
       client: MockClient((request) async => _esplora(request)),
     );
-    final state = await client.addressState(_account);
+    final state = await client.addressStateAt(BitcoinChain.testnet4, _me);
 
-    expect(_account.address, _me);
     expect(state.confirmed, BigInt.from(150000));
     expect(state.pending, BigInt.from(-41000));
     expect(state.utxos.single.value, BigInt.from(109000));
@@ -102,7 +96,7 @@ void main() {
         return _esplora(request);
       }),
     );
-    final state = await client.addressState(_account);
+    final state = await client.addressStateAt(BitcoinChain.testnet4, _me);
     expect(state.source, 'blockstream.info');
     expect(hosts, contains('blockstream.info'));
   });
@@ -112,7 +106,7 @@ void main() {
       client: MockClient((request) async => http.Response('down', 503)),
     );
     await expectLater(
-      client.addressState(_account),
+      client.addressStateAt(BitcoinChain.testnet4, _me),
       throwsA(
         isA<TransactionFailure>().having(
           (failure) => failure.errorCode,

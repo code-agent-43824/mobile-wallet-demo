@@ -1,10 +1,11 @@
 part of 'wallet_flow_screen.dart';
 
-/// Bitcoin on testnet4 and Mainnet (docs/PLAN.md). Bitcoin uses the active
-/// wallet's Ethereum key — the phone's or a card's (owner decisions,
-/// docs/JOURNAL.md 2026-12-08). Its public key is learnt once, through the
-/// same confirmation sheet as every private-key operation, and every send
-/// asks again. The network is chosen on the page and remembered.
+/// Bitcoin on testnet4 and Mainnet (docs/PLAN.md): an HD wallet from the
+/// phrase — BIP-84, and BIP-44 when it has history (owner decisions,
+/// docs/JOURNAL.md 2026-12-09) — on the phone or a card. The account keys
+/// are learnt once, through the same confirmation sheet as every
+/// private-key operation, and every send asks again. The network is chosen
+/// on the page and remembered.
 class _BitcoinWalletPage extends StatefulWidget {
   const _BitcoinWalletPage({
     required this.controller,
@@ -12,6 +13,7 @@ class _BitcoinWalletPage extends StatefulWidget {
     required this.client,
     required this.scanner,
     required this.walletConnect,
+    this.reader,
     this.showWalletConnect = false,
     this.chain,
   });
@@ -19,6 +21,7 @@ class _BitcoinWalletPage extends StatefulWidget {
   final WalletFlowController controller;
   final SecureKeyValueStore store;
   final BitcoinExplorerClient? client;
+  final BitcoinWalletReader? reader;
   final QrScanner scanner;
 
   /// WalletConnect `bip122`; null where the app has no relay (desktop, or
@@ -41,26 +44,34 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
 
   late final BitcoinExplorerClient _client =
       widget.client ?? BitcoinExplorerClient();
-  late final BitcoinKeyStore _keys = BitcoinKeyStore(store: widget.store);
+  late final BitcoinWalletReader _reader =
+      widget.reader ?? BitcoinWalletReader(_client);
+  late final BitcoinKeyStore _keyStore = BitcoinKeyStore(store: widget.store);
   late final BitcoinLocalData _local = BitcoinLocalData(widget.store);
   late final BitcoinChainPreference _preference = BitcoinChainPreference(
     widget.store,
   );
 
   BitcoinChain _chain = BitcoinChainPreference.defaultChain;
-  Map<BitcoinChain, BitcoinAccount>? _accounts;
-  BitcoinAccount? _account;
-  BitcoinAddressState? _state;
-  List<BitcoinActivity> _older = const [];
-  bool _historyEnded = false;
+  String? _walletAddress;
+  BitcoinWalletKeys? _keys;
+  BitcoinWalletState? _state;
   Object? _error;
   bool _loading = true;
-  bool _refreshing = false;
+
+  /// What [_show] last showed: a read started for an earlier network or
+  /// wallet lands nowhere.
+  int _generation = 0;
+  int? _refreshingGeneration;
+  Future<BitcoinWalletState>? _reading;
+  bool _loadingOlder = false;
   BitcoinPendingSend? _pending;
   bool _lastConfirmed = false;
   Timer? _poll;
 
   WalletFlowController get _controller => widget.controller;
+
+  bool get _refreshing => _refreshingGeneration == _generation;
 
   @override
   void initState() {
@@ -80,22 +91,22 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         ? _controller.summary?.address
         : null;
     final chain = widget.chain ?? await _preference.read();
-    final accounts = wallet == null
+    final keys = wallet == null
         ? null
-        : await _keys.read(walletAddress: wallet);
+        : await _keyStore.read(walletAddress: wallet);
     if (!mounted) return;
     _chain = chain;
-    _accounts = accounts;
-    final account = accounts?[chain];
+    _walletAddress = wallet;
+    _keys = keys;
     final walletConnect = widget.walletConnect;
     if (widget.showWalletConnect &&
-        account != null &&
+        keys != null &&
         walletConnect != null &&
         walletConnect.isAvailable) {
       // The page loads underneath; back from there lands on it.
-      unawaited(_openConnections(account, walletConnect));
+      unawaited(_openConnections(keys, walletConnect));
     }
-    await _show(account);
+    await _show();
   }
 
   /// Proposals and this network's requests waiting for the user.
@@ -105,23 +116,25 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
           .where((request) => request.chainId == _chain.caipId)
           .length;
 
-  /// Shows [account] — the wallet's address on [_chain] — from a clean slate.
-  Future<void> _show(BitcoinAccount? account) async {
+  /// Shows the wallet on [_chain] from a clean slate: the last read while
+  /// a new one runs.
+  Future<void> _show() async {
     _poll?.cancel();
-    final pending = account == null ? null : await _local.pending(account);
-    if (!mounted) return;
+    final generation = ++_generation;
+    final keys = _keys;
+    final id = keys?.id(_chain);
+    final pending = id == null ? null : await _local.pending(id);
+    final cached = id == null ? null : await _local.cachedState(id);
+    if (!mounted || generation != _generation) return;
     setState(() {
-      _account = account;
-      _state = null;
-      _older = const [];
-      _historyEnded = false;
+      _state = cached;
       _error = null;
       _pending = pending;
       _lastConfirmed = false;
       _loading = false;
     });
     if (pending != null) _startTracking();
-    if (account != null) await _refresh();
+    if (keys != null) await _refresh();
   }
 
   Future<void> _selectChain(BitcoinChain chain) async {
@@ -134,58 +147,76 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       if (mounted) setState(() => _error = failure);
     }
     if (!mounted || _chain != chain) return;
-    await _show(_accounts?[chain]);
+    await _show();
   }
 
   Future<void> _refresh() async {
-    final account = _account;
-    if (account == null || _refreshing) return;
+    final keys = _keys;
+    final wallet = _walletAddress;
+    final chain = _chain;
+    final generation = _generation;
+    if (keys == null || wallet == null || _refreshing) return;
     setState(() {
-      _refreshing = true;
+      _refreshingGeneration = generation;
       _error = null;
     });
+    final reading = _reading = _reader.read(keys.toRead(chain));
     try {
-      final state = await _client.addressState(account);
-      await _local.saveState(account, state);
-      // The user may have switched networks meanwhile.
-      if (mounted && identical(_account, account)) {
-        setState(() {
-          _state = state;
-          _older = const [];
-          _historyEnded = false;
-        });
+      final state = await reading;
+      // BIP-44 is read until a first read finds it unused.
+      final checked = keys.withLegacyUsed(
+        chain,
+        state.addresses.any((address) => address.owned.legacy),
+      );
+      if (!identical(checked, keys)) {
+        await _keyStore.remember(walletAddress: wallet, keys: checked);
+        if (identical(_keys, keys)) _keys = checked;
+      }
+      await _local.saveState(keys.id(chain), state);
+      if (mounted && generation == _generation) {
+        setState(() => _state = state);
       }
     } on Object catch (failure) {
-      final cached = await _local.cachedState(account);
-      if (mounted && identical(_account, account)) {
+      final cached = await _local.cachedState(keys.id(chain));
+      if (mounted && generation == _generation) {
         setState(() {
           _error = failure;
           if (cached != null) _state = cached;
         });
       }
     } finally {
-      if (mounted) setState(() => _refreshing = false);
+      if (identical(_reading, reading)) _reading = null;
+      if (mounted && _refreshingGeneration == generation) {
+        setState(() => _refreshingGeneration = null);
+      }
     }
   }
 
+  /// The wallet read on [_chain] for a request that needs it: the page's
+  /// read, the one under way, or a new one.
+  Future<BitcoinWalletState> _currentWallet() async {
+    if (_state case final state? when !state.fromCache) return state;
+    if (_reading case final reading?) return reading;
+    await _refresh();
+    if (_state case final state? when !state.fromCache) return state;
+    throw _error ??
+        const TransactionFailure.coded(AppErrorCode.bitcoinApiUnavailable);
+  }
+
   Future<void> _loadOlder() async {
-    final account = _account;
     final state = _state;
-    if (account == null || state == null) return;
-    final shown = [...state.activity, ..._older];
-    final last = shown.lastWhere(
-      (entry) => entry.confirmed,
-      orElse: () => shown.last,
-    );
+    final generation = _generation;
+    if (state == null || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
     try {
-      final page = await _client.moreActivity(account, last.txid);
-      if (!mounted || !identical(_account, account)) return;
-      setState(() {
-        _older = [..._older, ...page];
-        _historyEnded = page.isEmpty;
-      });
+      final older = await _reader.older(state);
+      if (mounted && generation == _generation && identical(_state, state)) {
+        setState(() => _state = older);
+      }
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
     }
   }
 
@@ -202,22 +233,20 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
   );
 
   Future<void> _enable() async {
-    final wallet = _controller.summary?.address;
+    final wallet = _walletAddress;
     if (wallet == null) return;
     final l10n = AppLocalizations.of(context);
-    final publicKey = await _confirm(
+    final accounts = await _confirm(
       reason: l10n.btcEnableReason,
       successBody: () => l10n.btcEnabled,
-      use: (access) => access.publicKey(),
+      use: (access) => access.accountKeys(),
     );
-    if (publicKey == null || !mounted) return;
-    final accounts = await _keys.remember(
-      walletAddress: wallet,
-      publicKeyHex: publicKey,
-    );
+    if (accounts == null || !mounted) return;
+    final keys = BitcoinWalletKeys(accounts: accounts);
+    await _keyStore.remember(walletAddress: wallet, keys: keys);
     if (!mounted) return;
-    _accounts = accounts;
-    await _show(accounts[_chain]);
+    _keys = keys;
+    await _show();
   }
 
   /// Signs [plan] and sends it; the explorer's refusal shows on the sheet.
@@ -238,17 +267,15 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
   );
 
   Future<void> _send() async {
-    final account = _account;
     final state = _state;
-    if (account == null || state == null || state.fromCache) return;
+    if (state == null || state.fromCache) return;
     final plan = await showModalBottomSheet<BitcoinTransferPlan>(
       context: context,
       isScrollControlled: true,
       isDismissible: false,
       enableDrag: false,
       backgroundColor: context.nocturne.surface,
-      builder: (_) =>
-          _BitcoinSendSheet(account: account, state: state, client: _client),
+      builder: (_) => _BitcoinSendSheet(wallet: state, client: _client),
     );
     if (plan == null || !mounted) return;
     final l10n = AppLocalizations.of(context);
@@ -258,9 +285,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       successBody: () => l10n.btcSent,
     );
     if (txid != null) {
-      await _sent(
-        BitcoinPendingSend.planned(txid: txid, plan: plan, account: account),
-      );
+      await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
     }
   }
 
@@ -288,22 +313,21 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         successBody: () => l10n.btcBumped,
       );
       if (txid != null) {
-        await _sent(
-          BitcoinPendingSend.planned(
-            txid: txid,
-            plan: plan,
-            account: pending.account,
-          ),
-        );
+        await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
       }
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
     }
   }
 
+  /// A send made here or on a page opened from here (AirGap,
+  /// WalletConnect) waits for a block; it shows unless the network has been
+  /// switched since.
   Future<void> _sent(BitcoinPendingSend send) async {
-    await _local.savePending(send);
-    if (!mounted) return;
+    final keys = _keys;
+    if (keys == null) return;
+    await _local.savePending(keys.id(send.chain), send);
+    if (!mounted || send.chain != _chain) return;
     setState(() {
       _pending = send;
       _lastConfirmed = false;
@@ -319,17 +343,15 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
 
   Future<void> _track() async {
     final pending = _pending;
-    if (pending == null) return;
+    final keys = _keys;
+    if (pending == null || keys == null) return;
     try {
-      final confirmed = await _client.isConfirmed(
-        pending.account.chain,
-        pending.txid,
-      );
+      final confirmed = await _client.isConfirmed(pending.chain, pending.txid);
       if (confirmed != true || !mounted || !identical(_pending, pending)) {
         return;
       }
       _poll?.cancel();
-      await _local.clearPending(pending.account);
+      await _local.clearPending(keys.id(pending.chain));
       if (!mounted) return;
       setState(() {
         _pending = null;
@@ -341,15 +363,15 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     }
   }
 
-  Future<void> _openAirGap(BitcoinAccount account) async {
+  Future<void> _openAirGap(BitcoinWalletState wallet) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => _BitcoinAirGapPage(
           controller: _controller,
-          account: account,
+          wallet: wallet,
           client: _client,
           scanner: widget.scanner,
-          onSent: _sentElsewhere,
+          onSent: _sent,
         ),
       ),
     );
@@ -357,25 +379,22 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     if (mounted) await _refresh();
   }
 
-  /// A send made on a page opened from here (AirGap, WalletConnect) waits
-  /// here like the page's own, unless the network has been switched since.
-  Future<void> _sentElsewhere(BitcoinPendingSend send) async {
-    if (mounted && identical(_account, send.account)) await _sent(send);
-  }
-
   Future<void> _openConnections(
-    BitcoinAccount account,
+    BitcoinWalletKeys keys,
     BitcoinWalletConnectService walletConnect,
   ) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => _BitcoinConnectionsPage(
           controller: _controller,
-          account: account,
+          chain: _chain,
+          session: keys.sessionAddress(_chain),
+          wallet: _currentWallet,
+          lastRead: () => _state,
           client: _client,
           scanner: widget.scanner,
           walletConnect: walletConnect,
-          onSent: _sentElsewhere,
+          onSent: _sent,
         ),
       ),
     );
@@ -383,18 +402,18 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     if (mounted) await _refresh();
   }
 
-  void _receive(BitcoinAccount account) {
+  void _receive(BitcoinOwnedAddress receive) {
     final l10n = AppLocalizations.of(context);
     _tonShowSheet(
       context,
       _TonSheet(
         title: l10n.receiveTitle,
         children: [
-          SelectableText(account.address),
-          _TonQr(value: account.address, label: l10n.receiveTitle),
+          SelectableText(receive.address),
+          _TonQr(value: receive.address, label: l10n.receiveTitle),
           OutlinedButton(
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: account.address));
+              await Clipboard.setData(ClipboardData(text: receive.address));
               if (!mounted) return;
               ScaffoldMessenger.of(
                 context,
@@ -411,18 +430,18 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final account = _account;
+    final keys = _keys;
     final state = _state;
     final error = _error;
     final pending = _pending;
-    final history = [...?state?.activity, ..._older];
+    final history = state?.activity ?? const <BitcoinActivity>[];
     final symbol = _chain.symbol;
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.btcOpenWallet),
         actions: [
           IconButton(
-            onPressed: account == null || _refreshing ? null : _refresh,
+            onPressed: keys == null || _refreshing ? null : _refresh,
             icon: const Icon(Icons.refresh),
             tooltip: l10n.actionRetry,
           ),
@@ -468,7 +487,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                           _ErrorBanner(message: l10n.btcMainnetWarning),
                           const SizedBox(height: NocturneSpacing.x4),
                         ],
-                        if (account == null) ...[
+                        if (keys == null) ...[
                           Text(l10n.btcEnableBody),
                           const SizedBox(height: NocturneSpacing.x6),
                           FilledButton(
@@ -476,16 +495,17 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                             child: Text(l10n.btcEnableAction),
                           ),
                         ] else ...[
-                          SelectableText(
-                            account.address,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: context.nocturne.textMuted,
+                          if (state != null)
+                            SelectableText(
+                              state.receive.address,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: context.nocturne.textMuted,
+                              ),
                             ),
-                          ),
                           const SizedBox(height: NocturneSpacing.x4),
                           if (error != null)
                             _ErrorBanner(message: describeError(l10n, error)),
-                          if (state?.fromCache ?? false)
+                          if ((state?.fromCache ?? false) && !_refreshing)
                             const _OfflineCacheBanner(),
                           if (_refreshing) const LinearProgressIndicator(),
                           if (state != null) ...[
@@ -507,7 +527,9 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                             children: [
                               Expanded(
                                 child: OutlinedButton(
-                                  onPressed: () => _receive(account),
+                                  onPressed: state == null
+                                      ? null
+                                      : () => _receive(state.receive),
                                   child: Text(l10n.actionReceive),
                                 ),
                               ),
@@ -527,7 +549,9 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                           ),
                           const SizedBox(height: NocturneSpacing.x3),
                           OutlinedButton.icon(
-                            onPressed: () => _openAirGap(account),
+                            onPressed: state == null
+                                ? null
+                                : () => _openAirGap(state),
                             icon: const Icon(Icons.qr_code_scanner),
                             label: Text(l10n.btcAirGap),
                           ),
@@ -540,7 +564,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                               // WalletConnect changes.
                               listenable: _controller,
                               builder: (context, _) => OutlinedButton.icon(
-                                onPressed: () => _openConnections(account, wc),
+                                onPressed: () => _openConnections(keys, wc),
                                 icon: Badge.count(
                                   count: _walletConnectWaiting(wc),
                                   isLabelVisible: _walletConnectWaiting(wc) > 0,
@@ -597,12 +621,9 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                            // The explorer pages history 25 at a time.
-                            if (history.length >= 25 &&
-                                !_historyEnded &&
-                                !state.fromCache)
+                            if (state.hasOlder && !state.fromCache)
                               TextButton(
-                                onPressed: _loadOlder,
+                                onPressed: _loadingOlder ? null : _loadOlder,
                                 child: Text(l10n.btcMoreHistory),
                               ),
                           ],
@@ -678,14 +699,9 @@ enum _FeeSpeed { fast, normal, slow }
 /// speed; then what the send will do — amount, fee, change — before the
 /// confirmation sheet.
 class _BitcoinSendSheet extends StatefulWidget {
-  const _BitcoinSendSheet({
-    required this.account,
-    required this.state,
-    required this.client,
-  });
+  const _BitcoinSendSheet({required this.wallet, required this.client});
 
-  final BitcoinAccount account;
-  final BitcoinAddressState state;
+  final BitcoinWalletState wallet;
   final BitcoinExplorerClient client;
 
   @override
@@ -713,7 +729,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
     final amount = _sendAll ? BigInt.zero : _parseBtc(_amount.text);
     if (amount == null) {
       setState(
-        () => _error = l10n.btcAmountInvalid(widget.account.chain.symbol),
+        () => _error = l10n.btcAmountInvalid(widget.wallet.chain.symbol),
       );
       return;
     }
@@ -722,19 +738,19 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
       _error = null;
     });
     try {
-      final options = await widget.client.feeOptions(widget.account.chain);
+      final options = await widget.client.feeOptions(widget.wallet.chain);
       final rate = switch (_speed) {
         _FeeSpeed.fast => options.fast,
         _FeeSpeed.normal => options.normal,
         _FeeSpeed.slow => options.slow,
       };
       final plan = BitcoinTransferBuilder.plan(
-        chain: widget.account.chain,
+        chain: widget.wallet.chain,
         recipient: _recipient.text,
         amount: amount,
         feeRate: rate,
-        coins: widget.account.coins(widget.state.utxos),
-        changeAddress: widget.account.owned,
+        coins: widget.wallet.coins,
+        changeAddress: widget.wallet.change,
         sendAll: _sendAll,
       );
       if (mounted) setState(() => _plan = plan);
@@ -750,7 +766,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
     final l10n = AppLocalizations.of(context);
     final plan = _plan;
     final error = _error;
-    final symbol = widget.account.chain.symbol;
+    final symbol = widget.wallet.chain.symbol;
     return _TonSheet(
       title: plan == null ? l10n.actionSend : l10n.transferReview,
       busy: _busy,
@@ -816,7 +832,7 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
           ),
           if (plan.change > BigInt.zero)
             Text(l10n.btcChange(_formatBtc(plan.change), symbol)),
-          if (widget.account.chain == BitcoinChain.mainnet)
+          if (widget.wallet.chain == BitcoinChain.mainnet)
             _ErrorBanner(message: l10n.btcMainnetWarning),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(plan),

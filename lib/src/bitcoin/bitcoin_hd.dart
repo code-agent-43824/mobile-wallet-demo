@@ -64,6 +64,22 @@ final class BitcoinOwnedAddress {
 
   @override
   int get hashCode => Object.hash(chain, path, publicKeyHex, legacy);
+
+  Map<String, Object> toJson() => <String, Object>{
+    'path': path,
+    'publicKey': publicKeyHex,
+    if (legacy) 'legacy': true,
+  };
+
+  factory BitcoinOwnedAddress.fromJson(
+    BitcoinChain chain,
+    Map<String, dynamic> json,
+  ) => BitcoinOwnedAddress(
+    chain: chain,
+    publicKeyHex: json['publicKey'] as String,
+    path: json['path'] as String,
+    legacy: json['legacy'] as bool? ?? false,
+  );
 }
 
 /// A coin the wallet can spend, with the address that owns it.
@@ -143,4 +159,89 @@ final class BitcoinAccountKey {
 
   String address({bool change = false, required int index}) =>
       owned(change: change, index: index).address;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'purpose': purpose.number,
+    'chain': chain.name,
+    'publicKey': hex.encode(publicKey),
+    'chainCode': hex.encode(chainCode),
+  };
+
+  factory BitcoinAccountKey.fromJson(Map<String, dynamic> json) =>
+      BitcoinAccountKey(
+        purpose: BitcoinPurpose.values.singleWhere(
+          (purpose) => purpose.number == json['purpose'],
+        ),
+        chain: BitcoinChain.values.byName(json['chain'] as String),
+        publicKey: Uint8List.fromList(hex.decode(json['publicKey'] as String)),
+        chainCode: Uint8List.fromList(hex.decode(json['chainCode'] as String)),
+      );
+}
+
+/// A wallet's Bitcoin accounts on every network, public keys only, and what
+/// its first read found on the legacy ones: BIP-84 is always read, BIP-44
+/// only until a first read finds it unused (owner decisions,
+/// docs/JOURNAL.md 2026-12-09).
+final class BitcoinWalletKeys {
+  BitcoinWalletKeys({required this.accounts, this.legacyUsed = const {}});
+
+  final List<BitcoinAccountKey> accounts;
+
+  /// Per network, whether BIP-44 had history at its first read; a network
+  /// not read yet is absent.
+  final Map<BitcoinChain, bool> legacyUsed;
+
+  BitcoinAccountKey segwit(BitcoinChain chain) => accounts.singleWhere(
+    (account) =>
+        account.chain == chain && account.purpose == BitcoinPurpose.bip84,
+  );
+
+  /// The accounts a read of [chain] covers, BIP-84 first.
+  List<BitcoinAccountKey> toRead(BitcoinChain chain) => <BitcoinAccountKey>[
+    segwit(chain),
+    for (final account in accounts)
+      if (account.chain == chain &&
+          account.purpose == BitcoinPurpose.bip44 &&
+          legacyUsed[chain] != false)
+        account,
+  ];
+
+  /// What a read of [chain] found on BIP-44, kept after the first read.
+  BitcoinWalletKeys withLegacyUsed(BitcoinChain chain, bool used) =>
+      legacyUsed.containsKey(chain)
+      ? this
+      : BitcoinWalletKeys(
+          accounts: accounts,
+          legacyUsed: {...legacyUsed, chain: used},
+        );
+
+  /// Names this wallet on [chain] in what the page keeps: the BIP-84
+  /// account key.
+  String id(BitcoinChain chain) => hex.encode(segwit(chain).publicKey);
+
+  /// The address WalletConnect sessions name: the first BIP-84 receive
+  /// address, which does not move as coins arrive.
+  BitcoinOwnedAddress sessionAddress(BitcoinChain chain) =>
+      segwit(chain).owned(index: 0);
+
+  Map<String, Object> toJson() => <String, Object>{
+    'accounts': [for (final account in accounts) account.toJson()],
+    'legacyUsed': {
+      for (final MapEntry(key: chain, value: used) in legacyUsed.entries)
+        chain.name: used,
+    },
+  };
+
+  factory BitcoinWalletKeys.fromJson(Map<String, dynamic> json) =>
+      BitcoinWalletKeys(
+        accounts: [
+          for (final account in json['accounts'] as List<dynamic>)
+            BitcoinAccountKey.fromJson(account as Map<String, dynamic>),
+        ],
+        legacyUsed: {
+          for (final MapEntry(key: chain, value: used)
+              in (json['legacyUsed'] as Map<String, dynamic>).entries)
+            BitcoinChain.values.byName(chain): used as bool,
+        },
+      );
 }

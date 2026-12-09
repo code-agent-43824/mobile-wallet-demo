@@ -1,15 +1,20 @@
 part of 'wallet_flow_screen.dart';
 
-/// WalletConnect `bip122` for the address of the network chosen on the
+/// WalletConnect `bip122` for the wallet on the network chosen on the
 /// Bitcoin page (docs/PLAN.md). A `wc:` link pasted or scanned here, or a
-/// proposal that names only Bitcoin, is approved for that one address;
-/// `getAccountAddresses` is answered at once, and every signature is
-/// reviewed here and confirmed on the shared sheet (PIN, or a card's PIN
-/// and tap). Formats follow docs/JOURNAL.md (2026-12-08).
+/// proposal that names only Bitcoin, is approved for the [session] address,
+/// the wallet's first BIP-84 one; `getAccountAddresses` is answered at once
+/// with the wallet's addresses, and every signature — by whichever of its
+/// addresses owns what is signed — is reviewed here and confirmed on the
+/// shared sheet (PIN, or a card's PIN and tap). Formats follow
+/// docs/JOURNAL.md (2026-12-08).
 class _BitcoinConnectionsPage extends StatefulWidget {
   const _BitcoinConnectionsPage({
     required this.controller,
-    required this.account,
+    required this.chain,
+    required this.session,
+    required this.wallet,
+    required this.lastRead,
     required this.client,
     required this.scanner,
     required this.walletConnect,
@@ -17,7 +22,14 @@ class _BitcoinConnectionsPage extends StatefulWidget {
   });
 
   final WalletFlowController controller;
-  final BitcoinAccount account;
+  final BitcoinChain chain;
+  final BitcoinOwnedAddress session;
+
+  /// The wallet read on [chain], for a request that needs it.
+  final Future<BitcoinWalletState> Function() wallet;
+
+  /// The page's last read, if any, for the addresses a dApp is told.
+  final BitcoinWalletState? Function() lastRead;
   final BitcoinExplorerClient client;
   final QrScanner scanner;
   final BitcoinWalletConnectService walletConnect;
@@ -49,7 +61,11 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
   bool _busy = false;
 
   BitcoinWalletConnectService get _wc => widget.walletConnect;
-  BitcoinAccount get _account => widget.account;
+  BitcoinChain get _chain => widget.chain;
+  BitcoinOwnedAddress get _session => widget.session;
+  String get _caipAccount => '${_chain.caipId}:${_session.address}';
+  List<Map<String, Object>> get _addresses =>
+      bitcoinAccountAddresses(_session, widget.lastRead());
 
   @override
   void initState() {
@@ -80,9 +96,9 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
       .bitcoinSessions
       .where(
         (session) =>
-            request.chainId == _account.chain.caipId &&
+            request.chainId == _chain.caipId &&
             session.topic == request.topic &&
-            session.accounts.contains(_account.caipAccount),
+            session.accounts.contains(_caipAccount),
       )
       .firstOrNull;
 
@@ -98,7 +114,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
       unawaited(() async {
         try {
           final parsed = BitcoinDappRequest.parse(
-            account: _account,
+            session: _session,
+            wallet: widget.lastRead(),
             method: request.method,
             params: request.params.singleOrNull,
           );
@@ -157,8 +174,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
               const SizedBox(height: NocturneSpacing.x3),
               SelectableText(_btcPeerSite(proposal.peer)),
               const SizedBox(height: NocturneSpacing.x3),
-              Text(_btcChainLabel(l10n, _account.chain)),
-              SelectableText(_account.address),
+              Text(_btcChainLabel(l10n, _chain)),
+              SelectableText(_session.address),
             ],
           ),
         ),
@@ -179,8 +196,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
       () => approved
           ? _wc.approveBitcoinSession(
               proposal: proposal,
-              account: _account.caipAccount,
-              addresses: bitcoinAccountAddresses(_account),
+              account: _caipAccount,
+              addresses: _addresses,
             )
           : _wc.rejectSession(proposal: proposal),
     );
@@ -193,22 +210,23 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
     final session = _sessionFor(request);
     if (session == null) return;
     try {
+      final wallet = await widget.wallet();
       final parsed = BitcoinDappRequest.parse(
-        account: _account,
+        session: _session,
+        wallet: wallet,
         method: request.method,
         params: request.params.singleOrNull,
       );
       BitcoinTransferPlan? plan;
       if (parsed is BitcoinTransferRequest) {
-        final state = await widget.client.addressState(_account);
-        final options = await widget.client.feeOptions(_account.chain);
+        final options = await widget.client.feeOptions(_chain);
         plan = BitcoinTransferBuilder.plan(
-          chain: _account.chain,
+          chain: _chain,
           recipient: parsed.recipient,
           amount: parsed.amount,
           feeRate: options.normal,
-          coins: _account.coins(state.utxos),
-          changeAddress: _account.owned,
+          coins: wallet.coins,
+          changeAddress: parsed.changeAddress,
         );
       }
       if (!mounted) return;
@@ -261,7 +279,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
   Future<void> _sign(_BitcoinReview review) async {
     final l10n = AppLocalizations.of(context);
     final client = widget.client;
-    final chain = _account.chain;
+    final chain = _chain;
     // What the sheet broadcast, for the Bitcoin page to wait on.
     BitcoinPendingSend? sent;
     final (
@@ -272,19 +290,19 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
       final BitcoinMessageRequest message => (
         l10n.btcWcMessageReason,
         () => l10n.btcWcMessageSigned,
-        (access) => message.approve(access.signer()),
+        (access) => message.approve(access.inputSigner()),
       ),
       final BitcoinPsbtRequest psbt => (
         l10n.btcPsbtSignReason,
         () => psbt.broadcast ? l10n.btcSent : l10n.btcPsbtSigned,
         (access) async {
-          final signed = await psbt.sign(access.signer());
+          final signed = await psbt.sign(access.inputSigner());
           if (!psbt.broadcast) return {'psbt': signed};
           final transaction = BitcoinPsbt.finalize(signed);
           final txid = await client.broadcast(chain, transaction.rawHex);
           sent = BitcoinPendingSend(
             txid: txid,
-            account: _account,
+            chain: chain,
             plan: psbt.review.replaceablePlan(vsize: transaction.vsize),
           );
           return {'psbt': signed, 'txid': txid};
@@ -300,11 +318,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
             access.inputSigner(),
           );
           final txid = await client.broadcast(chain, signed.rawHex);
-          sent = BitcoinPendingSend.planned(
-            txid: txid,
-            plan: plan,
-            account: _account,
-          );
+          sent = BitcoinPendingSend.planned(txid: txid, plan: plan);
           return {'txid': txid};
         },
       ),
@@ -328,7 +342,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
         await _wc.announceBitcoinAddresses(
           topic: review.session.topic,
           chainId: chain.caipId,
-          addresses: bitcoinAccountAddresses(_account),
+          addresses: _addresses,
         );
       }
     });
@@ -349,8 +363,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
             child: ListView(
               padding: const EdgeInsets.all(NocturneSpacing.gutter),
               children: [
-                Text(_btcChainLabel(l10n, _account.chain)),
-                SelectableText(_account.address),
+                Text(_btcChainLabel(l10n, _chain)),
+                SelectableText(_session.address),
                 const SizedBox(height: NocturneSpacing.x2),
                 if (_busy) const LinearProgressIndicator(),
                 if (error != null) ...[
@@ -379,7 +393,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
             (request, session),
     ];
     final sessions = _wc.bitcoinSessions
-        .where((session) => session.accounts.contains(_account.caipAccount))
+        .where((session) => session.accounts.contains(_caipAccount))
         .toList();
     return [
       Text(l10n.btcWcIntro),
@@ -467,7 +481,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
   }
 
   List<Widget> _reviewStep(AppLocalizations l10n, _BitcoinReview review) {
-    final symbol = _account.chain.symbol;
+    final symbol = _chain.symbol;
     final parsed = review.parsed;
     return [
       _SectionTitle(_btcRequestTitle(l10n, review.request.method)),
@@ -502,7 +516,7 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
             ),
             if (plan.change > BigInt.zero)
               Text(l10n.btcChange(_formatBtc(plan.change), symbol)),
-            if (_account.chain == BitcoinChain.mainnet) ...[
+            if (_chain == BitcoinChain.mainnet) ...[
               const SizedBox(height: NocturneSpacing.x2),
               _ErrorBanner(message: l10n.btcMainnetWarning),
             ],

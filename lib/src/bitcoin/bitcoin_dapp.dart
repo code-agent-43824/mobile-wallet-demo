@@ -7,9 +7,10 @@ import 'package:web3dart/web3dart.dart' show MsgSignature, ecRecover;
 
 import '../errors/app_error.dart';
 import '../transactions/transaction_service.dart';
-import 'bitcoin_network.dart';
+import 'bitcoin_hd.dart';
 import 'bitcoin_psbt.dart';
 import 'bitcoin_transfer.dart';
+import 'bitcoin_wallet_reader.dart';
 
 /// The Bitcoin wallet calls of WalletConnect's `bip122` namespace, as
 /// Reown's Bitcoin RPC reference names them. Formats that the reference
@@ -36,32 +37,54 @@ const bitcoinAddressesChanged = 'bip122_addressesChanged';
 /// answer, so a dApp need not ask.
 const bitcoinAddressesProperty = 'bip122_getAccountAddresses';
 
-/// The wallet's addresses as `getAccountAddresses` lists them: its single
-/// P2WPKH address with the public key. The derivation path is left out: it
-/// is optional, and `m/44'/60'/…` would mislead a dApp that reads the purpose.
-List<Map<String, Object>> bitcoinAccountAddresses(BitcoinAccount account) => [
-  {
-    'address': account.address,
-    'publicKey': account.publicKeyHex,
-    'intention': 'payment',
-  },
-];
+/// The wallet's addresses as `getAccountAddresses` lists them, each with
+/// its public key and path: the session's address, the receive address,
+/// then every address holding coins. Without [wallet] (not read yet) only
+/// the session's address.
+List<Map<String, Object>> bitcoinAccountAddresses(
+  BitcoinOwnedAddress session,
+  BitcoinWalletState? wallet,
+) {
+  final listed = <String>{};
+  return [
+    for (final owned in [
+      session,
+      if (wallet != null) ...[
+        wallet.receive,
+        for (final address in wallet.addresses)
+          if (address.state.utxos.isNotEmpty) address.owned,
+      ],
+    ])
+      if (listed.add(owned.address))
+        {
+          'address': owned.address,
+          'publicKey': owned.publicKeyHex,
+          'path': owned.path,
+          'intention': 'payment',
+        },
+  ];
+}
 
 TransactionFailure _invalid(String detail) => TransactionFailure.coded(
   AppErrorCode.bitcoinRequestInvalid,
   {'detail': detail},
 );
 
-/// A dApp request read and checked against the wallet's [account]. Anything
-/// the wallet would not do as asked is refused here, before review, with an
+/// A dApp request read and checked against the wallet: the session's
+/// [session] address and the wallet read on its network. Anything the
+/// wallet would not do as asked is refused here, before review, with an
 /// English detail that also goes back to the dApp.
 sealed class BitcoinDappRequest {
-  const BitcoinDappRequest(this.account);
+  const BitcoinDappRequest(this.session);
 
-  final BitcoinAccount account;
+  final BitcoinOwnedAddress session;
 
+  /// Reads a request. Only `getAccountAddresses` goes without a [wallet]
+  /// read; the others then fail as Bitcoin being unavailable, which leaves
+  /// the request open.
   static BitcoinDappRequest parse({
-    required BitcoinAccount account,
+    required BitcoinOwnedAddress session,
+    required BitcoinWalletState? wallet,
     required String method,
     required Object? params,
   }) {
@@ -69,19 +92,39 @@ sealed class BitcoinDappRequest {
     if (kind == null) throw _invalid('$method is not supported');
     if (params is! Map) throw _invalid('params must be an object');
     final fields = Map<String, Object?>.from(params);
-    if (fields['account'] != account.address) {
-      throw _invalid('account is not ${account.address}');
+    if (fields['account'] != session.address) {
+      throw _invalid('account is not ${session.address}');
     }
+    if (kind == BitcoinDappMethod.addresses) {
+      return BitcoinAddressesRequest._(session, wallet, fields['intentions']);
+    }
+    final read =
+        wallet ??
+        (throw const TransactionFailure.coded(
+          AppErrorCode.bitcoinApiUnavailable,
+        ));
     return switch (kind) {
-      BitcoinDappMethod.addresses => BitcoinAddressesRequest._(
-        account,
-        fields['intentions'],
+      BitcoinDappMethod.addresses => throw StateError('handled above'),
+      BitcoinDappMethod.message => BitcoinMessageRequest._(
+        session,
+        read,
+        fields,
       ),
-      BitcoinDappMethod.message => BitcoinMessageRequest._(account, fields),
-      BitcoinDappMethod.psbt => BitcoinPsbtRequest._(account, fields),
-      BitcoinDappMethod.transfer => BitcoinTransferRequest._(account, fields),
+      BitcoinDappMethod.psbt => BitcoinPsbtRequest._(session, read, fields),
+      BitcoinDappMethod.transfer => BitcoinTransferRequest._(
+        session,
+        read,
+        fields,
+      ),
     };
   }
+
+  /// The wallet's address [address], or null.
+  static BitcoinOwnedAddress? _owner(
+    BitcoinOwnedAddress session,
+    BitcoinWalletState wallet,
+    String address,
+  ) => address == session.address ? session : wallet.owner(address);
 
   static String? _optionalString(Map<String, Object?> fields, String key) {
     final value = fields[key];
@@ -92,26 +135,31 @@ sealed class BitcoinDappRequest {
 
 /// `getAccountAddresses`: public data, answered without asking.
 final class BitcoinAddressesRequest extends BitcoinDappRequest {
-  BitcoinAddressesRequest._(super.account, Object? intentions)
+  BitcoinAddressesRequest._(super.session, this.wallet, Object? intentions)
     : wantsPayment = switch (intentions) {
         null => true,
         final List<Object?> list => list.contains('payment'),
         _ => throw _invalid('intentions must be an array'),
       };
 
+  /// The last read, if any: without one only the session's address.
+  final BitcoinWalletState? wallet;
+
   /// False when the dApp asked only for other kinds (`ordinal`), which the
   /// wallet has none of.
   final bool wantsPayment;
 
   List<Map<String, Object>> get result =>
-      wantsPayment ? bitcoinAccountAddresses(account) : const [];
+      wantsPayment ? bitcoinAccountAddresses(session, wallet) : const [];
 }
 
-/// `signMessage` with `ecdsa`: the BIP-137 compact signature of the
-/// wallet's P2WPKH address, hex (as Reown's reference wallet answers).
+/// `signMessage` with `ecdsa`: the BIP-137 compact signature of one of the
+/// wallet's addresses, the session's unless the dApp names another, hex (as
+/// Reown's reference wallet answers).
 final class BitcoinMessageRequest extends BitcoinDappRequest {
   factory BitcoinMessageRequest._(
-    BitcoinAccount account,
+    BitcoinOwnedAddress session,
+    BitcoinWalletState wallet,
     Map<String, Object?> fields,
   ) {
     final message = fields['message'];
@@ -120,25 +168,33 @@ final class BitcoinMessageRequest extends BitcoinDappRequest {
       throw _invalid('message is longer than $maxBytes bytes');
     }
     final address = BitcoinDappRequest._optionalString(fields, 'address');
-    if (address != null && address != account.address) {
-      throw _invalid('address is not ${account.address}');
-    }
+    final signer = address == null
+        ? session
+        : BitcoinDappRequest._owner(session, wallet, address);
+    if (signer == null) throw _invalid('address $address is not the wallet\'s');
     final protocol = BitcoinDappRequest._optionalString(fields, 'protocol');
     if (protocol != null && protocol != 'ecdsa') {
       throw _invalid('protocol $protocol is not supported; use ecdsa');
     }
-    return BitcoinMessageRequest._checked(account, message);
+    return BitcoinMessageRequest._checked(session, message, signer);
   }
 
-  const BitcoinMessageRequest._checked(super.account, this.message);
+  const BitcoinMessageRequest._checked(
+    super.session,
+    this.message,
+    this.signer,
+  );
 
   static const int maxBytes = 4096;
 
   final String message;
 
-  Future<Map<String, Object>> approve(BitcoinDigestSigner signer) async => {
-    'address': account.address,
-    'signature': await BitcoinMessage.sign(account, message, signer),
+  /// The address that signs.
+  final BitcoinOwnedAddress signer;
+
+  Future<Map<String, Object>> approve(BitcoinInputSigner sign) async => {
+    'address': signer.address,
+    'signature': await BitcoinMessage.sign(signer, message, sign),
   };
 }
 
@@ -146,15 +202,15 @@ final class BitcoinMessageRequest extends BitcoinDappRequest {
 /// broadcast only when that signs the whole transaction.
 final class BitcoinPsbtRequest extends BitcoinDappRequest {
   factory BitcoinPsbtRequest._(
-    BitcoinAccount account,
+    BitcoinOwnedAddress session,
+    BitcoinWalletState wallet,
     Map<String, Object?> fields,
   ) {
     final psbt = fields['psbt'];
     if (psbt is! String) throw _invalid('psbt must be a base64 string');
-    final review = BitcoinPsbt.read(psbt, account);
-    final ours = {
-      for (final input in review.inputs)
-        if (input.ours) input.index,
+    final review = BitcoinPsbt.read(psbt, wallet);
+    final owners = <int, BitcoinOwnedAddress>{
+      for (final input in review.inputs) input.index: ?input.owner,
     };
     final only = <int>{};
     final signInputs = fields['signInputs'];
@@ -165,11 +221,14 @@ final class BitcoinPsbtRequest extends BitcoinDappRequest {
       if (entry is! Map) throw _invalid('signInputs entries must be objects');
       final index = entry['index'];
       final sighashTypes = entry['sighashTypes'];
-      if (entry['address'] != account.address) {
-        throw _invalid('signInputs address is not ${account.address}');
-      }
-      if (index is! int || !ours.contains(index)) {
+      if (index is! int || !owners.containsKey(index)) {
         throw _invalid('input $index is not the wallet\'s');
+      }
+      if (entry['address'] != owners[index]!.address) {
+        throw _invalid(
+          'signInputs address of input $index is not '
+          '${owners[index]!.address}',
+        );
       }
       if (sighashTypes != null &&
           (sighashTypes is! List ||
@@ -178,14 +237,14 @@ final class BitcoinPsbtRequest extends BitcoinDappRequest {
       }
       only.add(index);
     }
-    final signing = only.isEmpty ? ours : only;
+    final signing = only.isEmpty ? owners.keys.toSet() : only;
     final broadcast = fields['broadcast'] ?? false;
     if (broadcast is! bool) throw _invalid('broadcast must be a boolean');
     if (broadcast && signing.length != review.inputs.length) {
       throw _invalid('broadcast needs every input signed by this wallet');
     }
     return BitcoinPsbtRequest._checked(
-      account,
+      session,
       review: review,
       signing: Set.unmodifiable(signing),
       broadcast: broadcast,
@@ -193,7 +252,7 @@ final class BitcoinPsbtRequest extends BitcoinDappRequest {
   }
 
   const BitcoinPsbtRequest._checked(
-    super.account, {
+    super.session, {
     required this.review,
     required this.signing,
     required this.broadcast,
@@ -207,16 +266,18 @@ final class BitcoinPsbtRequest extends BitcoinDappRequest {
   final Set<int> signing;
   final bool broadcast;
 
-  Future<String> sign(BitcoinDigestSigner signer) =>
+  Future<String> sign(BitcoinInputSigner signer) =>
       BitcoinPsbt.sign(review, signer, only: signing);
 }
 
-/// `sendTransfer`: a send planned by the wallet itself, change to its own
-/// address. `memo` is refused: the reference calls it hex, its reference
-/// wallet writes UTF-8 (docs/JOURNAL.md 2026-12-08).
+/// `sendTransfer`: a send planned by the wallet itself, change to the
+/// wallet's change address or to one of its addresses the dApp names.
+/// `memo` is refused: the reference calls it hex, its reference wallet
+/// writes UTF-8 (docs/JOURNAL.md 2026-12-08).
 final class BitcoinTransferRequest extends BitcoinDappRequest {
   factory BitcoinTransferRequest._(
-    BitcoinAccount account,
+    BitcoinOwnedAddress session,
+    BitcoinWalletState wallet,
     Map<String, Object?> fields,
   ) {
     final recipient = fields['recipientAddress'];
@@ -228,30 +289,36 @@ final class BitcoinTransferRequest extends BitcoinDappRequest {
       throw _invalid('amount must be a whole number of satoshis as a string');
     }
     final change = BitcoinDappRequest._optionalString(fields, 'changeAddress');
-    if (change != null && change != account.address) {
-      throw _invalid('changeAddress is not ${account.address}');
+    final changeAddress = change == null
+        ? wallet.change
+        : BitcoinDappRequest._owner(session, wallet, change);
+    if (changeAddress == null) {
+      throw _invalid('changeAddress $change is not the wallet\'s');
     }
     final memo = BitcoinDappRequest._optionalString(fields, 'memo');
     if (memo != null && memo.isNotEmpty) {
       throw _invalid('memo is not supported');
     }
     return BitcoinTransferRequest._checked(
-      account,
+      session,
       recipient: recipient.trim(),
       amount: BigInt.parse(amount),
+      changeAddress: changeAddress,
     );
   }
 
   const BitcoinTransferRequest._checked(
-    super.account, {
+    super.session, {
     required this.recipient,
     required this.amount,
+    required this.changeAddress,
   });
 
   final String recipient;
 
   /// In satoshi.
   final BigInt amount;
+  final BitcoinOwnedAddress changeAddress;
 }
 
 /// Bitcoin signed messages (BIP-137) for a P2WPKH address.
@@ -270,17 +337,18 @@ abstract final class BitcoinMessage {
     return digest.process(digest.process(Uint8List.fromList(bytes)));
   }
 
-  /// The 65-byte compact signature, hex: header 39 + recovery id (P2WPKH),
-  /// then r and s. The signer returns DER, so the recovery id is found by
-  /// recovering the public key and matching the account's.
+  /// The 65-byte compact signature, hex: header 39 + recovery id for
+  /// P2WPKH, 31 + recovery id for a compressed P2PKH key, then r and s. The
+  /// signer returns DER, so the recovery id is found by recovering the
+  /// public key and matching [owner]'s.
   static Future<String> sign(
-    BitcoinAccount account,
+    BitcoinOwnedAddress owner,
     String message,
-    BitcoinDigestSigner signer,
+    BitcoinInputSigner signer,
   ) async {
     final digest = hash(message);
     final der = hex.decode(
-      await signer(digest, BitcoinPsbtRequest.btcSighashAll),
+      await signer(owner, digest, BitcoinPsbtRequest.btcSighashAll),
     );
     final (r, s) = _readDer(der.sublist(0, der.length - 1));
     for (var id = 0; id < 4; id++) {
@@ -294,8 +362,9 @@ abstract final class BitcoinMessage {
         if (point[63].isOdd) 0x03 else 0x02,
         ...point.sublist(0, 32),
       ]);
-      if (compressed == account.publicKeyHex.toLowerCase()) {
-        return hex.encode([39 + id, ..._fixed(r), ..._fixed(s)]);
+      if (compressed == owner.publicKeyHex.toLowerCase()) {
+        final header = (owner.legacy ? 31 : 39) + id;
+        return hex.encode([header, ..._fixed(r), ..._fixed(s)]);
       }
     }
     throw _invalid('the signature does not match the wallet\'s key');

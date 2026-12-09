@@ -3,27 +3,23 @@
 // as in adaptive_layout_test.dart (docs/JOURNAL.md, 2026-11-25). A RenderFlex
 // overflow anywhere fails the test, so walking the screens is the check.
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
-import 'dart:convert';
-
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart'
     show StringUtils, StringEncoding;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
-import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_explorer_client.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
-import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
 
 import 'fixtures/bitcoin_dapp_kit.dart';
+import 'fixtures/bitcoin_explorer_fake.dart';
 
 const List<(String, Size, EdgeInsets)> _duoPoses = [
   ('closed, portrait', Size(466, 678), EdgeInsets.only(right: 84, bottom: 34)),
@@ -66,27 +62,19 @@ class _Chain implements BlockchainProvider {
   );
 }
 
-BitcoinExplorerClient _explorer() => BitcoinExplorerClient(
-  client: MockClient((request) async {
-    final path = request.url.path;
-    if (path.endsWith('/utxo')) {
-      return http.Response(
-        '[{"txid":"${'a' * 64}","vout":0,"value":100000,'
-        '"status":{"confirmed":true}}]',
-        200,
-      );
-    }
-    if (path.endsWith('/txs')) return http.Response('[]', 200);
-    if (path.endsWith('/fee-estimates')) {
-      return http.Response('{"3": 2.0}', 200);
-    }
-    return http.Response(
-      '{"chain_stats":{"funded_txo_sum":100000,"spent_txo_sum":0},'
-      '"mempool_stats":{"funded_txo_sum":0,"spent_txo_sum":0}}',
-      200,
-    );
-  }),
-);
+/// One coin on the first receive address of each network.
+FakeBitcoinExplorer _explorer() {
+  final explorer = FakeBitcoinExplorer();
+  for (final chain in BitcoinChain.values) {
+    explorer.coins[bitcoinTestAccount(
+      BitcoinPurpose.bip84,
+      chain,
+    ).address(index: 0)] = [
+      (txid: 'a' * 64, vout: 0, value: 100000),
+    ];
+  }
+  return explorer;
+}
 
 /// The screen's main list: the tallest scrollable in view (text rows such as
 /// SelectableText hold small scrollables of their own).
@@ -133,10 +121,10 @@ Future<void> _show(
   await tester.pumpAndSettle();
 }
 
-/// A coordinator's unsigned PSBT spending one coin of [account].
-String _coordinatorPsbt(BitcoinAccount account) {
+/// A coordinator's unsigned PSBT spending one coin of [owner].
+String _coordinatorPsbt(BitcoinOwnedAddress owner) {
   final builder = btc.PsbtBuilderV0.create();
-  final ours = account.segwitAddress;
+  final ours = owner.baseAddress;
   builder.addInput(
     btc.PsbtTransactionInput.witnessV0(
       outIndex: 0,
@@ -175,23 +163,19 @@ void main() {
           final store = InMemorySecureKeyValueStore();
           final kit = BitcoinDappKit();
           final relay = ReownWalletConnectService.withKit(kit, listen: true);
+          final client = _explorer().client();
           await tester.pumpWidget(
             MobileWalletDemoApp(
               store: store,
               blockchainProvider: _Chain(),
-              bitcoinClient: _explorer(),
+              bitcoinClient: client,
+              bitcoinReader: FakeBitcoinExplorer.reader(client),
               walletConnectService: relay,
               locale: const Locale('ru'),
             ),
           );
           await tester.pumpAndSettle();
-          await _tapShown(tester, find.text('Создать кошелёк'));
-          final fields = find.byType(TextField);
-          await tester.enterText(fields.at(0), '1234');
-          await tester.enterText(fields.at(1), '1234');
-          await _tapShown(tester, find.text('Создать кошелёк'));
-          await _tapShown(tester, find.text('Я сохранил seed-фразу'));
-          await _tapShown(tester, find.text('Пока без биометрии'));
+          await importBitcoinTestWallet(tester);
           await _tapShown(tester, find.text('Ethereum Mainnet'));
           await _tapShown(tester, find.text('Bitcoin'));
 
@@ -257,9 +241,10 @@ void main() {
           // AirGap: the coordinator's data, then a PSBT's review.
           await _tapShown(tester, find.text('AirGap: подпись PSBT'));
           await _tapShown(tester, find.text('Данные для координатора'));
-          final keys =
-              jsonDecode((await store.read(BitcoinKeyStore.storageKey))!)
-                  as Map<String, dynamic>;
+          final mainnet = bitcoinTestAccount(
+            BitcoinPurpose.bip84,
+            BitcoinChain.mainnet,
+          ).owned(index: 0);
           // The paste field sits below the opened data: scroll to it.
           final pasteField = find.byType(TextField);
           final airGapList = _mainList(tester);
@@ -268,15 +253,7 @@ void main() {
             120,
             scrollable: airGapList,
           );
-          await tester.enterText(
-            pasteField.last,
-            _coordinatorPsbt(
-              BitcoinAccount(
-                chain: BitcoinChain.mainnet,
-                publicKeyHex: keys.values.single as String,
-              ),
-            ),
-          );
+          await tester.enterText(pasteField.last, _coordinatorPsbt(mainnet));
           // Without a keyboard to close, the focused field would keep
           // scrolling itself back into view.
           FocusManager.instance.primaryFocus?.unfocus();
@@ -287,10 +264,6 @@ void main() {
 
           // WalletConnect: pairing, the approval dialog, then a transfer's
           // and a message's review and the PIN sheet over them.
-          final mainnet = BitcoinAccount(
-            chain: BitcoinChain.mainnet,
-            publicKeyHex: keys.values.single as String,
-          );
           await _tapShown(tester, find.text('Подключения WalletConnect'));
           await _show(tester, find.byType(TextField));
           await tester.enterText(

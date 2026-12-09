@@ -1,25 +1,22 @@
 part of 'wallet_flow_screen.dart';
 
-/// Bitcoin AirGap: a coordinator builds a PSBT from the wallet's single
-/// address and shows it as a QR (`ur:psbt`, `ur:crypto-psbt`) or base64;
-/// the wallet reviews it, signs its own inputs on the shared confirmation
-/// sheet and answers with a QR of the signed PSBT. A PSBT whose every input
-/// is the wallet's can also be finalised and broadcast here.
-///
-/// The wallet keeps one address (owner decision, docs/JOURNAL.md
-/// 2026-12-08): coordinators that accept a single key fit — Bitcoin Core
-/// via the descriptor below — but Sparrow, which takes only xpubs, does not.
+/// Bitcoin AirGap: a coordinator builds a PSBT from the wallet's addresses
+/// and shows it as a QR (`ur:psbt`, `ur:crypto-psbt`) or base64; the wallet
+/// reviews it, signs its own inputs — those spending an address of [wallet]
+/// — on the shared confirmation sheet and answers with a QR of the signed
+/// PSBT. A PSBT whose every input is the wallet's can also be finalised and
+/// broadcast here.
 class _BitcoinAirGapPage extends StatefulWidget {
   const _BitcoinAirGapPage({
     required this.controller,
-    required this.account,
+    required this.wallet,
     required this.client,
     required this.scanner,
     required this.onSent,
   });
 
   final WalletFlowController controller;
-  final BitcoinAccount account;
+  final BitcoinWalletState wallet;
   final BitcoinExplorerClient client;
   final QrScanner scanner;
 
@@ -39,7 +36,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
   Object? _error;
   bool _busy = false;
 
-  BitcoinAccount get _account => widget.account;
+  BitcoinWalletState get _wallet => widget.wallet;
 
   @override
   void dispose() {
@@ -57,7 +54,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
       final raw = await load();
       if (!mounted || raw == null || raw.trim().isEmpty) return;
       final qr = BitcoinPsbtUr.decode(raw);
-      final review = BitcoinPsbt.read(qr.base64, _account);
+      final review = BitcoinPsbt.read(qr.base64, _wallet);
       setState(() {
         _review = review;
         _urType = qr.urType;
@@ -78,7 +75,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
       widget.controller,
       reason: l10n.btcPsbtSignReason,
       successBody: () => l10n.btcPsbtSigned,
-      use: (access) => BitcoinPsbt.sign(review, access.signer()),
+      use: (access) => BitcoinPsbt.sign(review, access.inputSigner()),
     );
     if (signed != null && mounted) setState(() => _signed = signed);
   }
@@ -94,14 +91,14 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
     try {
       final transaction = BitcoinPsbt.finalize(signed);
       final txid = await widget.client.broadcast(
-        _account.chain,
+        _wallet.chain,
         transaction.rawHex,
       );
       if (mounted) setState(() => _sentTxid = txid);
       await widget.onSent(
         BitcoinPendingSend(
           txid: txid,
-          account: _account,
+          chain: _wallet.chain,
           plan: review.replaceablePlan(vsize: transaction.vsize),
         ),
       );
@@ -145,7 +142,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
             child: ListView(
               padding: const EdgeInsets.all(NocturneSpacing.gutter),
               children: [
-                Text(_btcChainLabel(l10n, _account.chain)),
+                Text(_btcChainLabel(l10n, _wallet.chain)),
                 const SizedBox(height: NocturneSpacing.x2),
                 if (_busy) const LinearProgressIndicator(),
                 if (error != null) ...[
@@ -175,9 +172,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
         title: Text(l10n.btcAirGapCoordinator),
         children: [
           for (final (label, value) in [
-            (l10n.receiveTitle, _account.address),
-            (l10n.btcPublicKey, _account.publicKeyHex),
-            (l10n.btcDescriptor, bitcoinDescriptor(_account)),
+            (l10n.receiveTitle, _wallet.receive.address),
           ]) ...[
             _SummaryTile(label: label, value: value),
             Align(
@@ -278,10 +273,10 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
   }
 }
 
-/// What a PSBT does to the wallet: what leaves its address, every output
+/// What a PSBT does to the wallet: what leaves its addresses, every output
 /// (change marked), the fee when it can be known, and the Mainnet warning.
 List<Widget> _btcPsbtSummary(AppLocalizations l10n, BitcoinPsbtReview review) {
-  final symbol = review.account.chain.symbol;
+  final symbol = review.chain.symbol;
   final fee = review.fee;
   return [
     Text(l10n.btcPsbtFromYou(_formatBtc(review.spent), symbol)),
@@ -304,7 +299,7 @@ List<Widget> _btcPsbtSummary(AppLocalizations l10n, BitcoinPsbtReview review) {
           ? l10n.btcPsbtFeeUnknown
           : l10n.btcPsbtFee(_formatBtc(fee), symbol),
     ),
-    if (review.account.chain == BitcoinChain.mainnet) ...[
+    if (review.chain == BitcoinChain.mainnet) ...[
       const SizedBox(height: NocturneSpacing.x2),
       _ErrorBanner(message: l10n.btcMainnetWarning),
     ],

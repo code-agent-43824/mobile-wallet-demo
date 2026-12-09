@@ -691,7 +691,7 @@ class WalletFlowController extends ChangeNotifier {
     if (provisioning == null) return;
     await _runBusy(_messages.busyForgettingCard, () async {
       await provisioning.forgetProfile(cardProfileId);
-      // A card's Bitcoin key is its Ethereum key, filed by its address.
+      // A card's Bitcoin account keys are filed by its address.
       await BitcoinKeyStore(store: _store).forget(walletAddress: cardProfileId);
       // The card's biometric PIN is scoped to its address, so it has to go with
       // the profile — otherwise a card the phone no longer knows leaves its PIN
@@ -728,8 +728,8 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
-  /// Whether the active wallet can hold Bitcoin: the phone's or a card's,
-  /// both with their Ethereum key (docs/JOURNAL.md 2026-12-08).
+  /// Whether the active wallet can hold Bitcoin: the phone's or a card's
+  /// (docs/JOURNAL.md 2026-12-09).
   bool get isBitcoinAvailable =>
       _summary != null &&
       (effectiveBackendId == _vault.backendId ||
@@ -790,7 +790,7 @@ class WalletFlowController extends ChangeNotifier {
     await _runBusy(_messages.busyDeletingWallet, () async {
       final address = (await _vault.getWalletSummary())?.address;
       await _vault.clear();
-      // Bitcoin uses the same key, so its public key goes too.
+      // The Bitcoin account keys come from the same phrase, so they go too.
       if (address != null) {
         await BitcoinKeyStore(store: _store).forget(walletAddress: address);
       }

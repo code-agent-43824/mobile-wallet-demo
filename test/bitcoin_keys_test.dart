@@ -10,6 +10,7 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_local_data.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_wallet_reader.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
@@ -37,10 +38,6 @@ final bip32.BIP32 _root = bip32.BIP32.fromSeed(bip39.mnemonicToSeed(_mnemonic));
 
 /// Its well-known Ethereum address.
 const _ethAddress = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
-
-/// Cross-checked with embit (docs/JOURNAL.md 2026-12-08).
-const _publicKey =
-    '0237b0bb7a8288d38ed49a524b5dc98cff3eb5ca824c9f9dc0dfdb3d9cd600f299';
 
 final _secp256k1Order = BigInt.parse(
   'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141',
@@ -90,56 +87,6 @@ void main() {
     mnemonic: _mnemonic,
     privateKeyHex: hex.encode(_ethKey),
   );
-
-  test('the phone uses its Ethereum key on every network', () async {
-    expect(
-      EthPrivateKey(_ethKey).address.with0x.toLowerCase(),
-      _ethAddress.toLowerCase(),
-    );
-    final publicKey = await PhoneBitcoinAccess(material).publicKey();
-    expect(publicKey, _publicKey);
-    expect(
-      BitcoinAccount(
-        chain: BitcoinChain.testnet4,
-        publicKeyHex: publicKey,
-      ).address,
-      'tb1qgsvdpdxec8hsu57lhxg5xem7refr233zqds492',
-    );
-    expect(
-      BitcoinAccount(
-        chain: BitcoinChain.mainnet,
-        publicKeyHex: publicKey,
-      ).address,
-      'bc1qgsvdpdxec8hsu57lhxg5xem7refr233z2ttx7e',
-    );
-  });
-
-  test('a card reveals the same key from one signature', () async {
-    final session = _FakeCardSession();
-    expect(await CardBitcoinAccess(session).publicKey(), _publicKey);
-    expect(session.signatures, 1);
-  });
-
-  test(
-    'a card signs like the phone, low-s even when it returns high-s',
-    () async {
-      final digest = List<int>.generate(32, (i) => i * 7);
-      final phone = await PhoneBitcoinAccess(material).signer()(digest, 1);
-      for (final highS in [false, true]) {
-        final card = await CardBitcoinAccess(
-          _FakeCardSession(highS: highS),
-        ).signer()(digest, 1);
-        // RFC 6979 on both sides: the same DER signature and sighash byte.
-        expect(card, phone, reason: 'highS: $highS');
-      }
-    },
-  );
-
-  test('a card that signs with another key is refused', () async {
-    final other = _FakeCardSession();
-    final wrong = CardBitcoinAccess(_WrongAddressSession(other));
-    await expectLater(wrong.publicKey(), throwsA(anything));
-  });
 
   test('the phone keeps BIP-84 and BIP-44 accounts on both networks', () async {
     final accounts = await PhoneBitcoinAccess(material).accountKeys();
@@ -249,76 +196,119 @@ void main() {
 
   test('keys are filed by wallet and forgotten with what was kept', () async {
     final store = InMemorySecureKeyValueStore();
-    final keys = BitcoinKeyStore(store: store);
-    expect(await keys.read(walletAddress: _ethAddress), isNull);
+    final keyStore = BitcoinKeyStore(store: store);
+    expect(await keyStore.read(walletAddress: _ethAddress), isNull);
 
-    final accounts = await keys.remember(
-      walletAddress: _ethAddress,
-      publicKeyHex: _publicKey,
+    await store.write('wallet.bitcoin.keys.v1', '{"0xold": "02aa"}');
+    final keys = BitcoinWalletKeys(
+      accounts: BitcoinAccountKey.allFromRoot(_root),
     );
-    final account = accounts[BitcoinChain.testnet4]!;
-    expect(
-      (await keys.read(
-        walletAddress: _ethAddress.toLowerCase(),
-      ))![BitcoinChain.testnet4]!.address,
-      account.address,
-    );
+    await keyStore.remember(walletAddress: _ethAddress, keys: keys);
+    // The earlier single-key record goes; nothing private is written.
+    expect(await store.read('wallet.bitcoin.keys.v1'), isNull);
     expect(
       await store.read(BitcoinKeyStore.storageKey),
       isNot(contains(hex.encode(_ethKey))),
     );
+    const chain = BitcoinChain.testnet4;
+    final read = (await keyStore.read(
+      walletAddress: _ethAddress.toLowerCase(),
+    ))!;
+    expect(read.id(chain), keys.id(chain));
+    expect(
+      read.sessionAddress(chain).address,
+      keys.sessionAddress(chain).address,
+    );
+    // BIP-44 is read until a first read finds it unused.
+    expect(read.toRead(chain).map((a) => a.purpose), [
+      BitcoinPurpose.bip84,
+      BitcoinPurpose.bip44,
+    ]);
+    final checked = read.withLegacyUsed(chain, false);
+    expect(checked.toRead(chain).map((a) => a.purpose), [BitcoinPurpose.bip84]);
+    expect(checked.withLegacyUsed(chain, true), same(checked));
+    await keyStore.remember(walletAddress: _ethAddress, keys: checked);
+    expect((await keyStore.read(walletAddress: _ethAddress))!.legacyUsed, {
+      chain: false,
+    });
 
+    final account = keys.segwit(chain);
+    final legacy = keys.toRead(chain).last.owned(index: 0);
     final local = BitcoinLocalData(store);
+    final id = keys.id(chain);
+    final coin = BitcoinUtxo(
+      txid: 'a' * 64,
+      vout: 1,
+      value: BigInt.from(1700),
+      confirmed: true,
+    );
     await local.saveState(
-      account,
-      BitcoinAddressState(
-        confirmed: BigInt.one,
-        pending: BigInt.zero,
-        utxos: const [],
+      id,
+      BitcoinWalletState(
+        chain: chain,
+        addresses: [
+          BitcoinOwnedAddressState(
+            owned: legacy,
+            change: false,
+            index: 0,
+            state: BitcoinAddressState(
+              confirmed: BigInt.from(1700),
+              pending: BigInt.zero,
+              utxos: [coin],
+              activity: const [],
+              source: 'mempool.space',
+            ),
+          ),
+        ],
+        receive: account.owned(index: 0),
+        change: account.owned(change: true, index: 0),
         activity: const [],
         source: 'mempool.space',
+        olderAfter: {legacy.address: 'e' * 64},
       ),
     );
-    expect((await local.cachedState(account))!.fromCache, isTrue);
+    final cached = (await local.cachedState(id))!;
+    expect(cached.fromCache, isTrue);
+    expect(cached.confirmed, BigInt.from(1700));
+    expect(cached.coins.single.owner, legacy);
+    expect(cached.change, account.owned(change: true, index: 0));
+    expect(cached.olderAfter, {legacy.address: 'e' * 64});
 
-    // A waiting send keeps its plan; one the wallet cannot rebuild (a PSBT
-    // with several payees) only its txid. A planned record is laid out as
-    // before, so a send saved by an earlier version stays replaceable.
+    // A waiting send keeps its plan, with the owner of every coin; one the
+    // wallet cannot rebuild (a PSBT with several payees) only its txid.
     final plan = BitcoinTransferPlan(
-      chain: account.chain,
-      changeAddress: account.owned,
-      recipient: account.address,
+      chain: chain,
+      changeAddress: account.owned(change: true, index: 2),
+      recipient: account.address(index: 5),
       amount: BigInt.from(1000),
       fee: BigInt.from(200),
       change: BigInt.from(500),
       feeRate: 1.5,
-      inputs: account.coins([
-        BitcoinUtxo(
-          txid: 'a' * 64,
-          vout: 1,
-          value: BigInt.from(1700),
-          confirmed: true,
-        ),
-      ]),
+      inputs: [BitcoinCoin(coin, legacy)],
     );
     await local.savePending(
-      BitcoinPendingSend.planned(txid: 'b' * 64, plan: plan, account: account),
+      id,
+      BitcoinPendingSend.planned(txid: 'b' * 64, plan: plan),
     );
-    final planned = (await local.pending(account))!;
+    final planned = (await local.pending(id))!;
     expect(planned.txid, 'b' * 64);
-    expect(planned.account, same(account));
+    expect(planned.chain, chain);
     expect(planned.plan!.change, BigInt.from(500));
+    expect(planned.plan!.changeAddress, plan.changeAddress);
+    expect(planned.plan!.inputs.single.owner, legacy);
     expect(planned.plan!.inputs.single.value, BigInt.from(1700));
     await local.savePending(
-      BitcoinPendingSend(txid: 'c' * 64, account: account),
+      id,
+      BitcoinPendingSend(txid: 'c' * 64, chain: chain),
     );
-    final tracked = (await local.pending(account))!;
+    final tracked = (await local.pending(id))!;
     expect(tracked.txid, 'c' * 64);
     expect(tracked.plan, isNull);
 
-    await keys.forget(walletAddress: _ethAddress);
-    expect(await keys.read(walletAddress: _ethAddress), isNull);
-    expect(await local.cachedState(account), isNull);
+    await keyStore.forget(walletAddress: _ethAddress);
+    expect(await keyStore.read(walletAddress: _ethAddress), isNull);
+    expect(await local.cachedState(id), isNull);
+    expect(await local.pending(id), isNull);
   });
 }
 
@@ -345,29 +335,4 @@ bool _isLowSSignatureBy(
   );
   return (ECDSASigner()..init(false, PublicKeyParameter<ECPublicKey>(key)))
       .verifySignature(Uint8List.fromList(digest), ECSignature(r, s));
-}
-
-/// A session whose card answers for another address than its key's.
-class _WrongAddressSession implements CustodySigningSession {
-  _WrongAddressSession(this._inner);
-
-  final _FakeCardSession _inner;
-
-  @override
-  WalletAccountDescriptor get account => const WalletAccountDescriptor(
-    backendId: 'rutoken_nfc',
-    address: '0x0000000000000000000000000000000000000001',
-    derivationPath: "m/44'/60'/0'/0/0",
-  );
-
-  @override
-  Future<RawEcdsaSignature> signDigest(Uint8List digest) =>
-      _inner.signDigest(digest);
-
-  @override
-  Future<RawEcdsaSignature> signDigestAt(String path, Uint8List digest) =>
-      _inner.signDigestAt(path, digest);
-
-  @override
-  Future<void> close() async {}
 }
