@@ -951,15 +951,91 @@ class WalletFlowController extends ChangeNotifier {
     _notify();
   }
 
+  /// «У меня есть фраза»: one flow for the phone and the card, which asks
+  /// where to keep the wallet at its end.
   void goToImportWallet() {
-    if (isRutokenSelected) {
-      goToRutokenImport();
-      return;
-    }
     _errorMessage = null;
-    _stage = WalletFlowStage.importWallet;
+    _stage = WalletFlowStage.phraseImport;
     _notify();
   }
+
+  /// «У меня есть фраза» may keep the wallet on this phone when opened from
+  /// the welcome screen; «Новая карта» offers only the card.
+  bool get phraseImportOnPhone =>
+      _cardSetupReturnStage == WalletFlowStage.welcome;
+
+  /// …and on a card wherever this build drives one.
+  bool get phraseImportOnCard => _rutokenProvisioning != null;
+
+  /// The public side of [phrase]'s keys, derived off the UI isolate.
+  static Future<PhraseKeys> derivePhraseKeys(
+    String phrase,
+    String passphrase,
+  ) => runKeyDerivation(
+    () => PhraseKeys.deriveSync(phrase, passphrase: passphrase),
+  );
+
+  /// The networks chosen for Bitcoin and TON, where a phrase's funds are
+  /// looked for (owner decision, docs/JOURNAL.md 2026-12-09).
+  Future<(BitcoinChain, TonNetwork)> phraseSearchNetworks() async => (
+    await BitcoinChainPreference(_store).read(),
+    await TonNetworkPreference(_store).read(),
+  );
+
+  /// Keeps an entered phrase on this phone: the vault seals it and its
+  /// BIP-39 [passphrase] under [pin]; the TON key of [tonScheme] and what
+  /// [discovery] found are kept beside it.
+  Future<void> savePhraseOnPhone({
+    required String phrase,
+    required String passphrase,
+    required String pin,
+    required PhraseKeys keys,
+    PhraseDiscovery? discovery,
+    TonKeyScheme? tonScheme,
+  }) async {
+    await selectBackend(_vault.backendId);
+    await importWallet(
+      mnemonic: phrase,
+      passphrase: passphrase,
+      pin: pin,
+      keep: (address) async {
+        if (tonScheme != null) {
+          await phoneTon.remember(
+            scheme: tonScheme,
+            publicKey: keys.tonPublicKeys[tonScheme]!,
+          );
+        }
+        await PhraseWalletRecords(_store).save(
+          walletAddress: address,
+          keys: keys,
+          discovery: discovery,
+          tonScheme: tonScheme,
+        );
+      },
+    );
+  }
+
+  /// Writes an entered phrase to a card (its master key and the TON key of
+  /// [tonScheme]); what [discovery] found is kept by the card's address.
+  Future<void> savePhraseOnCard({
+    required String phrase,
+    required String passphrase,
+    required String pin,
+    required PhraseKeys keys,
+    PhraseDiscovery? discovery,
+    TonKeyScheme? tonScheme,
+  }) => _provisionRutoken(
+    mnemonic: phrase,
+    passphrase: passphrase,
+    pin: pin,
+    tonScheme: tonScheme,
+    keep: (address) => PhraseWalletRecords(_store).save(
+      walletAddress: address,
+      keys: keys,
+      discovery: discovery,
+      tonScheme: tonScheme,
+    ),
+  );
 
   void goToRutokenCreate() {
     if (_rutokenProvisioning == null) return;
@@ -973,7 +1049,7 @@ class WalletFlowController extends ChangeNotifier {
     if (_rutokenProvisioning == null) return;
     _errorMessage = null;
     _rutokenGeneratedBackup = null;
-    _stage = WalletFlowStage.rutokenImport;
+    _stage = WalletFlowStage.phraseImport;
     _notify();
   }
 
@@ -1006,11 +1082,15 @@ class WalletFlowController extends ChangeNotifier {
     required String mnemonic,
     required String passphrase,
     required String pin,
+    TonKeyScheme? tonScheme,
+    Future<void> Function(String address)? keep,
   }) {
     return _provisionRutoken(
       mnemonic: mnemonic,
       passphrase: passphrase,
       pin: pin,
+      tonScheme: tonScheme,
+      keep: keep,
     );
   }
 
@@ -1049,6 +1129,8 @@ class WalletFlowController extends ChangeNotifier {
     required String mnemonic,
     required String passphrase,
     required String pin,
+    TonKeyScheme? tonScheme,
+    Future<void> Function(String address)? keep,
   }) async {
     final provisioning = _rutokenProvisioning;
     if (provisioning == null) return;
@@ -1059,7 +1141,9 @@ class WalletFlowController extends ChangeNotifier {
           mnemonic: mnemonic,
           passphrase: passphrase,
           pin: pin,
+          tonScheme: tonScheme,
         );
+        await keep?.call(result.account.address);
         _rutokenProvisioningResult = _messages.cardProvisionSuccess(
           result.account.address,
         );
@@ -1163,9 +1247,14 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
+  /// Keeps [mnemonic] (with its BIP-39 [passphrase]) in the active phone
+  /// vault under [pin]; [keep] then stores what else the wallet needs by its
+  /// address.
   Future<void> importWallet({
     required String mnemonic,
+    String passphrase = '',
     required String pin,
+    Future<void> Function(String address)? keep,
   }) async {
     final busy = isExternalBackendSelected
         ? _messages.busyConnectingCard
@@ -1175,12 +1264,17 @@ class WalletFlowController extends ChangeNotifier {
       if (backend is! KeyStorageBackend) {
         throw VaultFailure(_messages.errorUseCardImportFlow);
       }
-      final material = await backend.importWallet(mnemonic: mnemonic, pin: pin);
+      final material = await backend.importWallet(
+        mnemonic: mnemonic,
+        passphrase: passphrase,
+        pin: pin,
+      );
       _summary = StoredWalletSummary(
         address: material.address,
         backendId: backend.backendId,
         createdAtUtc: DateTime.now().toUtc(),
       );
+      await keep?.call(material.address);
       _material = material;
       _pendingBiometricPin = pin;
       _seedPhraseToShow = null;

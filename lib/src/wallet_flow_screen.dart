@@ -32,6 +32,7 @@ import 'error_text.dart';
 import 'errors/app_error.dart';
 import 'key_storage/backend_registry.dart';
 import 'key_storage/custody_backend.dart';
+import 'key_storage/key_derivation.dart';
 import 'key_storage/key_storage_backend.dart';
 import 'key_storage/bitcoin_key_store.dart';
 import 'key_storage/phone_secure_vault.dart';
@@ -41,6 +42,10 @@ import 'key_storage/rutoken_method_channel_adapter.dart';
 import 'key_storage/rutoken_provisioning.dart';
 import 'key_storage/rutoken_ton_vault.dart';
 import 'key_storage/secure_key_value_store.dart';
+import 'phrase/phrase_discovery.dart';
+import 'phrase/phrase_keys.dart';
+import 'phrase/phrase_wallet_records.dart';
+import 'phrase/wallet_phrase.dart';
 import 'qr/qr_scanner.dart';
 import 'qr/ur_qr.dart';
 import 'ton/keeper_sign_request.dart';
@@ -83,6 +88,7 @@ import 'walletconnect/wallet_connect_v2.dart';
 part 'wallet_flow_controller.dart';
 part 'wallet_flow_screen_widgets.dart';
 part 'wallet_flow_screen_onboarding.dart';
+part 'wallet_flow_screen_phrase.dart';
 part 'wallet_flow_screen_unlocked.dart';
 part 'wallet_flow_screen_tabs.dart';
 part 'wallet_flow_screen_connections.dart';
@@ -98,10 +104,9 @@ enum WalletFlowStage {
   loading,
   welcome,
   createWallet,
-  importWallet,
+  phraseImport,
   showSeed,
   rutokenCreate,
-  rutokenImport,
   rutokenBackup,
   addCard,
   biometricPrompt,
@@ -657,10 +662,11 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           onSubmit: controller.createWallet,
           onBack: controller.goToWelcome,
         );
-      case WalletFlowStage.importWallet:
-        return _ImportWalletStage(
-          onSubmit: controller.importWallet,
-          onBack: controller.goToWelcome,
+      case WalletFlowStage.phraseImport:
+        return _PhraseImportStage(
+          controller: controller,
+          bitcoinClient: widget.bitcoinClient,
+          tonClient: widget.tonClient,
         );
       case WalletFlowStage.showSeed:
         return _SeedPhraseStage(
@@ -670,12 +676,6 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       case WalletFlowStage.rutokenCreate:
         return _RutokenCreateStage(
           onGenerate: controller.prepareRutokenGeneratedBackup,
-          onBack: controller.leaveCardSetup,
-        );
-      case WalletFlowStage.rutokenImport:
-        return _RutokenImportStage(
-          controller: controller,
-          onSubmit: controller.provisionImportedRutoken,
           onBack: controller.leaveCardSetup,
         );
       case WalletFlowStage.rutokenBackup:

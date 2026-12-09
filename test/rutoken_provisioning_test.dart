@@ -9,6 +9,7 @@ import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/auth/wallet_operation_auth.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
@@ -20,8 +21,12 @@ import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapte
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_discovery.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
 import 'package:mobile_wallet_demo/src/transactions/hardened_transaction_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_tracker.dart';
@@ -222,6 +227,78 @@ void main() {
       tonScheme: TonKeyScheme.slip10,
     );
     expect(hex.encode(adapter.tonPublicKey!), phoneTonSlip10PublicKey);
+  });
+
+  test('saving a found phrase on a card keeps what the search found under '
+      'the card address', () async {
+    final store = InMemorySecureKeyValueStore();
+    final adapter = _TonProvisioningAdapter();
+    final controller = WalletFlowController(
+      store: store,
+      biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+      rutokenNativeAdapter: adapter,
+    );
+    addTearDown(controller.dispose);
+    await controller.loadInitialState();
+    final keys = PhraseKeys.deriveSync(phoneTestPhrase);
+    final legacy = keys.bitcoinAccount(
+      BitcoinPurpose.bip44,
+      BitcoinChain.testnet4,
+    )!;
+    await controller.savePhraseOnCard(
+      phrase: phoneTestPhrase,
+      passphrase: '',
+      pin: '1234',
+      keys: keys,
+      tonScheme: TonKeyScheme.slip10,
+      discovery: PhraseDiscovery(
+        keys: keys,
+        bitcoinChain: BitcoinChain.testnet4,
+        tonNetwork: TonNetwork.testnet,
+        bitcoin: [
+          BitcoinAccountDiscovery(
+            account: legacy,
+            used: [
+              DiscoveredBitcoinAddress(
+                change: false,
+                index: 0,
+                address: 'n1',
+                confirmed: BigInt.one,
+                pending: BigInt.zero,
+              ),
+            ],
+            nextReceiveIndex: 1,
+            nextChangeIndex: 0,
+          ),
+        ],
+        ton: [
+          TonWalletDiscovery(
+            wallet: keys.tonWallets.singleWhere(
+              (wallet) =>
+                  wallet.scheme == TonKeyScheme.slip10 &&
+                  wallet.version == TonWalletVersion.v3r2,
+            ),
+            status: 'active',
+            balance: BigInt.one,
+            hasJettons: false,
+          ),
+        ],
+      ),
+    );
+
+    final address = controller.summary!.address;
+    expect(address, keys.ethereumAddress!.toLowerCase());
+    expect(hex.encode(adapter.tonPublicKey!), phoneTonSlip10PublicKey);
+    final bitcoin = (await BitcoinKeyStore(
+      store: store,
+    ).read(walletAddress: address))!;
+    expect(bitcoin.legacyUsed, {BitcoinChain.testnet4: true});
+    expect(
+      await TonWalletVersionStore(
+        store,
+      ).read(TonNetwork.testnet, phoneTonSlip10PublicKey),
+      {TonWalletVersion.v3r2},
+    );
   });
 
   test('a card that returns another TON key gets no master key', () async {

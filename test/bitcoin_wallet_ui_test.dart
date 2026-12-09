@@ -92,7 +92,7 @@ void main() {
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
   testWidgets(
-    'Bitcoin: turned on with the PIN, sends, speeds up and falls back to the cache',
+    'Bitcoin: found at import, sends, speeds up and falls back to the cache',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -119,13 +119,11 @@ void main() {
       await tester.pumpAndSettle();
       await importBitcoinTestWallet(tester);
 
-      // Bitcoin sits next to TON in the network picker.
+      // Bitcoin sits next to TON in the network picker, on from the import:
+      // the search kept the account keys.
       await _tap(tester, find.text('Ethereum Mainnet'));
       await _tap(tester, find.text('Bitcoin'));
-      expect(await store.read(BitcoinKeyStore.storageKey), isNull);
-
-      await _tap(tester, find.text('Включить Bitcoin'));
-      await _confirmWithPin(tester, 'Bitcoin включён.');
+      expect(find.text('Включить Bitcoin'), findsNothing);
       final stored = await store.read(BitcoinKeyStore.storageKey);
       expect(stored, isNotNull);
       // Public keys only: the account keys, BIP-44 marked as used.

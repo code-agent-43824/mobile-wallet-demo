@@ -179,18 +179,6 @@ void main() {
           await _tapShown(tester, find.text('Ethereum Mainnet'));
           await _tapShown(tester, find.text('Bitcoin'));
 
-          // Turning Bitcoin on: the shared confirmation sheet.
-          await _tapShown(tester, find.text('Включить Bitcoin'));
-          // At large text the keypad scrolls; each key is brought into view.
-          for (final digit in '1234'.split('')) {
-            await _tapShown(
-              tester,
-              find.byKey(ValueKey<String>('pin-key-$digit')),
-            );
-          }
-          await _tapShown(tester, find.text('Подтвердить'));
-          await _tapShown(tester, find.text('Продолжить'));
-
           await _tapShown(tester, find.text('Получить'));
           await _tapShown(tester, find.text('Закрыть'));
 

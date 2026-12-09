@@ -133,8 +133,6 @@ _connected(WidgetTester tester) async {
   await importBitcoinTestWallet(tester);
   await _tap(tester, find.text('Ethereum Mainnet'));
   await _tap(tester, find.text('Bitcoin'));
-  await _tap(tester, find.text('Включить Bitcoin'));
-  await _confirmWithPin(tester, 'Bitcoin включён.');
   // The session names the first BIP-84 address.
   final account = segwit.owned(index: 0);
 

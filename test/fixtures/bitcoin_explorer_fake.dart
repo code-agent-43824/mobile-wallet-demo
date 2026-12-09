@@ -43,10 +43,22 @@ Future<void> importBitcoinTestWallet(WidgetTester tester) async {
   }
 
   await tap(find.text('Импортировать seed-фразу'));
+  await tester.enterText(find.byType(EditableText).first, bitcoinTestMnemonic);
+  await tester.pump();
+  final search = find.text('Найти средства');
+  await tester.ensureVisible(search);
+  await tester.pump();
+  await tester.tap(search);
+  // The search runs on the test's explorer and an unreachable TON service;
+  // its pauses pass on the fake clock.
+  final save = find.text('Сохранить на этом телефоне');
+  for (var step = 0; step < 600 && save.evaluate().isEmpty; step++) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+  await tap(save);
   final fields = find.byType(EditableText);
-  await tester.enterText(fields.at(0), bitcoinTestMnemonic);
+  await tester.enterText(fields.at(0), '1234');
   await tester.enterText(fields.at(1), '1234');
-  await tester.enterText(fields.at(2), '1234');
   await tap(find.text('Импортировать кошелёк'));
   await tap(find.text('Пока без биометрии'));
 }
