@@ -155,7 +155,7 @@ void main() {
     final keys = PhraseKeys.deriveSync(phrase);
     final vault = PhoneSecureVault(store: store);
     expect(
-      (await vault.getWalletSummary())?.address.toLowerCase(),
+      (await vault.getWalletSummary())?.address?.toLowerCase(),
       keys.ethereumAddress!.toLowerCase(),
     );
     expect(
@@ -213,7 +213,7 @@ void main() {
     );
     final vault = PhoneSecureVault(store: store);
     expect(
-      (await vault.getWalletSummary())?.address.toLowerCase(),
+      (await vault.getWalletSummary())?.address?.toLowerCase(),
       keys.ethereumAddress!.toLowerCase(),
     );
     expect(

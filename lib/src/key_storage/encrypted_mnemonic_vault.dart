@@ -80,7 +80,7 @@ class EncryptedMnemonicVault {
     required String mnemonic,
     String passphrase = '',
     required String pin,
-    required String address,
+    String? address,
     required String derivationPath,
     String? publicKeyHex,
   }) => _serialize(() async {
@@ -442,7 +442,7 @@ class EncryptedMnemonicRecord {
   const EncryptedMnemonicRecord({
     required this.schemaVersion,
     required this.backendId,
-    required this.address,
+    this.address,
     this.publicKeyHex,
     required this.createdAtUtc,
     required this.derivationPath,
@@ -464,7 +464,7 @@ class EncryptedMnemonicRecord {
     return EncryptedMnemonicRecord(
       schemaVersion: json['schemaVersion'] as int,
       backendId: json['backendId'] as String,
-      address: json['address'] as String,
+      address: json['address'] as String?,
       publicKeyHex: json['publicKeyHex'] as String?,
       createdAtUtc: json['createdAtUtc'] as String,
       derivationPath: json['derivationPath'] as String,
@@ -487,7 +487,10 @@ class EncryptedMnemonicRecord {
 
   final int schemaVersion;
   final String backendId;
-  final String address;
+
+  /// The phrase's Ethereum address, or null for a TON-only phrase, which
+  /// has none (owner decision, docs/JOURNAL.md 2026-12-09).
+  final String? address;
   final String? publicKeyHex;
   final String createdAtUtc;
   final String derivationPath;
@@ -541,7 +544,7 @@ class EncryptedMnemonicRecord {
     return <String, dynamic>{
       'schemaVersion': schemaVersion,
       'backendId': backendId,
-      'address': address,
+      if (address != null) 'address': address,
       if (publicKeyHex != null) 'publicKeyHex': publicKeyHex,
       'createdAtUtc': createdAtUtc,
       'derivationPath': derivationPath,

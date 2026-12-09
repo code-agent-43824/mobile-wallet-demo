@@ -22,12 +22,12 @@ final class PhraseWalletRecords {
   /// address. A chain [discovery] could not read keeps no result, and its
   /// page looks again on first open.
   Future<void> save({
-    required String walletAddress,
+    required String? walletAddress,
     required PhraseKeys keys,
     PhraseDiscovery? discovery,
     TonKeyScheme? tonScheme,
   }) async {
-    if (keys.bitcoinAccounts.isNotEmpty) {
+    if (walletAddress != null && keys.bitcoinAccounts.isNotEmpty) {
       var bitcoin = BitcoinWalletKeys(accounts: keys.bitcoinAccounts);
       if (discovery != null && discovery.bitcoin != null) {
         bitcoin = bitcoin.withLegacyUsed(

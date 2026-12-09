@@ -132,7 +132,7 @@ final class PhoneTonVault {
   }
 
   static String _walletId(StoredWalletSummary summary) =>
-      '${summary.address}|${summary.createdAtUtc.toIso8601String()}';
+      '${summary.address ?? ''}|${summary.createdAtUtc.toIso8601String()}';
 
   // Off the UI isolate ([runKeyDerivation]); static, so the closures sent
   // there hold nothing but their arguments.

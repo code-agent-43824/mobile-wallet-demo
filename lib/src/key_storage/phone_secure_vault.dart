@@ -126,6 +126,35 @@ class PhoneSecureVault implements KeyStorageBackend {
     );
   }
 
+  /// Keeps a TON-only phrase (owner decision, docs/JOURNAL.md 2026-12-09):
+  /// 24 words of TON's own scheme that are not BIP-39, so the wallet has no
+  /// Ethereum or Bitcoin key and its summary no address.
+  Future<StoredWalletSummary> importTonPhrase({
+    required String phrase,
+    required String pin,
+  }) async {
+    if (await hasWallet()) {
+      throw const VaultFailure.coded(AppErrorCode.walletAlreadyExists);
+    }
+    final normalized = _normalizeMnemonic(phrase);
+    if (bip39.validateMnemonic(normalized) ||
+        WalletPhrase.tonKind(normalized) != TonPhraseKind.basic) {
+      throw const InvalidMnemonicFailure();
+    }
+    lock();
+    await _vault.create(
+      mnemonic: normalized,
+      pin: pin,
+      derivationPath: derivationPath,
+    );
+    return (await getWalletSummary())!;
+  }
+
+  /// Proves [pin] (or, without one, biometrics) opens the phrase, under the
+  /// same attempt limit as unlocking, and keeps nothing: the locked screen
+  /// of a wallet whose phrase has no Ethereum key.
+  Future<void> verifyAccess({String? pin}) => withPhrase(pin: pin, use: (_) {});
+
   @override
   Future<WalletMaterial> unlock({required String pin}) async {
     if (isUnlocked) return _cachedMaterial!;
@@ -176,6 +205,10 @@ class PhoneSecureVault implements KeyStorageBackend {
     UnlockedPhrase secret,
     EncryptedMnemonicRecord record,
   ) {
+    final address = record.address;
+    if (address == null) {
+      throw const VaultFailure.coded(AppErrorCode.walletTonOnly);
+    }
     if (!bip39.validateMnemonic(secret.phrase)) {
       throw const InvalidPinFailure();
     }
@@ -184,7 +217,7 @@ class PhoneSecureVault implements KeyStorageBackend {
       passphrase: secret.passphrase,
       derivationPath: record.derivationPath,
     );
-    if (material.address.toLowerCase() != record.address.toLowerCase()) {
+    if (material.address.toLowerCase() != address.toLowerCase()) {
       throw const InvalidPinFailure();
     }
     return material;

@@ -269,6 +269,7 @@
   "walletsNewCardSlot": "Новая карта — создать или импортировать ключ",
   "errWalletAlreadyExists": "На этом телефоне уже есть кошелёк. Сначала удалите его или используйте другое хранилище.",
   "errWalletNotInitialized": "Кошелёк ещё не создан.",
+  "errWalletTonOnly": "Фраза этого кошелька — только для TON: Ethereum и Bitcoin у него нет.",
   "errInvalidPin": "Неверный PIN.",
   "errInvalidMnemonic": "Seed-фраза не прошла проверку. Проверьте слова и их порядок.",
   "errBiometricUnavailable": "Биометрия недоступна на этом устройстве.",

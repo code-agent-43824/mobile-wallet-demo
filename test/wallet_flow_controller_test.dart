@@ -67,14 +67,14 @@ void main() {
     );
     expect(controller.stage, WalletFlowStage.biometricPrompt);
     expect(
-      controller.summary!.address.toLowerCase(),
+      controller.summary!.address!.toLowerCase(),
       keys.ethereumAddress!.toLowerCase(),
     );
     // Bitcoin and TON open without being switched on.
     expect(
       await BitcoinKeyStore(
         store: store,
-      ).read(walletAddress: controller.summary!.address),
+      ).read(walletAddress: controller.summary!.address!),
       isNotNull,
     );
     expect(
@@ -89,6 +89,44 @@ void main() {
     expect(controller.material, isNull);
 
     expect(notifications, greaterThan(0));
+    controller.dispose();
+  });
+
+  test('a TON-only phrase is kept on the phone without Ethereum or Bitcoin, '
+      'and its PIN still unlocks', () async {
+    final store = InMemorySecureKeyValueStore();
+    final controller = buildController(store: store);
+    await controller.loadInitialState();
+    controller.goToImportWallet();
+
+    final keys = await WalletFlowController.derivePhraseKeys(_tonOnly, '');
+    expect(keys.ethereumAddress, isNull);
+    await controller.savePhraseOnPhone(
+      phrase: _tonOnly,
+      passphrase: '',
+      pin: '1234',
+      keys: keys,
+      tonScheme: TonKeyScheme.native,
+    );
+    expect(controller.stage, WalletFlowStage.biometricPrompt);
+    expect(controller.summary!.address, isNull);
+    expect(controller.hasEthereum, isFalse);
+    expect(
+      (await controller.phoneTon.getAccount())?.publicKeyHex,
+      hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!),
+    );
+    expect(await store.read(BitcoinKeyStore.storageKey), isNull);
+
+    await controller.completeBiometricChoice(false);
+    expect(controller.stage, WalletFlowStage.unlocked);
+
+    controller.lockWallet();
+    await controller.unlockWallet('0000');
+    expect(controller.stage, WalletFlowStage.locked);
+    expect(controller.errorMessage, isNotNull);
+    await controller.unlockWallet('1234');
+    expect(controller.stage, WalletFlowStage.unlocked);
+    expect(controller.material, isNull);
     controller.dispose();
   });
 
@@ -138,3 +176,9 @@ void main() {
     },
   );
 }
+
+// A TON phrase that is not BIP-39 (also in phrase_keys_test.dart).
+const _tonOnly =
+    'skate achieve plate stereo noise scrub aspect online winter figure beef '
+    'prison crunch release expire senior record twenty federal turn bone junk '
+    'kick gun';

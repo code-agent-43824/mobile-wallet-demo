@@ -1,11 +1,16 @@
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/airgap/account_export.dart';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
+import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
 void main() {
@@ -303,5 +308,92 @@ void main() {
         throwsA(isA<CorruptVaultPayloadFailure>()),
       );
     });
+
+    test('keeps a TON-only phrase without an Ethereum address', () async {
+      final keys = PhraseKeys.deriveSync(_tonOnly);
+      expect(keys.ethereumAddress, isNull);
+
+      final summary = await vault.importTonPhrase(
+        phrase: _tonOnly,
+        pin: '123456',
+      );
+      expect(summary.address, isNull);
+      expect(summary.hasEthereum, isFalse);
+      expect(
+        await store.read(PhoneSecureVault.storageKey),
+        isNot(contains('"address"')),
+      );
+
+      // No Ethereum key to open; the PIN is still checked by the vault.
+      await expectLater(
+        vault.unlock(pin: '123456'),
+        throwsA(
+          isA<VaultFailure>().having(
+            (f) => f.errorCode,
+            'code',
+            AppErrorCode.walletTonOnly,
+          ),
+        ),
+      );
+      await vault.verifyAccess(pin: '123456');
+      await expectLater(
+        vault.verifyAccess(pin: '000000'),
+        throwsA(isA<InvalidPinFailure>()),
+      );
+
+      final publicKey = keys.tonPublicKeys[TonKeyScheme.native]!;
+      final ton = PhoneTonVault(vault: vault, store: store);
+      final account = await ton.remember(
+        scheme: TonKeyScheme.native,
+        publicKey: publicKey,
+      );
+      expect(await ton.getAccount(), isNotNull);
+      final hash = Uint8List.fromList(List.filled(32, 7));
+      final signature = await ton.sign(
+        account: account,
+        hash: hash,
+        pin: '123456',
+      );
+      expect(
+        await Ed25519().verify(
+          hash,
+          signature: Signature(
+            signature,
+            publicKey: SimplePublicKey(publicKey, type: KeyPairType.ed25519),
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('keeps only a TON phrase as a TON-only wallet', () async {
+      await expectLater(
+        vault.importTonPhrase(
+          phrase:
+              'abandon abandon abandon abandon abandon abandon abandon '
+              'abandon abandon abandon abandon about',
+          pin: '123456',
+        ),
+        throwsA(isA<InvalidMnemonicFailure>()),
+      );
+      expect(await vault.hasWallet(), isFalse);
+      await vault.importTonPhrase(phrase: _tonOnly, pin: '123456');
+      await expectLater(
+        vault.importTonPhrase(phrase: _tonOnly, pin: '123456'),
+        throwsA(
+          isA<VaultFailure>().having(
+            (f) => f.errorCode,
+            'code',
+            AppErrorCode.walletAlreadyExists,
+          ),
+        ),
+      );
+    });
   });
 }
+
+// A TON phrase that is not BIP-39 (also in phrase_keys_test.dart).
+const _tonOnly =
+    'skate achieve plate stereo noise scrub aspect online winter figure beef '
+    'prison crunch release expire senior record twenty federal turn bone junk '
+    'kick gun';

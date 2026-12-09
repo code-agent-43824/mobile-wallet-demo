@@ -7,7 +7,11 @@ class StoredWalletSummary {
     required this.createdAtUtc,
   });
 
-  final String address;
+  /// The wallet's Ethereum address; null for a phone wallet of a TON-only
+  /// phrase, which has no Ethereum or Bitcoin keys.
+  final String? address;
+
+  bool get hasEthereum => address != null;
   final String backendId;
   final DateTime createdAtUtc;
 }

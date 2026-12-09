@@ -596,6 +596,7 @@
   "walletsNewCardSlot": "New card — create or import a key",
   "errWalletAlreadyExists": "This phone already holds a wallet. Remove it first or use another storage.",
   "errWalletNotInitialized": "The wallet has not been set up yet.",
+  "errWalletTonOnly": "This wallet's phrase is for TON only: it has no Ethereum or Bitcoin.",
   "errInvalidPin": "Wrong PIN.",
   "errInvalidMnemonic": "The seed phrase did not pass validation. Check the words and their order.",
   "errBiometricUnavailable": "Biometrics are unavailable on this device.",

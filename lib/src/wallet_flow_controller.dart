@@ -283,6 +283,11 @@ class WalletFlowController extends ChangeNotifier {
   // Read-only surface consumed by the widget layer.
   WalletFlowStage get stage => _stage;
   StoredWalletSummary? get summary => _summary;
+
+  /// Whether the active wallet has Ethereum (and Bitcoin) keys; a phone
+  /// wallet of a TON-only phrase has neither.
+  bool get hasEthereum => _hasEthereum;
+  bool get _hasEthereum => _summary?.hasEthereum ?? false;
   WalletMaterial? get material => _material;
   String? get errorMessage => _errorMessage;
 
@@ -987,27 +992,49 @@ class WalletFlowController extends ChangeNotifier {
     PhraseDiscovery? discovery,
     TonKeyScheme? tonScheme,
   }) async {
+    Future<void> keep(String? address) async {
+      if (tonScheme != null) {
+        await phoneTon.remember(
+          scheme: tonScheme,
+          publicKey: keys.tonPublicKeys[tonScheme]!,
+        );
+      }
+      await PhraseWalletRecords(_store).save(
+        walletAddress: address,
+        keys: keys,
+        discovery: discovery,
+        tonScheme: tonScheme,
+      );
+    }
+
     await selectBackend(_vault.backendId);
+    if (keys.ethereumAddress == null) {
+      await _importTonPhrase(phrase: phrase, pin: pin, keep: keep);
+      return;
+    }
     await importWallet(
       mnemonic: phrase,
       passphrase: passphrase,
       pin: pin,
-      keep: (address) async {
-        if (tonScheme != null) {
-          await phoneTon.remember(
-            scheme: tonScheme,
-            publicKey: keys.tonPublicKeys[tonScheme]!,
-          );
-        }
-        await PhraseWalletRecords(_store).save(
-          walletAddress: address,
-          keys: keys,
-          discovery: discovery,
-          tonScheme: tonScheme,
-        );
-      },
+      keep: keep,
     );
   }
+
+  /// A TON-only phrase on this phone: no Ethereum key, so the wallet's
+  /// summary has no address and its other keys are TON's alone.
+  Future<void> _importTonPhrase({
+    required String phrase,
+    required String pin,
+    required Future<void> Function(String? address) keep,
+  }) => _runBusy(_messages.busyImportingWallet, () async {
+    _summary = await _vault.importTonPhrase(phrase: phrase, pin: pin);
+    await keep(null);
+    _material = null;
+    _pendingBiometricPin = pin;
+    _lastUnlockAuthMethod = WalletAuthMethod.pin;
+    _stage = WalletFlowStage.biometricPrompt;
+    await _closeWalletConnectSessionsOfOtherAccounts();
+  });
 
   /// Writes an entered phrase to a card (its master key and the TON key of
   /// [tonScheme]); what [discovery] found is kept by the card's address.
@@ -1251,7 +1278,11 @@ class WalletFlowController extends ChangeNotifier {
         throw VaultFailure(_messages.errorCardUnlocksPerSignature);
       }
       try {
-        await backend.unlock(pin: pin);
+        if (backend is PhoneSecureVault && !_hasEthereum) {
+          await backend.verifyAccess(pin: pin);
+        } else {
+          await backend.unlock(pin: pin);
+        }
       } finally {
         backend.lock();
         _material = null;
@@ -1317,7 +1348,11 @@ class WalletFlowController extends ChangeNotifier {
         await backend.retrievePinWithBiometrics();
       } else if (backend is KeyStorageBackend) {
         try {
-          await backend.unlockWithBiometrics();
+          if (backend is PhoneSecureVault && !_hasEthereum) {
+            await backend.verifyAccess();
+          } else {
+            await backend.unlockWithBiometrics();
+          }
         } finally {
           backend.lock();
           _material = null;
@@ -1578,7 +1613,7 @@ class WalletFlowController extends ChangeNotifier {
   /// on an account this wallet no longer signs for. Moving it to the new
   /// address instead would tell the dApp that both addresses belong together.
   Future<void> _closeWalletConnectSessionsOfOtherAccounts() async {
-    final address = _summary?.address.toLowerCase();
+    final address = _summary?.address?.toLowerCase();
     final staleTopics = <String>{
       for (final session in _walletConnectService.activeSessions)
         if (!session.accounts.any(
@@ -1836,7 +1871,7 @@ class WalletFlowController extends ChangeNotifier {
           request.chainId != 1) {
         throw Eip4527Exception(_messages.errorLegacyMainnetOnly);
       }
-      final expectedAddress = _summary?.address.toLowerCase();
+      final expectedAddress = _summary?.address?.toLowerCase();
       final requestAddress = request.addressHex?.toLowerCase();
       if (requestAddress != null && requestAddress != expectedAddress) {
         throw Eip4527Exception(

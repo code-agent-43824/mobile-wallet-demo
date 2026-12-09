@@ -194,7 +194,7 @@ void main() {
       topic: 'topic-1',
       method: 'eth_sendTransaction',
       chainId: 'eip155:1',
-      params: <Object?>[_txObject(from: controller.summary!.address)],
+      params: <Object?>[_txObject(from: controller.summary!.address!)],
     );
     await pumpEventQueue();
     expect(controller.pendingRequest, isNotNull);
@@ -520,7 +520,7 @@ void main() {
       topic: 'topic-1',
       method: 'eth_sendTransaction',
       chainId: 'eip155:1',
-      params: <Object?>[_txObject(from: controller.summary!.address)],
+      params: <Object?>[_txObject(from: controller.summary!.address!)],
     );
     await pumpEventQueue();
     expect(controller.pendingRequest, isNotNull);
@@ -565,7 +565,7 @@ void main() {
       transactionService: const LocalTransactionService(),
     );
     final address = Uint8List.fromList(
-      hexToBytes(controller.summary!.address.substring(2)),
+      hexToBytes(controller.summary!.address!.substring(2)),
     );
     final payload = const Eip4527Codec().encodeSignRequest(
       EthSignRequest(
@@ -734,7 +734,7 @@ void main() {
           chainId: 137,
           derivationPath: CryptoKeypath.parse("M/44'/60'/0'/0/0"),
           address: Uint8List.fromList(
-            hexToBytes(controller.summary!.address.substring(2)),
+            hexToBytes(controller.summary!.address!.substring(2)),
           ),
         ),
       ),

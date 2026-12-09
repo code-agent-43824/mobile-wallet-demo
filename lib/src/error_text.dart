@@ -28,6 +28,7 @@ String describeAppError(
   return switch (code) {
     AppErrorCode.walletAlreadyExists => l10n.errWalletAlreadyExists,
     AppErrorCode.walletNotInitialized => l10n.errWalletNotInitialized,
+    AppErrorCode.walletTonOnly => l10n.errWalletTonOnly,
     AppErrorCode.invalidPin => l10n.errInvalidPin,
     AppErrorCode.invalidMnemonic => l10n.errInvalidMnemonic,
     AppErrorCode.biometricUnavailable => l10n.errBiometricUnavailable,

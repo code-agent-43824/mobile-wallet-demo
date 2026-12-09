@@ -471,7 +471,11 @@ class _LockedStage extends StatelessWidget {
         if (summary != null) ...[
           const SizedBox(height: NocturneSpacing.x3),
           Text(
-            '$backendLabel · ${_shortLockAddress(summary.address)}',
+            switch (summary.address) {
+              final String address =>
+                '$backendLabel · ${_shortLockAddress(address)}',
+              null => backendLabel,
+            },
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
               color: context.nocturne.textMuted,

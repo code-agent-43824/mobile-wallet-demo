@@ -15,6 +15,7 @@ enum AppErrorCode {
   // Phone vault.
   walletAlreadyExists,
   walletNotInitialized,
+  walletTonOnly,
   invalidPin,
   invalidMnemonic,
   biometricUnavailable,

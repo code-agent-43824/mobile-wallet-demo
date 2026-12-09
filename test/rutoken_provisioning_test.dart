@@ -267,7 +267,7 @@ void main() {
       ),
     );
 
-    final address = controller.summary!.address;
+    final address = controller.summary!.address!;
     expect(address, keys.ethereumAddress!.toLowerCase());
     expect(hex.encode(adapter.tonPublicKey!), phoneTonSlip10PublicKey);
     final bitcoin = (await BitcoinKeyStore(
@@ -424,7 +424,7 @@ void main() {
     );
     await controller.loadInitialState();
     await createPhoneWallet(controller);
-    final phoneAddress = controller.summary!.address;
+    final phoneAddress = controller.summary!.address!;
     controller.openAddCard();
     await controller.provisionImportedRutoken(
       mnemonic: _mnemonic,
@@ -534,7 +534,7 @@ void main() {
       passphrase: '',
       pin: '1234',
     );
-    final addressA = controller.summary!.address;
+    final addressA = controller.summary!.address!;
 
     // A second card, registered from Настройки while the first is active.
     cardA.account = const WalletAccountDescriptor(
@@ -598,7 +598,7 @@ void main() {
         passphrase: '',
         pin: '1234',
       );
-      final addressA = controller.summary!.address;
+      final addressA = controller.summary!.address!;
       card.account = const WalletAccountDescriptor(
         backendId: 'rutoken_nfc',
         address: _legacyAddress,
@@ -853,7 +853,7 @@ void main() {
       expect(first.material, isNull);
       expect(adapter.openCount, 1);
       expect(adapter.closeCount, 1);
-      final expectedAddress = first.summary!.address;
+      final expectedAddress = first.summary!.address!;
       first.dispose();
 
       final service = FakeWalletConnectService();

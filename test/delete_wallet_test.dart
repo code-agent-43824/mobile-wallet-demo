@@ -62,7 +62,7 @@ void main() {
     );
     await controller.loadInitialState();
     await createPhoneWallet(controller);
-    final address = controller.summary!.address;
+    final address = controller.summary!.address!;
 
     // TON comes from the same phrase: its key, what was read for it, and a
     // dApp session of its W5 wallet must go with the phrase; another
