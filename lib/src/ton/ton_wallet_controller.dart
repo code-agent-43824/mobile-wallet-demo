@@ -12,6 +12,7 @@ import 'ton_network.dart';
 import 'ton_network_preference.dart';
 import 'ton_requests.dart';
 import 'ton_transfer_service.dart';
+import 'ton_wallet_versions.dart';
 
 enum TonSetupMethod {
   phoneCreate,
@@ -27,14 +28,42 @@ enum TonSetupMethod {
       createsPhrase || this == phoneImport || this == cardImport;
 }
 
+/// One wallet on the TON page: a key (the phone's or a card's) and one of
+/// its wallet contracts. Equal selections name the same key and version.
 class TonWalletSelection {
-  const TonWalletSelection.phone(this.account) : card = null;
-  TonWalletSelection.card(RutokenTonProfile profile)
-    : card = profile,
-      account = profile.key.account;
+  TonWalletSelection.phone(this.account) : card = null;
+  TonWalletSelection.card(
+    RutokenTonProfile profile, {
+    TonWalletVersion version = TonWalletVersion.v5r1,
+  }) : card = profile,
+       account = profile.key.account.withVersion(version);
 
   final TonAccount account;
   final RutokenTonProfile? card;
+
+  TonWalletVersion get version => account.version;
+
+  /// The same key's wallet of [target] version.
+  TonWalletSelection withVersion(TonWalletVersion target) => switch (card) {
+    final RutokenTonProfile profile => TonWalletSelection.card(
+      profile,
+      version: target,
+    ),
+    null => TonWalletSelection.phone(account.withVersion(target)),
+  };
+
+  bool sameKey(TonWalletSelection other) =>
+      card?.serial == other.card?.serial &&
+      card?.key.idHex == other.card?.key.idHex &&
+      account.publicKeyHex == other.account.publicKeyHex;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TonWalletSelection && sameKey(other) && other.version == version;
+
+  @override
+  int get hashCode =>
+      Object.hash(card?.serial, card?.key.idHex, account.publicKeyHex, version);
 }
 
 class TonWalletController extends ChangeNotifier {
@@ -43,19 +72,46 @@ class TonWalletController extends ChangeNotifier {
     required RutokenTonVault? card,
     required TonTransferService transfers,
     required TonNetworkPreference networkPreference,
+    required TonWalletScanner scanner,
+    required TonWalletVersionStore versions,
   }) : _phone = phone,
        _card = card,
        _transfers = transfers,
-       _networkPreference = networkPreference;
+       _networkPreference = networkPreference,
+       _scanner = scanner,
+       _versions = versions;
 
   final PhoneTonVault _phone;
   final RutokenTonVault? _card;
   final TonTransferService _transfers;
   final TonNetworkPreference _networkPreference;
+  final TonWalletScanner _scanner;
+  final TonWalletVersionStore _versions;
 
+  /// The phone key's W5 wallet.
   TonWalletSelection? phone;
+
+  /// Each card key's W5 wallet.
   List<TonWalletSelection> cards = const [];
   TonWalletSelection? selection;
+
+  /// Older versions found on [network], by public key; a key missing here
+  /// has not been looked up on it yet.
+  final Map<String, Set<TonWalletVersion>> _older = {};
+  final Set<String> _scanning = {};
+
+  /// Every wallet: each key's W5, then the older versions it has used on
+  /// [network], newest first.
+  List<TonWalletSelection> get wallets => [
+    for (final key in _keys) ...[
+      key,
+      for (final version in TonWalletVersion.values.reversed)
+        if (_older[key.account.publicKeyHex]?.contains(version) ?? false)
+          key.withVersion(version),
+    ],
+  ];
+
+  List<TonWalletSelection> get _keys => [?phone, ...cards];
   TonNetwork _network = TonNetworkPreference.defaultNetwork;
   TonNetwork get network => _network;
   TonSnapshot? snapshot;
@@ -96,11 +152,50 @@ class TonWalletController extends ChangeNotifier {
     } catch (failure) {
       error = failure;
     }
+    await _readVersions();
     loading = false;
     selection = phone ?? cards.firstOrNull;
     _changed();
     await _loadBiometrics();
+    unawaited(_scanVersions());
     await refresh();
+  }
+
+  Future<void> _readVersions() async {
+    _older.clear();
+    for (final key in _keys) {
+      final publicKey = key.account.publicKeyHex;
+      try {
+        final found = await _versions.read(network, publicKey);
+        if (found != null) _older[publicKey] = found;
+      } catch (_) {
+        // Unreadable: the key is looked up again.
+      }
+    }
+  }
+
+  /// Looks up the older versions of every key not yet looked up on
+  /// [network]. Offline, the keys are looked up on the next visit.
+  Future<void> _scanVersions() async {
+    final network = this.network;
+    for (final key in _keys) {
+      final publicKey = key.account.publicKeyHex;
+      final job = '${network.name}.$publicKey';
+      if (_older.containsKey(publicKey) || !_scanning.add(job)) continue;
+      try {
+        final found = await _scanner.olderVersions(
+          key.account.onNetwork(network),
+        );
+        await _versions.save(network, publicKey, found);
+        if (_disposed || network != this.network) return;
+        _older[publicKey] = found;
+        _changed();
+      } on Object {
+        // Looked up again on the next visit.
+      } finally {
+        _scanning.remove(job);
+      }
+    }
   }
 
   /// Deletes the phone wallet: its encrypted phrase, biometric key, cached
@@ -109,15 +204,22 @@ class TonWalletController extends ChangeNotifier {
     final wallet = phone;
     if (_disposed || wallet == null) return;
     await _phone.delete();
-    await _transfers.forget(wallet.account);
+    for (final version in TonWalletVersion.values) {
+      await _transfers.forget(wallet.account.withVersion(version));
+    }
+    final publicKey = wallet.account.publicKeyHex;
     phone = null;
+    if (!_keys.any((key) => key.account.publicKeyHex == publicKey)) {
+      await _versions.forget(publicKey);
+      _older.remove(publicKey);
+    }
     biometricsEnabled = false;
     selection = cards.firstOrNull;
     _reloadSelection();
   }
 
   void select(TonWalletSelection wallet) {
-    if (identical(selection, wallet)) return;
+    if (selection == wallet) return;
     selection = wallet;
     _reloadSelection();
   }
@@ -135,10 +237,18 @@ class TonWalletController extends ChangeNotifier {
       return;
     }
     if (_disposed) return;
+    _network = selected;
+    await _readVersions();
+    if (_disposed) return;
     loading = false;
     networkPreferenceUnavailable = false;
-    _network = selected;
+    // An older version found only on the other network falls back to W5.
+    if (selection case final TonWalletSelection current
+        when !wallets.contains(current)) {
+      selection = current.withVersion(TonWalletVersion.v5r1);
+    }
     _reloadSelection();
+    unawaited(_scanVersions());
   }
 
   void _reloadSelection() {
@@ -240,6 +350,7 @@ class TonWalletController extends ChangeNotifier {
         wallet,
       ];
       select(wallet);
+      unawaited(_scanVersions());
     } else {
       final account = await _phone.importMnemonic(
         mnemonic: phrase,
@@ -250,6 +361,7 @@ class TonWalletController extends ChangeNotifier {
       final wallet = TonWalletSelection.phone(account);
       phone = wallet;
       select(wallet);
+      unawaited(_scanVersions());
       await _loadBiometrics();
     }
   }
@@ -277,7 +389,7 @@ class TonWalletController extends ChangeNotifier {
       quote,
       signerFor(wallet, quote.account, pin: pin, onCardPrompt: onCardPrompt),
     );
-    if (identical(wallet, selection) && quote.account.network == network) {
+    if (wallet == selection && quote.account.network == network) {
       awaitingTransfer = true;
       unawaited(refresh());
     }
@@ -296,8 +408,7 @@ class TonWalletController extends ChangeNotifier {
     final wallet = selection;
     _checkSelection(wallet, quote.request.account);
     final boc = await _transfers.submitDapp(quote, authorize);
-    if (identical(selection, wallet) &&
-        quote.request.account.network == network) {
+    if (selection == wallet && quote.request.account.network == network) {
       unawaited(refresh());
     }
     return boc;
@@ -340,8 +451,9 @@ class TonWalletController extends ChangeNotifier {
   void _checkSelection(TonWalletSelection? wallet, TonAccount account) {
     if (_disposed ||
         wallet == null ||
-        !identical(wallet, selection) ||
+        wallet != selection ||
         wallet.account.publicKeyHex != account.publicKeyHex ||
+        wallet.version != account.version ||
         account.network != network) {
       throw wrongTonAccount;
     }

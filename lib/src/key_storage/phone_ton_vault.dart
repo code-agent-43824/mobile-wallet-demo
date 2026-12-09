@@ -93,7 +93,10 @@ final class PhoneTonVault {
       String phrase,
       EncryptedMnemonicRecord record,
     ) async {
-      if (_accountFromRecord(record).onNetwork(account.network).rawAddress !=
+      if (_accountFromRecord(record)
+              .onNetwork(account.network)
+              .withVersion(account.version)
+              .rawAddress !=
           account.rawAddress) {
         throw const VaultFailure.coded(AppErrorCode.txSenderMismatch);
       }

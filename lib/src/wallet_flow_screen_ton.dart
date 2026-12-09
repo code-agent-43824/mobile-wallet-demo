@@ -47,6 +47,10 @@ class _TonWalletPageState extends State<_TonWalletPage> {
           ? RutokenTonVault(adapter: adapter, store: widget.store)
           : null,
       transfers: TonTransferService(client: _client, store: widget.store),
+      // TON Center backs off on 429 itself; a key missed now is looked up
+      // on the next visit.
+      scanner: TonWalletScanner(_client, retryPause: Duration.zero),
+      versions: TonWalletVersionStore(widget.store),
     );
     unawaited(_wallet.load());
     _poll = Timer.periodic(const Duration(seconds: 12), (_) {
@@ -144,16 +148,15 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                           labelText: l10n.settingsKeyStorage,
                         ),
                         items: [
-                          if (_wallet.phone case final TonWalletSelection phone)
+                          for (final wallet in _wallet.wallets)
                             DropdownMenuItem(
-                              value: phone,
-                              child: Text(l10n.tonPhone),
-                            ),
-                          for (final card in _wallet.cards)
-                            DropdownMenuItem(
-                              value: card,
+                              value: wallet,
                               child: Text(
-                                '${l10n.tonCard} · ${_wallet.accountFor(card).address.substring(0, 12)}…',
+                                _tonWalletLabel(
+                                  l10n,
+                                  wallet,
+                                  _wallet.accountFor(wallet),
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -317,9 +320,10 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                         ),
                     ],
                     // Only the phone keeps a TON key that can be erased; a
-                    // card's key stays on the card.
+                    // card's key stays on the card. Every version of the
+                    // phone key goes with it.
                     if (_wallet.phone case final TonWalletSelection phone
-                        when identical(selected, phone)) ...[
+                        when selected?.sameKey(phone) ?? false) ...[
                       const SizedBox(height: NocturneSpacing.x8 * 2),
                       _DangerZone(onDeleteWallet: () => _deletePhone(phone)),
                     ],
@@ -339,12 +343,16 @@ class _TonWalletPageState extends State<_TonWalletPage> {
   Future<void> _deletePhone(TonWalletSelection phone) async {
     final address = _wallet.accountFor(phone).address;
     if (!await _confirmWalletDeletion(context, address)) return;
-    final raw = phone.account.rawAddress;
+    final versions = [
+      for (final version in TonWalletVersion.values)
+        phone.account.withVersion(version),
+    ];
+    final raw = {for (final account in versions) account.rawAddress};
     try {
       await _tonConnect.init();
       for (final session
           in _tonConnect.sessions
-              .where((session) => session.rawAddress == raw)
+              .where((session) => raw.contains(session.rawAddress))
               .toList()) {
         await _tonConnect.disconnect(session);
       }
@@ -355,7 +363,8 @@ class _TonWalletPageState extends State<_TonWalletPage> {
     if (walletConnect != null) {
       final accounts = {
         for (final network in TonNetwork.values)
-          '${network.caipId}:${phone.account.onNetwork(network).address}',
+          for (final account in versions)
+            '${network.caipId}:${account.onNetwork(network).address}',
       };
       for (final session
           in walletConnect.tonSessions
@@ -950,6 +959,19 @@ Widget _tonPinField(TextEditingController controller, String label) =>
       enableSuggestions: false,
       decoration: InputDecoration(labelText: label),
     );
+
+/// The picker's name for [wallet] at [account] (its address on the page's
+/// network): where its key is, the contract version when it is not W5, and
+/// a card's address.
+String _tonWalletLabel(
+  AppLocalizations l10n,
+  TonWalletSelection wallet,
+  TonAccount account,
+) => [
+  wallet.card == null ? l10n.tonPhone : l10n.tonCard,
+  if (wallet.version != TonWalletVersion.v5r1) wallet.version.label,
+  if (wallet.card != null) '${account.address.substring(0, 12)}…',
+].join(' · ');
 
 String _tonNetworkLabel(AppLocalizations l10n, TonNetwork network) =>
     network.isTestnet ? l10n.tonNetwork : l10n.tonMainnet;

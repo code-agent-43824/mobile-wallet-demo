@@ -8,6 +8,7 @@ import '../transactions/transaction_service.dart';
 import '../ton/ton_account.dart';
 import '../ton/ton_center_client.dart';
 import '../ton/ton_network.dart';
+import '../ton/ton_wallet_versions.dart';
 import 'phrase_keys.dart';
 
 /// A Bitcoin address of the phrase that has seen a transaction.
@@ -69,14 +70,8 @@ final class TonWalletDiscovery {
   final BigInt balance;
   final bool hasJettons;
 
-  /// A deployed or frozen contract, coins, or Jettons waiting on it. An
-  /// empty `uninitialized` state does not count: TON Center reports it for
-  /// addresses never touched (TonAPI says `nonexist`; docs/JOURNAL.md
-  /// 2026-12-09).
-  bool get found => _holdsState(status, balance) || hasJettons;
-
-  static bool _holdsState(String status, BigInt balance) =>
-      status == 'active' || status == 'frozen' || balance > BigInt.zero;
+  /// See [TonWalletUse.found].
+  bool get found => TonWalletUse.holdsState(status, balance) || hasJettons;
 }
 
 /// The result of looking for a phrase's funds on the networks chosen for
@@ -180,10 +175,10 @@ final class PhraseDiscoverer {
          pause: pause,
          retryPause: retryPause,
        ),
-       _ton = ton;
+       _ton = TonWalletScanner(ton, retryPause: retryPause);
 
   final BitcoinGapScanner _scanner;
-  final TonCenterClient _ton;
+  final TonWalletScanner _ton;
 
   /// The wait before the one retry of a failed read.
   final Duration retryPause;
@@ -253,36 +248,19 @@ final class PhraseDiscoverer {
     try {
       final result = <TonWalletDiscovery>[];
       for (final wallet in keys.tonWallets) {
-        final address = wallet.rawAddress(network);
-        final state = await _withRetry(
-          () => _ton.wallet(address, forSigning: false, network: network),
-        );
-        final hasJettons =
-            !TonWalletDiscovery._holdsState(state.status, state.balance) &&
-            (await _withRetry(
-              () => _ton.jettonBalances(address, network: network),
-            )).isNotEmpty;
+        final use = await _ton.check(wallet.account(network));
         result.add(
           TonWalletDiscovery(
             wallet: wallet,
-            status: state.status,
-            balance: state.balance,
-            hasJettons: hasJettons,
+            status: use.status,
+            balance: use.balance,
+            hasJettons: use.hasJettons,
           ),
         );
       }
       return List.unmodifiable(result);
     } on TransactionFailure {
       return null;
-    }
-  }
-
-  Future<T> _withRetry<T>(Future<T> Function() read) async {
-    try {
-      return await read();
-    } on TransactionFailure {
-      if (retryPause > Duration.zero) await Future<void>.delayed(retryPause);
-      return read();
     }
   }
 }

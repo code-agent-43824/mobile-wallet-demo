@@ -303,7 +303,10 @@ class _TonAirGapSheetState extends State<_TonAirGapSheet> {
         Text(_tonNetworkLabel(l10n, _account.network)),
         if (_error case final Object error)
           _ErrorBanner(message: _tonError(l10n, error)),
-        if (_signed case final Uri response) ...[
+        // Tonkeeper's signer pairs with a key's W5 wallet only.
+        if (_account.version != TonWalletVersion.v5r1)
+          _ErrorBanner(message: l10n.errTonAirGapW5Only)
+        else if (_signed case final Uri response) ...[
           Text(l10n.tonKeeperSignature),
           _TonQr(value: response.toString(), label: l10n.tonKeeperSignature),
           TextButton(

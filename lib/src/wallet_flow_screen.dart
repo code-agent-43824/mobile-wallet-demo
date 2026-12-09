@@ -65,6 +65,7 @@ import 'ton/ton_network_preference.dart';
 import 'ton/ton_requests.dart';
 import 'ton/ton_transfer_service.dart';
 import 'ton/ton_wallet_controller.dart';
+import 'ton/ton_wallet_versions.dart';
 import 'transactions/erc20_calldata.dart';
 import 'transactions/hardened_transaction_service.dart';
 import 'transactions/transaction_service.dart';
