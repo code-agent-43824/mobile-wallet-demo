@@ -989,6 +989,7 @@
   "tonRejectRequest": "Decline request",
   "tonDisconnect": "Disconnect",
   "errBitcoinApiUnavailable": "Bitcoin is temporarily unavailable. Try again.",
+  "errBitcoinCardNeedsPhrase": "This card holds no Bitcoin keys. Write it again from the recovery phrase.",
   "errBitcoinAddressInvalid": "This is not a Bitcoin address on the selected network.",
   "errBitcoinAmountTooSmall": "The amount is below 294 sat; the network will not relay such an output.",
   "errBitcoinInsufficientFunds": "Not enough confirmed funds for the amount and the fee.",

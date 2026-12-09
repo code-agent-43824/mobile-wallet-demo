@@ -96,6 +96,13 @@ abstract interface class CustodySigningSession {
 
   Future<RawEcdsaSignature> signDigest(Uint8List digest);
 
+  /// Signs with the key the card derives at [derivationPath] from its master
+  /// key, as Bitcoin does for each address.
+  Future<RawEcdsaSignature> signDigestAt(
+    String derivationPath,
+    Uint8List digest,
+  );
+
   Future<void> close();
 }
 
@@ -373,7 +380,14 @@ class _RutokenCustodySigningSession implements CustodySigningSession {
   final WalletAccountDescriptor account;
 
   @override
-  Future<RawEcdsaSignature> signDigest(Uint8List digest) {
+  Future<RawEcdsaSignature> signDigest(Uint8List digest) =>
+      signDigestAt(account.derivationPath, digest);
+
+  @override
+  Future<RawEcdsaSignature> signDigestAt(
+    String derivationPath,
+    Uint8List digest,
+  ) {
     if (_closed) {
       throw StateError('Rutoken signing session is already closed.');
     }
@@ -386,7 +400,7 @@ class _RutokenCustodySigningSession implements CustodySigningSession {
     }
     return _adapter.signDigest(
       session: _native,
-      derivationPath: account.derivationPath,
+      derivationPath: derivationPath,
       digest: digest,
     );
   }

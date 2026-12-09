@@ -89,12 +89,39 @@ final class BitcoinAccountKey {
     required this.chainCode,
   });
 
+  /// The account at `m/purpose'/coin'/0'` under [root], a BIP-32 master
+  /// key.
+  factory BitcoinAccountKey.fromRoot(
+    bip32.BIP32 root,
+    BitcoinPurpose purpose,
+    BitcoinChain chain,
+  ) {
+    final node = root.derivePath(pathOf(purpose, chain));
+    return BitcoinAccountKey(
+      purpose: purpose,
+      chain: chain,
+      publicKey: Uint8List.fromList(node.publicKey),
+      chainCode: Uint8List.fromList(node.chainCode),
+    );
+  }
+
+  /// Every account the wallet keeps: BIP-84 and BIP-44 on both networks.
+  static List<BitcoinAccountKey> allFromRoot(bip32.BIP32 root) =>
+      <BitcoinAccountKey>[
+        for (final purpose in BitcoinPurpose.values)
+          for (final chain in BitcoinChain.values)
+            BitcoinAccountKey.fromRoot(root, purpose, chain),
+      ];
+
+  static String pathOf(BitcoinPurpose purpose, BitcoinChain chain) =>
+      "m/${purpose.number}'/${chain.coinType}'/0'";
+
   final BitcoinPurpose purpose;
   final BitcoinChain chain;
   final Uint8List publicKey;
   final Uint8List chainCode;
 
-  String get path => "m/${purpose.number}'/${chain.coinType}'/0'";
+  String get path => pathOf(purpose, chain);
 
   late final bip32.BIP32 _node = bip32.BIP32.fromPublicKey(
     publicKey,

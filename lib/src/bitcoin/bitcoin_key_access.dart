@@ -1,34 +1,43 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:bip32/bip32.dart' as bip32;
+import 'package:bip39/bip39.dart' as bip39;
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:convert/convert.dart';
 import 'package:pointycastle/digests/sha256.dart';
-import 'package:web3dart/web3dart.dart' show MsgSignature, ecRecover;
+import 'package:pointycastle/ecc/curves/secp256k1.dart';
+import 'package:web3dart/web3dart.dart'
+    show MsgSignature, bytesToHex, ecRecover, publicKeyToAddress;
 
 import '../auth/external_digest_signer.dart';
+import '../errors/app_error.dart';
 import '../key_storage/custody_backend.dart';
 import '../key_storage/key_storage_backend.dart';
+import 'bitcoin_hd.dart';
 import 'bitcoin_transfer.dart';
 
-/// The key a Bitcoin operation runs with. Bitcoin uses the wallet's Ethereum
-/// key, `m/44'/60'/0'/0/0`, on the phone and on a card alike (owner
-/// decisions, docs/JOURNAL.md 2026-12-08): one compressed public key, one
-/// P2WPKH address per network.
+/// The keys a Bitcoin operation runs with, on the phone or on a card.
+///
+/// The wallet is an HD wallet (owner decisions, docs/JOURNAL.md 2026-12-09):
+/// accounts BIP-84 and BIP-44 under the BIP-32 master key, every input
+/// signed with its own address's key. [publicKey] and [signer] are the
+/// earlier single address on the Ethereum key, until the page moves to the
+/// HD wallet.
 sealed class BitcoinKeyAccess {
   const BitcoinKeyAccess();
 
-  /// The compressed public key, hex.
+  /// The compressed public key of the Ethereum-key address, hex.
   Future<String> publicKey();
 
   BitcoinDigestSigner signer();
 
-  /// Signs each input with the key of its owner. Until the HD wallet, every
-  /// owner is the one Ethereum-key address.
-  BitcoinInputSigner inputSigner() {
-    final sign = signer();
-    return (owner, digest, sighash) => sign(digest, sighash);
-  }
+  /// The account keys, BIP-84 and BIP-44 on both networks.
+  Future<List<BitcoinAccountKey>> accountKeys();
+
+  /// Signs each digest with the key at its owner's path; the signature must
+  /// verify against the owner's public key.
+  BitcoinInputSigner inputSigner();
 }
 
 /// A signer with a private key held for one operation; the caller drops it.
@@ -37,11 +46,15 @@ BitcoinDigestSigner privateKeySigner(String privateKeyHex) {
   return (digest, sighash) async => key.signECDSA(digest, sighash: sighash);
 }
 
-/// The phone wallet, unlocked for one operation.
+/// The phone wallet, unlocked for one operation: keys come from its phrase.
 final class PhoneBitcoinAccess extends BitcoinKeyAccess {
-  const PhoneBitcoinAccess(this.material);
+  PhoneBitcoinAccess(this.material);
 
   final WalletMaterial material;
+
+  late final bip32.BIP32 _root = bip32.BIP32.fromSeed(
+    bip39.mnemonicToSeed(material.mnemonic),
+  );
 
   @override
   Future<String> publicKey() async =>
@@ -49,13 +62,64 @@ final class PhoneBitcoinAccess extends BitcoinKeyAccess {
 
   @override
   BitcoinDigestSigner signer() => privateKeySigner(material.privateKeyHex);
+
+  @override
+  Future<List<BitcoinAccountKey>> accountKeys() async =>
+      BitcoinAccountKey.allFromRoot(_root);
+
+  @override
+  BitcoinInputSigner inputSigner() => (owner, digest, sighash) async {
+    final key = btc.ECPrivate.fromBytes(
+      _root.derivePath(owner.path).privateKey!,
+    );
+    if (key.getPublic().toHex() != owner.publicKeyHex) {
+      throw const ExternalSignatureFailure(
+        'The phrase derives another key at this path.',
+      );
+    }
+    return key.signECDSA(digest, sighash: sighash);
+  };
 }
 
 /// A card, through one open signing session.
 final class CardBitcoinAccess extends BitcoinKeyAccess {
-  const CardBitcoinAccess(this.session);
+  const CardBitcoinAccess(this.session, {this.accounts});
 
   final CustodySigningSession session;
+
+  /// The card's account keys, computed on the phone from the phrase when the
+  /// card was written; null for a card written without them.
+  final List<BitcoinAccountKey>? accounts;
+
+  @override
+  Future<List<BitcoinAccountKey>> accountKeys() async =>
+      accounts ??
+      (throw const VaultFailure.coded(AppErrorCode.bitcoinCardNeedsPhrase));
+
+  /// Signs on the card with the key it derives at the owner's path; the raw
+  /// `r || s` must recover the owner's public key and comes back as low-s.
+  @override
+  BitcoinInputSigner inputSigner() => (owner, digest, sighash) async {
+    final message = Uint8List.fromList(digest);
+    final signature = const EvmSignatureAssembler().recover(
+      digest: message,
+      rawSignature: await session.signDigestAt(owner.path, message),
+      expectedAddress: _keyAddress(owner.publicKeyHex),
+    );
+    return hex.encode(<int>[..._der(signature.r, signature.s), sighash]);
+  };
+
+  /// The Ethereum-style address of a compressed key: what
+  /// [EvmSignatureAssembler] checks a recovered key against.
+  static String _keyAddress(String compressedHex) {
+    final point = ECCurve_secp256k1().curve.decodePoint(
+      Uint8List.fromList(hex.decode(compressedHex)),
+    )!;
+    return bytesToHex(
+      publicKeyToAddress(point.getEncoded(false).sublist(1)),
+      include0x: true,
+    );
+  }
 
   /// What the card signs to reveal its public key: a fixed, labelled hash
   /// that is no transaction on any chain.

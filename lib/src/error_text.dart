@@ -87,6 +87,7 @@ String describeAppError(
     AppErrorCode.txSenderMismatch => l10n.errTxSenderMismatch,
     AppErrorCode.tonApiUnavailable => l10n.errTonApiUnavailable,
     AppErrorCode.bitcoinApiUnavailable => l10n.errBitcoinApiUnavailable,
+    AppErrorCode.bitcoinCardNeedsPhrase => l10n.errBitcoinCardNeedsPhrase,
     AppErrorCode.bitcoinAddressInvalid => l10n.errBitcoinAddressInvalid,
     AppErrorCode.bitcoinAmountTooSmall => l10n.errBitcoinAmountTooSmall,
     AppErrorCode.bitcoinInsufficientFunds => l10n.errBitcoinInsufficientFunds,

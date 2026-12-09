@@ -78,6 +78,7 @@ enum AppErrorCode {
   txSenderMismatch,
   tonApiUnavailable,
   bitcoinApiUnavailable,
+  bitcoinCardNeedsPhrase,
   bitcoinAddressInvalid,
   bitcoinAmountTooSmall,
   bitcoinInsufficientFunds,

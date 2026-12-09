@@ -342,6 +342,12 @@ class _FakeCustodySigningSession implements CustodySigningSession {
     derivationPath: "m/44'/60'/0'/0/0",
   );
 
+  @override
+  Future<RawEcdsaSignature> signDigestAt(String path, Uint8List digest) =>
+      path == account.derivationPath
+      ? signDigest(digest)
+      : throw UnimplementedError(path);
+
   final List<Uint8List> digests = <Uint8List>[];
 
   @override

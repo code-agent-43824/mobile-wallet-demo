@@ -147,21 +147,7 @@ final class PhraseKeys {
         ethereumAddress = EthPrivateKey.fromHex(
           hex.encode(root.derivePath(ethereumPath).privateKey!),
         ).address.eip55With0x;
-        for (final purpose in BitcoinPurpose.values) {
-          for (final chain in BitcoinChain.values) {
-            final account = root.derivePath(
-              "m/${purpose.number}'/${chain.coinType}'/0'",
-            );
-            accounts.add(
-              BitcoinAccountKey(
-                purpose: purpose,
-                chain: chain,
-                publicKey: Uint8List.fromList(account.publicKey),
-                chainCode: Uint8List.fromList(account.chainCode),
-              ),
-            );
-          }
-        }
+        accounts.addAll(BitcoinAccountKey.allFromRoot(root));
         final ton = Bip32Slip10Ed25519.fromSeed(seed).derivePath(tonSlip10Path);
         tonKeys[TonKeyScheme.slip10] = _tonPublicKey(
           ton.privateKey.privKey.toBytes(),
