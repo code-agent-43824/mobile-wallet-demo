@@ -69,6 +69,26 @@ class BitcoinAddressState {
   final bool fromCache;
 }
 
+/// One address at a glance, for finding a phrase's used addresses.
+class BitcoinAddressSummary {
+  const BitcoinAddressSummary({
+    required this.txCount,
+    required this.confirmed,
+    required this.pending,
+  });
+
+  /// Transactions touching it, confirmed and in the mempool.
+  final int txCount;
+
+  /// Confirmed balance, in satoshi.
+  final BigInt confirmed;
+
+  /// The mempool's change to it, in satoshi.
+  final BigInt pending;
+
+  bool get used => txCount > 0;
+}
+
 /// Fee rates in sat/vB for the three speeds offered: the next block, about
 /// half an hour (three blocks) and about an hour (six blocks).
 class BitcoinFeeOptions {
@@ -125,6 +145,23 @@ class BitcoinExplorerClient {
             _activity(tx as Map<String, dynamic>, address),
         ],
         source: Uri.parse(base).host,
+      );
+    });
+  }
+
+  /// One request per address: enough to tell used from unused.
+  Future<BitcoinAddressSummary> addressSummary(
+    BitcoinChain chain,
+    String address,
+  ) {
+    return _firstAnswer(chain, (base) async {
+      final summary = await _getJson(Uri.parse('$base/address/$address'));
+      final chainStats = (summary as Map<String, dynamic>)['chain_stats'];
+      final mempoolStats = summary['mempool_stats'];
+      return BitcoinAddressSummary(
+        txCount: _count(chainStats) + _count(mempoolStats),
+        confirmed: _balance(chainStats),
+        pending: _balance(mempoolStats),
       );
     });
   }
@@ -248,6 +285,12 @@ class BitcoinExplorerClient {
   static BigInt _balance(Object? stats) {
     final map = stats as Map<String, dynamic>;
     return _sats(map['funded_txo_sum']) - _sats(map['spent_txo_sum']);
+  }
+
+  static int _count(Object? stats) {
+    final count = (stats as Map<String, dynamic>)['tx_count'];
+    if (count is int && count >= 0) return count;
+    throw const FormatException('tx_count');
   }
 
   static BitcoinActivity _activity(Map<String, dynamic> tx, String address) {

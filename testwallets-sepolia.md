@@ -33,14 +33,15 @@ drill share usage priority wire clever army hard dentist client infant avoid
 
 ## Bitcoin testnet4
 
-Монеты лежат на адресах P2PKH `m/44'/1'/0'/0/0` тех же фраз (тип монеты 1 — тестовые сети). Перенесены
-2026-12-09 «Отправить всё» с адресов P2WPKH ключа Ethereum (`m/44'/60'/0'/0/0`), которые Bitcoin больше не
-использует (решения — `docs/JOURNAL.md` 2026-12-09). Адреса сверены с embit.
+Первые адреса получения аккаунтов BIP-44 (P2PKH) и BIP-84 (P2WPKH) тех же фраз, тип монеты 1 — тестовые
+сети. Адреса сверены с embit; поиск средств по фразе находит оба аккаунта (проверено вживую 2026-12-09).
 
-| Тестовый кошелёк | Адрес testnet4 | Перевод |
+| Тестовый кошелёк | BIP-44 `m/44'/1'/0'/0/0` | BIP-84 `m/84'/1'/0'/0/0` |
 | --- | --- | --- |
-| Кошелёк 1 | `miTJ3UJgcNyTAPHvNjseHieDJxnK53e8An` | `6083ef0c…7f8d`, 178 321 sat |
-| Кошелёк 2 | `mg4zDi1wyDZhkpkHXuqFEFm1KF6sAv5GMU` | `999c646d…ea58`, 54 094 sat |
+| Кошелёк 1 | `miTJ3UJgcNyTAPHvNjseHieDJxnK53e8An` | `tb1qpq6f2cns7dfwn6czya7qdtjz5c05jl02fyzlpz` |
+| Кошелёк 2 | `mg4zDi1wyDZhkpkHXuqFEFm1KF6sAv5GMU` | `tb1qg3gxl29g2jnvy5kkh92wqr3rukhrpnlqtdvkp2` |
 
-Прежние адреса — ключа Ethereum (`tb1qyzydv…30u3u6`, `tb1qxxhs9…da6f7`) и BIP84 (`tb1qpq6f2…fyzlpz`,
-`tb1qg3gxl…dvkp2`) — пусты.
+На 2026-12-09: у Кошелька 1 на BIP-44 — 178 321 sat (перевод `6083ef0c…7f8d`), на BIP-84 — 307 928 sat;
+у Кошелька 2 на BIP-44 — 54 094 sat (`999c646d…ea58`), BIP-84 использован и пуст. Переводы 2026-12-09
+забрали всё с адресов P2WPKH ключа Ethereum (`m/44'/60'/0'/0/0`: `tb1qyzydv…30u3u6`, `tb1qxxhs9…da6f7`),
+которые Bitcoin больше не использует (решения — `docs/JOURNAL.md` 2026-12-09).

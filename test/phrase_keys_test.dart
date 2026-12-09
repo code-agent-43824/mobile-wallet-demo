@@ -193,7 +193,8 @@ void main() {
   });
 
   // The recorded test wallets: Ethereum addresses, TON Wallet V5R1 testnet
-  // addresses over SLIP-10, and testnet4 coins on BIP-44 `m/44'/1'/0'/0/0`.
+  // addresses over SLIP-10, and the first testnet4 BIP-44 and BIP-84
+  // receive addresses.
   test('the test wallets in testwallets-sepolia.md derive as recorded', () {
     final text = File('testwallets-sepolia.md').readAsStringSync();
     final phrases = RegExp(
@@ -206,8 +207,8 @@ void main() {
       r'`(0Q[A-Za-z0-9_-]{46})`',
     ).allMatches(text).map((m) => m.group(1)!).toList();
     final bitcoin = RegExp(
-      r'\| Кошелёк \d \| `([mn][1-9A-HJ-NP-Za-km-z]{25,34})`',
-    ).allMatches(text).map((m) => m.group(1)!).toList();
+      r'\| Кошелёк \d \| `([mn][1-9A-HJ-NP-Za-km-z]{25,34})` \| `(tb1q[a-z0-9]{38})`',
+    ).allMatches(text).map((m) => (m.group(1)!, m.group(2)!)).toList();
     expect(phrases, hasLength(2));
     expect([ethereum.length, ton.length, bitcoin.length], [2, 2, 2]);
     for (var i = 0; i < phrases.length; i++) {
@@ -227,7 +228,13 @@ void main() {
         keys
             .bitcoinAccount(BitcoinPurpose.bip44, BitcoinChain.testnet4)!
             .address(index: 0),
-        bitcoin[i],
+        bitcoin[i].$1,
+      );
+      expect(
+        keys
+            .bitcoinAccount(BitcoinPurpose.bip84, BitcoinChain.testnet4)!
+            .address(index: 0),
+        bitcoin[i].$2,
       );
     }
   });
