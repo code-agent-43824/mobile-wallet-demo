@@ -39,6 +39,12 @@ enum BitcoinChain {
     BitcoinChain.mainnet => 'bip122:000000000019d6689c085ae165831e93',
   };
 
+  /// The SLIP-44 coin type in BIP-44 and BIP-84 paths: 1 on test networks.
+  int get coinType => switch (this) {
+    BitcoinChain.testnet4 => 1,
+    BitcoinChain.mainnet => 0,
+  };
+
   btc.BitcoinNetwork get network => switch (this) {
     BitcoinChain.testnet4 => btc.BitcoinNetwork.testnet4,
     BitcoinChain.mainnet => btc.BitcoinNetwork.mainnet,
