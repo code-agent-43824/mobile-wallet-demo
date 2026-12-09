@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:math';
 
 import '../bitcoin/bitcoin_explorer_client.dart';
 import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
+import '../bitcoin/bitcoin_wallet_reader.dart';
 import '../transactions/transaction_service.dart';
 import '../ton/ton_center_client.dart';
 import '../ton/ton_network.dart';
@@ -161,26 +161,28 @@ final class PhraseDiscovery {
   }
 }
 
-/// Looks for a phrase's funds. Bitcoin follows the BIP-44 gap limit: each
-/// branch is read until [gapLimit] unused addresses in a row, in batches of
-/// [batchSize] with a [pause] between them for the explorers' rate limits.
-/// TON is read through [TonCenterClient], which paces itself.
+/// Looks for a phrase's funds. Bitcoin follows the BIP-44 gap limit through
+/// [BitcoinGapScanner]; TON is read through [TonCenterClient], which paces
+/// itself.
 final class PhraseDiscoverer {
   PhraseDiscoverer({
     required BitcoinExplorerClient bitcoin,
     required TonCenterClient ton,
-    this.gapLimit = 20,
-    this.batchSize = 5,
-    this.pause = const Duration(milliseconds: 300),
+    int gapLimit = 20,
+    int batchSize = 5,
+    Duration pause = const Duration(milliseconds: 300),
     this.retryPause = const Duration(seconds: 3),
-  }) : _bitcoin = bitcoin,
+  }) : _scanner = BitcoinGapScanner(
+         bitcoin,
+         gapLimit: gapLimit,
+         batchSize: batchSize,
+         pause: pause,
+         retryPause: retryPause,
+       ),
        _ton = ton;
 
-  final BitcoinExplorerClient _bitcoin;
+  final BitcoinGapScanner _scanner;
   final TonCenterClient _ton;
-  final int gapLimit;
-  final int batchSize;
-  final Duration pause;
 
   /// The wait before the one retry of a failed read.
   final Duration retryPause;
@@ -220,69 +222,27 @@ final class PhraseDiscoverer {
   Future<BitcoinAccountDiscovery> _readAccount(
     BitcoinAccountKey account,
   ) async {
-    final receive = await _readBranch(account, change: false);
+    final receive = await _scanner.scan(account, change: false);
     // Change only appears after a spend, which needs a receive first.
-    final change = receive.isEmpty
-        ? const <DiscoveredBitcoinAddress>[]
-        : await _readBranch(account, change: true);
+    final change = receive.any((address) => address.summary.used)
+        ? await _scanner.scan(account, change: true)
+        : const <BitcoinScannedAddress>[];
     return BitcoinAccountDiscovery(
       account: account,
       used: List.unmodifiable(<DiscoveredBitcoinAddress>[
-        ...receive,
-        ...change,
+        for (final address in [...receive, ...change])
+          if (address.summary.used)
+            DiscoveredBitcoinAddress(
+              change: address.change,
+              index: address.index,
+              address: address.owned.address,
+              confirmed: address.summary.confirmed,
+              pending: address.summary.pending,
+            ),
       ]),
-      nextReceiveIndex: _firstUnused(receive),
-      nextChangeIndex: _firstUnused(change),
+      nextReceiveIndex: BitcoinGapScanner.firstUnused(receive),
+      nextChangeIndex: BitcoinGapScanner.firstUnused(change),
     );
-  }
-
-  Future<List<DiscoveredBitcoinAddress>> _readBranch(
-    BitcoinAccountKey account, {
-    required bool change,
-  }) async {
-    final used = <DiscoveredBitcoinAddress>[];
-    var next = 0;
-    var lastUsed = -1;
-    while (next < lastUsed + 1 + gapLimit) {
-      if (next > 0 && pause > Duration.zero) await Future<void>.delayed(pause);
-      final end = min(next + batchSize, lastUsed + 1 + gapLimit);
-      final indexes = <int>[for (var i = next; i < end; i++) i];
-      final addresses = <String>[
-        for (final index in indexes)
-          account.address(change: change, index: index),
-      ];
-      final summaries = await _withRetry(
-        () => Future.wait([
-          for (final address in addresses)
-            _bitcoin.addressSummary(account.chain, address),
-        ]),
-      );
-      for (var i = 0; i < indexes.length; i++) {
-        final summary = summaries[i];
-        if (!summary.used) continue;
-        lastUsed = indexes[i];
-        used.add(
-          DiscoveredBitcoinAddress(
-            change: change,
-            index: indexes[i],
-            address: addresses[i],
-            confirmed: summary.confirmed,
-            pending: summary.pending,
-          ),
-        );
-      }
-      next = end;
-    }
-    return used;
-  }
-
-  static int _firstUnused(List<DiscoveredBitcoinAddress> used) {
-    final indexes = {for (final address in used) address.index};
-    var index = 0;
-    while (indexes.contains(index)) {
-      index++;
-    }
-    return index;
   }
 
   Future<List<TonWalletDiscovery>?> _readTon(

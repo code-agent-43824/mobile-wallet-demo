@@ -118,9 +118,15 @@ class BitcoinExplorerClient {
   final bool _ownsClient;
   final Duration timeout;
 
-  Future<BitcoinAddressState> addressState(BitcoinAccount account) {
-    final address = account.address;
-    return _firstAnswer(account.chain, (base) async {
+  Future<BitcoinAddressState> addressState(BitcoinAccount account) =>
+      addressStateAt(account.chain, account.address);
+
+  /// Balance, coins and the latest history of one address.
+  Future<BitcoinAddressState> addressStateAt(
+    BitcoinChain chain,
+    String address,
+  ) {
+    return _firstAnswer(chain, (base) async {
       final (summary, utxos, txs) = await (
         _getJson(Uri.parse('$base/address/$address')),
         _getJson(Uri.parse('$base/address/$address/utxo')),
@@ -196,9 +202,14 @@ class BitcoinExplorerClient {
   Future<List<BitcoinActivity>> moreActivity(
     BitcoinAccount account,
     String afterTxid,
+  ) => moreActivityAt(account.chain, account.address, afterTxid);
+
+  Future<List<BitcoinActivity>> moreActivityAt(
+    BitcoinChain chain,
+    String address,
+    String afterTxid,
   ) {
-    final address = account.address;
-    return _firstAnswer(account.chain, (base) async {
+    return _firstAnswer(chain, (base) async {
       final txs = await _getJson(
         Uri.parse('$base/address/$address/txs/chain/${_txid(afterTxid)}'),
       );
