@@ -1,0 +1,119 @@
+import 'dart:typed_data';
+
+import 'package:bip32/bip32.dart' as bip32;
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:convert/convert.dart';
+
+import 'bitcoin_explorer_client.dart';
+import 'bitcoin_network.dart';
+
+/// The Bitcoin account kinds the wallet keeps: Native SegWit and legacy
+/// (owner decision, docs/JOURNAL.md 2026-12-09: no Taproot, no BIP-49).
+enum BitcoinPurpose {
+  bip84(84),
+  bip44(44);
+
+  const BitcoinPurpose(this.number);
+
+  final int number;
+}
+
+/// An address the wallet signs for: its public key, the BIP-32 path of that
+/// key, and its kind — Native SegWit (P2WPKH) or legacy (P2PKH).
+final class BitcoinOwnedAddress {
+  BitcoinOwnedAddress({
+    required this.chain,
+    required this.publicKeyHex,
+    required this.path,
+    this.legacy = false,
+  });
+
+  final BitcoinChain chain;
+
+  /// 33-byte compressed public key, hex.
+  final String publicKeyHex;
+
+  /// `m/84'/1'/0'/0/3` and the like.
+  final String path;
+  final bool legacy;
+
+  late final btc.BitcoinBaseAddress baseAddress = legacy
+      ? btc.ECPublic.fromHex(publicKeyHex).toAddress()
+      : btc.ECPublic.fromHex(publicKeyHex).toSegwitAddress();
+
+  late final String address = baseAddress.toAddress(chain.network);
+
+  btc.BitcoinAddressType get scriptType =>
+      legacy ? btc.P2pkhAddressType.p2pkh : btc.SegwitAddressType.p2wpkh;
+
+  /// [path] as BIP-32 indexes, hardened ones with the top bit set.
+  List<int> get pathIndexes => <int>[
+    for (final part in path.split('/').skip(1))
+      part.endsWith("'")
+          ? int.parse(part.substring(0, part.length - 1)) | 0x80000000
+          : int.parse(part),
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is BitcoinOwnedAddress &&
+      other.chain == chain &&
+      other.path == path &&
+      other.publicKeyHex == publicKeyHex &&
+      other.legacy == legacy;
+
+  @override
+  int get hashCode => Object.hash(chain, path, publicKeyHex, legacy);
+}
+
+/// A coin the wallet can spend, with the address that owns it.
+final class BitcoinCoin {
+  const BitcoinCoin(this.utxo, this.owner);
+
+  final BitcoinUtxo utxo;
+  final BitcoinOwnedAddress owner;
+
+  String get txid => utxo.txid;
+  int get vout => utxo.vout;
+  BigInt get value => utxo.value;
+  bool get confirmed => utxo.confirmed;
+}
+
+/// One Bitcoin account `m/purpose'/coin'/0'` as public key and chain code:
+/// enough to derive every receive and change address, never a private key.
+final class BitcoinAccountKey {
+  BitcoinAccountKey({
+    required this.purpose,
+    required this.chain,
+    required this.publicKey,
+    required this.chainCode,
+  });
+
+  final BitcoinPurpose purpose;
+  final BitcoinChain chain;
+  final Uint8List publicKey;
+  final Uint8List chainCode;
+
+  String get path => "m/${purpose.number}'/${chain.coinType}'/0'";
+
+  late final bip32.BIP32 _node = bip32.BIP32.fromPublicKey(
+    publicKey,
+    chainCode,
+  );
+
+  /// The key at `path/change/index`: branch 0 receives, branch 1 is change.
+  Uint8List childPublicKey({bool change = false, required int index}) =>
+      _node.derive(change ? 1 : 0).derive(index).publicKey;
+
+  /// P2WPKH for BIP-84, P2PKH for BIP-44.
+  BitcoinOwnedAddress owned({bool change = false, required int index}) =>
+      BitcoinOwnedAddress(
+        chain: chain,
+        publicKeyHex: hex.encode(childPublicKey(change: change, index: index)),
+        path: '$path/${change ? 1 : 0}/$index',
+        legacy: purpose == BitcoinPurpose.bip44,
+      );
+
+  String address({bool change = false, required int index}) =>
+      owned(change: change, index: index).address;
+}

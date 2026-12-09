@@ -182,7 +182,8 @@ void main() {
     final finalTx = BitcoinPsbt.finalize(signed);
     expect(finalTx.vsize, 141);
     final plan = review.replaceablePlan(vsize: finalTx.vsize)!;
-    expect(plan.account, same(_account));
+    expect(plan.chain, _account.chain);
+    expect(plan.changeAddress, _account.owned);
     expect(plan.recipient, _theirs);
     expect(plan.amount, BigInt.from(30000));
     expect(plan.change, BigInt.from(19800));

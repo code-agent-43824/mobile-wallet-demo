@@ -117,13 +117,14 @@ class BitcoinPsbtReview {
     final recipient = payees.single.address;
     if (recipient == null) return null;
     return BitcoinTransferPlan(
-      account: account,
+      chain: account.chain,
+      changeAddress: account.owned,
       recipient: recipient,
       amount: payees.single.amount,
       fee: fee,
       change: back.isEmpty ? BigInt.zero : back.single.amount,
       feeRate: fee.toDouble() / vsize,
-      inputs: [
+      inputs: account.coins([
         for (final input in inputs)
           BitcoinUtxo(
             txid: input.txid,
@@ -131,7 +132,7 @@ class BitcoinPsbtReview {
             value: input.amount!,
             confirmed: true,
           ),
-      ],
+      ]),
     );
   }
 }

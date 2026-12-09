@@ -289,7 +289,7 @@ void main() {
     await _tap(tester, find.text('Перевод по запросу dApp'));
     expect(find.text(_recipient), findsOneWidget);
     expect(find.text('Сумма: 0.0004 tBTC'), findsOneWidget);
-    expect(find.text('Комиссия: 0.0000028 tBTC (2.0 сат/vB)'), findsOneWidget);
+    expect(find.text('Комиссия: 0.00000282 tBTC (2.0 сат/vB)'), findsOneWidget);
     await _tap(tester, find.text('Подписать и отправить'));
     await _confirmWithPin(tester, 'Перевод отправлен.');
     expect(kit.answer(transfer).result, {'txid': explorer.txid});

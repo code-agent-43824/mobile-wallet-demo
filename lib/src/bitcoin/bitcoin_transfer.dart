@@ -2,29 +2,38 @@ import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 
 import '../errors/app_error.dart';
 import '../transactions/transaction_service.dart';
-import 'bitcoin_explorer_client.dart';
+import 'bitcoin_hd.dart';
 import 'bitcoin_network.dart';
 
-/// Signs one input's digest and returns the DER signature with the sighash
-/// byte, hex. The phone derives its key for it; a card will sign the same
-/// digest.
+/// Signs one digest and returns the DER signature with the sighash byte,
+/// hex.
 typedef BitcoinDigestSigner =
     Future<String> Function(List<int> digest, int sighash);
 
+/// Signs one input's digest with the key of the address that owns it: the
+/// phone derives that key from the phrase, a card signs on its path.
+typedef BitcoinInputSigner =
+    Future<String> Function(
+      BitcoinOwnedAddress owner,
+      List<int> digest,
+      int sighash,
+    );
+
 /// What a send will do, shown before signing: who gets what, the fee, the
-/// change coming back to the same address and the coins spent.
+/// change and where it goes, and the coins spent.
 class BitcoinTransferPlan {
   const BitcoinTransferPlan({
-    required this.account,
+    required this.chain,
     required this.recipient,
     required this.amount,
     required this.fee,
     required this.change,
+    required this.changeAddress,
     required this.feeRate,
     required this.inputs,
   });
 
-  final BitcoinAccount account;
+  final BitcoinChain chain;
   final String recipient;
 
   /// In satoshi, as are [fee] and [change].
@@ -33,8 +42,11 @@ class BitcoinTransferPlan {
 
   /// Zero when it would be dust; then it went to [fee].
   final BigInt change;
+
+  /// Where [change] goes; unused when it is zero.
+  final BitcoinOwnedAddress changeAddress;
   final double feeRate;
-  final List<BitcoinUtxo> inputs;
+  final List<BitcoinCoin> inputs;
 }
 
 class BitcoinSignedTransfer {
@@ -49,57 +61,83 @@ class BitcoinSignedTransfer {
   final String txid;
 }
 
-/// Plans and signs a Native SegWit send from the wallet's single address
-/// (owner decision, docs/JOURNAL.md 2026-12-08: change returns to it).
+/// Plans and signs a send from the wallet's addresses: Native SegWit and
+/// legacy coins alike, each signed with its own key, change to
+/// [BitcoinTransferPlan.changeAddress].
 ///
-/// Only confirmed coins are spent, largest first, and the fee comes from the
-/// exact size of the transaction being built. Replace-by-fee is signalled so
-/// a stuck send can be bumped later.
+/// Only confirmed coins are spent, largest first. The fee comes from the
+/// transaction's size by BIP141 with the largest low-s signatures, so it
+/// never falls below the rate (`bitcoin_base`'s estimate can be 1 vB short,
+/// docs/JOURNAL.md 2026-12-08). Replace-by-fee is signalled so a stuck send
+/// can be bumped later.
 abstract final class BitcoinTransferBuilder {
-  /// The smallest P2WPKH output nodes relay (Bitcoin Core's dust limit).
+  /// The smallest P2WPKH output nodes relay (Bitcoin Core's dust limit): the
+  /// change, which goes to a Native SegWit address, is never below it.
   static final BigInt dust = BigInt.from(294);
 
+  /// Bitcoin Core's dust limit for an output to [address]: three times the
+  /// size of the output and of the input that would spend it.
+  static BigInt dustFor(btc.BitcoinBaseAddress address) {
+    final output = _outputSize(address);
+    final spend = address.type.isSegwit ? 67 : 148;
+    return BigInt.from((output + spend) * 3);
+  }
+
   static BitcoinTransferPlan plan({
-    required BitcoinAccount account,
+    required BitcoinChain chain,
     required String recipient,
     required BigInt amount,
     required double feeRate,
-    required List<BitcoinUtxo> utxos,
+    required List<BitcoinCoin> coins,
+    required BitcoinOwnedAddress changeAddress,
     bool sendAll = false,
   }) {
-    final to = _parse(recipient.trim(), account.chain);
-    if (sendAll) return _planAll(account, recipient.trim(), to, feeRate, utxos);
-    if (amount < dust) {
+    final to = _parse(recipient.trim(), chain);
+    final minimum = dustFor(to);
+    if (sendAll) {
+      return _planAll(
+        chain,
+        recipient.trim(),
+        to,
+        feeRate,
+        coins,
+        changeAddress,
+        minimum,
+      );
+    }
+    if (amount < minimum) {
       throw const TransactionFailure.coded(AppErrorCode.bitcoinAmountTooSmall);
     }
-    final coins = utxos.where((utxo) => utxo.confirmed).toList()
+    final spendable = coins.where((coin) => coin.confirmed).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final chosen = <BitcoinUtxo>[];
+    final chosen = <BitcoinCoin>[];
     var total = BigInt.zero;
-    for (final coin in coins) {
+    for (final coin in spendable) {
       chosen.add(coin);
       total += coin.value;
-      final withChange = _fee(account, chosen, to, amount, true, feeRate);
+      final withChange = _fee(chosen, to, changeAddress, feeRate);
       if (total < amount + withChange) continue;
       final change = total - amount - withChange;
       if (change >= dust) {
         return BitcoinTransferPlan(
-          account: account,
+          chain: chain,
           recipient: recipient.trim(),
           amount: amount,
           fee: withChange,
           change: change,
+          changeAddress: changeAddress,
           feeRate: feeRate,
           inputs: List.unmodifiable(chosen),
         );
       }
       // Change too small to send back: it joins the fee.
       return BitcoinTransferPlan(
-        account: account,
+        chain: chain,
         recipient: recipient.trim(),
         amount: amount,
         fee: total - amount,
         change: BigInt.zero,
+        changeAddress: changeAddress,
         feeRate: feeRate,
         inputs: List.unmodifiable(chosen),
       );
@@ -109,32 +147,35 @@ abstract final class BitcoinTransferBuilder {
 
   /// Every confirmed coin to [recipient], less the fee; no change.
   static BitcoinTransferPlan _planAll(
-    BitcoinAccount account,
+    BitcoinChain chain,
     String recipient,
     btc.BitcoinBaseAddress to,
     double feeRate,
-    List<BitcoinUtxo> utxos,
+    List<BitcoinCoin> coins,
+    BitcoinOwnedAddress changeAddress,
+    BigInt minimum,
   ) {
-    final coins = utxos.where((utxo) => utxo.confirmed).toList();
-    final total = coins.fold(BigInt.zero, (sum, coin) => sum + coin.value);
-    if (coins.isEmpty) {
+    final spendable = coins.where((coin) => coin.confirmed).toList();
+    final total = spendable.fold(BigInt.zero, (sum, coin) => sum + coin.value);
+    if (spendable.isEmpty) {
       throw const TransactionFailure.coded(
         AppErrorCode.bitcoinInsufficientFunds,
       );
     }
-    final fee = _fee(account, coins, to, dust, false, feeRate);
+    final fee = _fee(spendable, to, null, feeRate);
     final amount = total - fee;
-    if (amount < dust) {
+    if (amount < minimum) {
       throw const TransactionFailure.coded(AppErrorCode.bitcoinAmountTooSmall);
     }
     return BitcoinTransferPlan(
-      account: account,
+      chain: chain,
       recipient: recipient,
       amount: amount,
       fee: fee,
       change: BigInt.zero,
+      changeAddress: changeAddress,
       feeRate: feeRate,
-      inputs: List.unmodifiable(coins),
+      inputs: List.unmodifiable(spendable),
     );
   }
 
@@ -142,17 +183,14 @@ abstract final class BitcoinTransferBuilder {
   /// same recipient and amount, a higher fee taken from the change. The fee
   /// rises by at least 1 sat/vB of the new size, the relay's increment.
   static BitcoinTransferPlan bump(BitcoinTransferPlan sent, double feeRate) {
-    final account = sent.account;
-    final to = _parse(sent.recipient, account.chain);
+    final to = _parse(sent.recipient, sent.chain);
     final total = sent.inputs.fold(
       BigInt.zero,
       (sum, coin) => sum + coin.value,
     );
-    final vsize = _vsize(account, sent.inputs, to, sent.amount, true);
-    final byRate = BigInt.from((vsize * feeRate).ceil());
-    // The size estimate rounds weight / 4 down; one vbyte more keeps the
-    // increment at or above 1 sat/vB of the real size.
-    final floor = sent.fee + BigInt.from(vsize + 1);
+    final size = vsize(sent.inputs, [to, sent.changeAddress.baseAddress]);
+    final byRate = BigInt.from((size * feeRate).ceil());
+    final floor = sent.fee + BigInt.from(size);
     final fee = byRate > floor ? byRate : floor;
     if (total < sent.amount + fee) {
       throw const TransactionFailure.coded(
@@ -166,11 +204,12 @@ abstract final class BitcoinTransferBuilder {
       change = BigInt.zero;
     }
     return BitcoinTransferPlan(
-      account: account,
+      chain: sent.chain,
       recipient: sent.recipient,
       amount: sent.amount,
       fee: finalFee,
       change: change,
+      changeAddress: sent.changeAddress,
       feeRate: feeRate,
       inputs: sent.inputs,
     );
@@ -178,23 +217,46 @@ abstract final class BitcoinTransferBuilder {
 
   static Future<BitcoinSignedTransfer> sign(
     BitcoinTransferPlan plan,
-    BitcoinDigestSigner signer,
+    BitcoinInputSigner signer,
   ) async {
-    final account = plan.account;
+    final owners = {
+      for (final coin in plan.inputs) coin.owner.publicKeyHex: coin.owner,
+    };
     final builder = btc.BitcoinTransactionBuilder(
-      outPuts: _outputs(
-        account,
-        _parse(plan.recipient, account.chain),
-        plan.amount,
-        plan.change > BigInt.zero ? plan.change : null,
-      ),
+      outPuts: <btc.BitcoinOutput>[
+        btc.BitcoinOutput(
+          address: _parse(plan.recipient, plan.chain),
+          value: plan.amount,
+        ),
+        if (plan.change > BigInt.zero)
+          btc.BitcoinOutput(
+            address: plan.changeAddress.baseAddress,
+            value: plan.change,
+          ),
+      ],
       fee: plan.fee,
-      network: account.chain.network,
-      utxos: _inputs(account, plan.inputs),
+      network: plan.chain.network,
+      utxos: <btc.UtxoWithAddress>[
+        for (final coin in plan.inputs)
+          btc.UtxoWithAddress(
+            utxo: btc.BitcoinUtxo(
+              txHash: coin.txid,
+              value: coin.value,
+              vout: coin.vout,
+              scriptType: coin.owner.scriptType,
+              blockHeight: 0,
+            ),
+            ownerDetails: btc.UtxoAddressDetails(
+              publicKey: coin.owner.publicKeyHex,
+              address: coin.owner.baseAddress,
+            ),
+          ),
+      ],
       enableRBF: true,
     );
     final transaction = await builder.buildTransactionAsync(
-      (digest, utxo, publicKey, sighash) => signer(digest, sighash),
+      (digest, utxo, publicKey, sighash) =>
+          signer(owners[publicKey]!, digest, sighash),
     );
     return BitcoinSignedTransfer(
       plan: plan,
@@ -202,6 +264,39 @@ abstract final class BitcoinTransferBuilder {
       txid: transaction.txId(),
     );
   }
+
+  /// The virtual size by BIP141 of a transaction spending [inputs] to
+  /// [outputs], with 72-byte signatures (DER with low s and the sighash
+  /// byte): an upper bound of the signed size.
+  static int vsize(
+    List<BitcoinCoin> inputs,
+    List<btc.BitcoinBaseAddress> outputs,
+  ) {
+    final segwit = inputs.any((coin) => !coin.owner.legacy);
+    var base = 4 + 4 + _varIntSize(inputs.length) + _varIntSize(outputs.length);
+    var witness = segwit ? 2 : 0;
+    for (final coin in inputs) {
+      if (coin.owner.legacy) {
+        // Outpoint, script length, <signature> <public key>, sequence.
+        base += 32 + 4 + 1 + (1 + 72 + 1 + 33) + 4;
+        if (segwit) witness += 1;
+      } else {
+        base += 32 + 4 + 1 + 4;
+        witness += 1 + (1 + 72) + (1 + 33);
+      }
+    }
+    for (final output in outputs) {
+      base += _outputSize(output);
+    }
+    return (base * 4 + witness + 3) ~/ 4;
+  }
+
+  static int _outputSize(btc.BitcoinBaseAddress address) {
+    final script = address.toScriptPubKey().toBytes().length;
+    return 8 + _varIntSize(script) + script;
+  }
+
+  static int _varIntSize(int value) => value < 0xfd ? 1 : 3;
 
   static btc.BitcoinBaseAddress _parse(String address, BitcoinChain chain) {
     try {
@@ -212,57 +307,10 @@ abstract final class BitcoinTransferBuilder {
   }
 
   static BigInt _fee(
-    BitcoinAccount account,
-    List<BitcoinUtxo> inputs,
+    List<BitcoinCoin> inputs,
     btc.BitcoinBaseAddress to,
-    BigInt amount,
-    bool withChange,
+    BitcoinOwnedAddress? change,
     double feeRate,
-  ) => BigInt.from(
-    (_vsize(account, inputs, to, amount, withChange) * feeRate).ceil(),
-  );
-
-  static int _vsize(
-    BitcoinAccount account,
-    List<BitcoinUtxo> inputs,
-    btc.BitcoinBaseAddress to,
-    BigInt amount,
-    bool withChange,
-  ) => btc.BitcoinTransactionBuilder.estimateTransactionSize(
-    utxos: _inputs(account, inputs),
-    outputs: _outputs(account, to, amount, withChange ? dust : null),
-    network: account.chain.network,
-    enableRBF: true,
-  );
-
-  static List<btc.BitcoinOutput> _outputs(
-    BitcoinAccount account,
-    btc.BitcoinBaseAddress to,
-    BigInt amount,
-    BigInt? change,
-  ) => <btc.BitcoinOutput>[
-    btc.BitcoinOutput(address: to, value: amount),
-    if (change != null)
-      btc.BitcoinOutput(address: account.segwitAddress, value: change),
-  ];
-
-  static List<btc.UtxoWithAddress> _inputs(
-    BitcoinAccount account,
-    List<BitcoinUtxo> coins,
-  ) => <btc.UtxoWithAddress>[
-    for (final coin in coins)
-      btc.UtxoWithAddress(
-        utxo: btc.BitcoinUtxo(
-          txHash: coin.txid,
-          value: coin.value,
-          vout: coin.vout,
-          scriptType: btc.SegwitAddressType.p2wpkh,
-          blockHeight: 0,
-        ),
-        ownerDetails: btc.UtxoAddressDetails(
-          publicKey: account.publicKeyHex,
-          address: account.segwitAddress,
-        ),
-      ),
-  ];
+  ) =>
+      BigInt.from((vsize(inputs, [to, ?change?.baseAddress]) * feeRate).ceil());
 }

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:convert/convert.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';

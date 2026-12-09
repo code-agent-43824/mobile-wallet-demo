@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../bitcoin/bitcoin_explorer_client.dart';
+import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
 import '../transactions/transaction_service.dart';
 import '../ton/ton_center_client.dart';

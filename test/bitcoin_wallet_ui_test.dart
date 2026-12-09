@@ -189,10 +189,10 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), '0.0004');
       await _tap(tester, find.text('Проверить перевод'));
       expect(
-        find.text('Комиссия: 0.0000028 tBTC (2.0 сат/vB)'),
+        find.text('Комиссия: 0.00000282 tBTC (2.0 сат/vB)'),
         findsOneWidget,
       );
-      expect(find.text('Сдача на ваш адрес: 0.0005972 tBTC'), findsOneWidget);
+      expect(find.text('Сдача на ваш адрес: 0.00059718 tBTC'), findsOneWidget);
       expect(explorer.broadcasts, isEmpty, reason: 'nothing before the PIN');
 
       await _tap(tester, find.text('Подписать и отправить'));

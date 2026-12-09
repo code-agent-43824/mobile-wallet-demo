@@ -3,13 +3,13 @@ import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
 import 'package:bip39/bip39.dart' as bip39;
-import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart' hide hex;
 import 'package:convert/convert.dart';
 import 'package:ton_dart/ton_dart.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'package:web3dart/web3dart.dart' show EthPrivateKey;
 
+import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
 import '../key_storage/key_storage_backend.dart';
 import '../ton/ton_network.dart';
@@ -26,54 +26,6 @@ enum TonKeyScheme {
 
 /// The TON wallet contracts a key is looked up in.
 enum TonWalletVersion { v3r2, v4r2, v5r1 }
-
-/// The Bitcoin account kinds the wallet keeps: Native SegWit and legacy.
-enum BitcoinPurpose {
-  bip84(84),
-  bip44(44);
-
-  const BitcoinPurpose(this.number);
-
-  final int number;
-}
-
-/// One Bitcoin account `m/purpose'/coin'/0'` as public key and chain code:
-/// enough to derive every receive and change address, never a private key.
-final class BitcoinAccountKey {
-  BitcoinAccountKey({
-    required this.purpose,
-    required this.chain,
-    required this.publicKey,
-    required this.chainCode,
-  });
-
-  final BitcoinPurpose purpose;
-  final BitcoinChain chain;
-  final Uint8List publicKey;
-  final Uint8List chainCode;
-
-  String get path => "m/${purpose.number}'/${chain.coinType}'/0'";
-
-  late final bip32.BIP32 _node = bip32.BIP32.fromPublicKey(
-    publicKey,
-    chainCode,
-  );
-
-  /// The key at `path/change/index`: branch 0 receives, branch 1 is change.
-  Uint8List childPublicKey({bool change = false, required int index}) =>
-      _node.derive(change ? 1 : 0).derive(index).publicKey;
-
-  /// P2WPKH for BIP-84, P2PKH for BIP-44.
-  String address({bool change = false, required int index}) {
-    final key = btc.ECPublic.fromBytes(
-      childPublicKey(change: change, index: index),
-    );
-    return switch (purpose) {
-      BitcoinPurpose.bip84 => key.toSegwitAddress().toAddress(chain.network),
-      BitcoinPurpose.bip44 => key.toAddress().toAddress(chain.network),
-    };
-  }
-}
 
 /// One TON wallet contract a key may hold funds in.
 final class TonWalletCandidate {

@@ -18,9 +18,9 @@ class BitcoinPendingSend {
   /// The wallet's own send, which it can always replace.
   BitcoinPendingSend.planned({
     required this.txid,
-    required BitcoinTransferPlan plan,
-  }) : account = plan.account,
-       plan = plan;
+    required BitcoinTransferPlan this.plan,
+    required this.account,
+  });
 
   final String txid;
   final BitcoinAccount account;
@@ -138,16 +138,17 @@ final class BitcoinLocalData {
         plan: data['recipient'] == null
             ? null
             : BitcoinTransferPlan(
-                account: account,
+                chain: account.chain,
+                changeAddress: account.owned,
                 recipient: data['recipient'] as String,
                 amount: BigInt.parse(data['amount'] as String),
                 fee: BigInt.parse(data['fee'] as String),
                 change: BigInt.parse(data['change'] as String),
                 feeRate: (data['feeRate'] as num).toDouble(),
-                inputs: [
+                inputs: account.coins([
                   for (final coin in data['inputs'] as List<dynamic>)
                     _utxo({...coin as Map<String, dynamic>, 'confirmed': true}),
-                ],
+                ]),
               ),
       );
     } on Object {

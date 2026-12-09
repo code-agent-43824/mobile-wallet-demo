@@ -163,23 +163,24 @@ void main() {
     // with several payees) only its txid. A planned record is laid out as
     // before, so a send saved by an earlier version stays replaceable.
     final plan = BitcoinTransferPlan(
-      account: account,
+      chain: account.chain,
+      changeAddress: account.owned,
       recipient: account.address,
       amount: BigInt.from(1000),
       fee: BigInt.from(200),
       change: BigInt.from(500),
       feeRate: 1.5,
-      inputs: [
+      inputs: account.coins([
         BitcoinUtxo(
           txid: 'a' * 64,
           vout: 1,
           value: BigInt.from(1700),
           confirmed: true,
         ),
-      ],
+      ]),
     );
     await local.savePending(
-      BitcoinPendingSend.planned(txid: 'b' * 64, plan: plan),
+      BitcoinPendingSend.planned(txid: 'b' * 64, plan: plan, account: account),
     );
     final planned = (await local.pending(account))!;
     expect(planned.txid, 'b' * 64);

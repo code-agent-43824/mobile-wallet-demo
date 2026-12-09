@@ -229,8 +229,11 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     reason: reason,
     successBody: successBody,
     use: (access) async {
-      final signed = await BitcoinTransferBuilder.sign(plan, access.signer());
-      return _client.broadcast(plan.account.chain, signed.rawHex);
+      final signed = await BitcoinTransferBuilder.sign(
+        plan,
+        access.inputSigner(),
+      );
+      return _client.broadcast(plan.chain, signed.rawHex);
     },
   );
 
@@ -255,18 +258,21 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
       successBody: () => l10n.btcSent,
     );
     if (txid != null) {
-      await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
+      await _sent(
+        BitcoinPendingSend.planned(txid: txid, plan: plan, account: account),
+      );
     }
   }
 
   /// Replaces the waiting send with the same coins at the next-block rate,
   /// at least 1 sat/vB above the old one.
   Future<void> _bump() async {
-    final sent = _pending?.plan;
-    if (sent == null) return;
+    final pending = _pending;
+    final sent = pending?.plan;
+    if (pending == null || sent == null) return;
     final l10n = AppLocalizations.of(context);
     try {
-      final options = await _client.feeOptions(sent.account.chain);
+      final options = await _client.feeOptions(sent.chain);
       final rate = options.fast > sent.feeRate + 1
           ? options.fast
           : sent.feeRate + 1;
@@ -277,12 +283,18 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
         reason: l10n.btcBumpReason(
           _formatBtc(plan.fee),
           plan.feeRate.toStringAsFixed(1),
-          plan.account.chain.symbol,
+          plan.chain.symbol,
         ),
         successBody: () => l10n.btcBumped,
       );
       if (txid != null) {
-        await _sent(BitcoinPendingSend.planned(txid: txid, plan: plan));
+        await _sent(
+          BitcoinPendingSend.planned(
+            txid: txid,
+            plan: plan,
+            account: pending.account,
+          ),
+        );
       }
     } on Object catch (failure) {
       if (mounted) setState(() => _error = failure);
@@ -717,11 +729,12 @@ class _BitcoinSendSheetState extends State<_BitcoinSendSheet> {
         _FeeSpeed.slow => options.slow,
       };
       final plan = BitcoinTransferBuilder.plan(
-        account: widget.account,
+        chain: widget.account.chain,
         recipient: _recipient.text,
         amount: amount,
         feeRate: rate,
-        utxos: widget.state.utxos,
+        coins: widget.account.coins(widget.state.utxos),
+        changeAddress: widget.account.owned,
         sendAll: _sendAll,
       );
       if (mounted) setState(() => _plan = plan);

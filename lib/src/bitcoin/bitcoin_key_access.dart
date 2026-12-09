@@ -22,6 +22,13 @@ sealed class BitcoinKeyAccess {
   Future<String> publicKey();
 
   BitcoinDigestSigner signer();
+
+  /// Signs each input with the key of its owner. Until the HD wallet, every
+  /// owner is the one Ethereum-key address.
+  BitcoinInputSigner inputSigner() {
+    final sign = signer();
+    return (owner, digest, sighash) => sign(digest, sighash);
+  }
 }
 
 /// A signer with a private key held for one operation; the caller drops it.

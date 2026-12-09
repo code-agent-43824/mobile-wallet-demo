@@ -203,11 +203,12 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
         final state = await widget.client.addressState(_account);
         final options = await widget.client.feeOptions(_account.chain);
         plan = BitcoinTransferBuilder.plan(
-          account: _account,
+          chain: _account.chain,
           recipient: parsed.recipient,
           amount: parsed.amount,
           feeRate: options.normal,
-          utxos: state.utxos,
+          coins: _account.coins(state.utxos),
+          changeAddress: _account.owned,
         );
       }
       if (!mounted) return;
@@ -296,10 +297,14 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
           final plan = review.plan!;
           final signed = await BitcoinTransferBuilder.sign(
             plan,
-            access.signer(),
+            access.inputSigner(),
           );
           final txid = await client.broadcast(chain, signed.rawHex);
-          sent = BitcoinPendingSend.planned(txid: txid, plan: plan);
+          sent = BitcoinPendingSend.planned(
+            txid: txid,
+            plan: plan,
+            account: _account,
+          );
           return {'txid': txid};
         },
       ),

@@ -1,5 +1,8 @@
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 
+import 'bitcoin_explorer_client.dart';
+import 'bitcoin_hd.dart';
+
 /// The Bitcoin networks the wallet speaks: testnet4, where the pilot started
 /// (owner decision, docs/JOURNAL.md 2026-12-08), and Mainnet.
 ///
@@ -69,6 +72,17 @@ class BitcoinAccount {
 
   /// The CAIP-10 account WalletConnect sessions carry.
   String get caipAccount => '${chain.caipId}:$address';
+
+  /// This address as one the wallet signs for, on the Ethereum key's path.
+  late final BitcoinOwnedAddress owned = BitcoinOwnedAddress(
+    chain: chain,
+    publicKeyHex: publicKeyHex,
+    path: "m/44'/60'/0'/0/0",
+  );
+
+  List<BitcoinCoin> coins(List<BitcoinUtxo> utxos) => <BitcoinCoin>[
+    for (final utxo in utxos) BitcoinCoin(utxo, owned),
+  ];
 }
 
 /// The output descriptor of [account]'s single address, with its BIP-380
