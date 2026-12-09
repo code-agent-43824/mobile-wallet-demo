@@ -1060,7 +1060,6 @@
   "@phraseUnknownWord": {"placeholders": {"position": {"type": "int"}, "word": {"type": "String"}}},
   "phraseSuitsBip39": "Suits Ethereum and Bitcoin",
   "phraseSuitsTon": "Suits TON",
-  "phraseTonOnlyLater": "A TON-only phrase: the app does not take these yet.",
   "phraseTonPassword": "A TON phrase with a password: the app does not take these.",
   "phraseElectrum": "An Electrum phrase: the app does not take these.",
   "phraseChecksumBad": "The words are in the list, but the phrase does not check out: check their order and spelling.",
@@ -1099,5 +1098,8 @@
   "phraseCheckWrong": "The words do not match the phrase. Look at the phrase again and correct what you wrote.",
   "phraseShowAgain": "Show the phrase",
   "phraseWhereTitle": "Where to keep the wallet",
-  "phraseWhereBody": "On this phone the keys are encrypted under a PIN. On a card they are written inside and never leave it: each signature takes the card PIN and a tap."
+  "phraseWhereBody": "On this phone the keys are encrypted under a PIN. On a card they are written inside and never leave it: each signature takes the card PIN and a tap.",
+  "tonOnlyWalletTitle": "A TON-only wallet",
+  "tonOnlyWalletBody": "This wallet's phrase suits TON only: it has no Ethereum or Bitcoin. TON balance, transfers, history and connections are on the TON page.",
+  "tonOnlyOpen": "Open TON"
 }

@@ -509,6 +509,14 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   }
 
   Widget _buildTabBody(AppTab tab) {
+    // A TON-only wallet has no Ethereum account: its wallet, history and
+    // connections all live on the TON page.
+    if (!_controller.hasEthereum && tab != AppTab.settings) {
+      return _TonOnlyPanel(
+        tonWaiting: _controller.tonWalletConnectWaiting,
+        onOpenTon: _openTonWallet,
+      );
+    }
     switch (tab) {
       case AppTab.wallet:
         return _WalletTab(
@@ -529,7 +537,9 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       case AppTab.settings:
         return _SettingsTab(
           chainData: _chainData,
-          address: _controller.summary?.address ?? '—',
+          address:
+              _controller.summary?.address ??
+              (_controller.hasEthereum ? '—' : 'TON'),
           backendLabel: _controller.backendLabel,
           currentBackendId: _controller.effectiveBackendId,
           biometricsEnabled: _controller.biometricsEnabled,

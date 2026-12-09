@@ -269,4 +269,59 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'a TON-only phrase becomes a TON-only phone wallet with no Ethereum tab',
+    (tester) async {
+      final store = InMemorySecureKeyValueStore();
+      final tonKeys = PhraseKeys.deriveSync(_tonOnly);
+      final native = tonKeys.tonWallets.singleWhere(
+        (wallet) =>
+            wallet.scheme == TonKeyScheme.native &&
+            wallet.version == TonWalletVersion.v4r2,
+      );
+      await open(
+        tester,
+        store,
+        explorer: FakeBitcoinExplorer(),
+        tonStates: {native.rawAddress(TonNetwork.mainnet): 'active'},
+      );
+      await tester.enterText(find.byType(EditableText).first, _tonOnly);
+      await tester.pump();
+      expect(find.text('Подходит для TON'), findsOneWidget);
+      expect(find.text('Подходит для Ethereum и Bitcoin'), findsNothing);
+      await _search(tester);
+
+      // Only TON is found; no Ethereum or Bitcoin to show.
+      expect(find.text('v4R2 · 2.5 GRAM'), findsOneWidget);
+      expect(find.text('Ethereum'), findsNothing);
+      await _saveOnPhone(tester);
+      await _tap(tester, find.text('Пока без биометрии'));
+
+      expect(find.text('Кошелёк только для TON'), findsOneWidget);
+      final vault = PhoneSecureVault(store: store);
+      expect((await vault.getWalletSummary())?.address, isNull);
+      expect(
+        (await PhoneTonVault(
+          vault: vault,
+          store: store,
+        ).getAccount())?.publicKeyHex,
+        hex.encode(tonKeys.tonPublicKeys[TonKeyScheme.native]!),
+      );
+      expect(await store.read(BitcoinKeyStore.storageKey), isNull);
+
+      // Connections and history point to the TON page too.
+      await _tap(tester, find.text('Связи'));
+      expect(find.text('Кошелёк только для TON'), findsOneWidget);
+      expect(find.text('Подключить'), findsNothing);
+      await _tap(tester, find.text('Открыть TON').last);
+      expect(find.text('Кошелёк только для TON'), findsNothing);
+    },
+  );
 }
+
+// A TON phrase that is not BIP-39 (also in phrase_keys_test.dart).
+const _tonOnly =
+    'skate achieve plate stereo noise scrub aspect online winter figure beef '
+    'prison crunch release expire senior record twenty federal turn bone junk '
+    'kick gun';

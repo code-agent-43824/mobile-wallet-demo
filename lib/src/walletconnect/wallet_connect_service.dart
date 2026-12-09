@@ -176,6 +176,8 @@ abstract final class DappErrorText {
   static const String userRejected = 'User rejected the request.';
   static const String disconnected = 'Disconnected by the wallet.';
   static const String walletNotInitialized = 'Wallet is not initialized.';
+  static const String noEthereumAccount =
+      'This wallet has no Ethereum account.';
 
   static String signatureRequired(String method) =>
       '$method requires a wallet signature.';
@@ -389,6 +391,10 @@ class FakeWalletConnectService implements WalletConnectService {
   final List<({String topic, int chainId})> switchedChains =
       <({String topic, int chainId})>[];
 
+  /// Proposals the wallet turned down, with the reason sent to the dApp.
+  final List<({int id, String? reason})> rejectedProposals =
+      <({int id, String? reason})>[];
+
   int _idSeq = 0;
 
   @override
@@ -484,7 +490,9 @@ class FakeWalletConnectService implements WalletConnectService {
   Future<void> rejectSession({
     required WalletConnectSessionProposal proposal,
     String? reason,
-  }) async {}
+  }) async {
+    rejectedProposals.add((id: proposal.id, reason: reason));
+  }
 
   @override
   List<WalletConnectSession> get activeSessions =>

@@ -618,6 +618,43 @@ class _OfflineCacheBanner extends StatelessWidget {
 
 /// The **Кошелёк** tab: the balance hero, the quick actions and the asset list,
 /// with the loading, empty and offline-cache states the design models.
+/// The wallet, activity and connections tabs of a wallet whose phrase suits
+/// TON only: everything it can do is on the TON page.
+class _TonOnlyPanel extends StatelessWidget {
+  const _TonOnlyPanel({required this.tonWaiting, required this.onOpenTon});
+
+  final int tonWaiting;
+  final VoidCallback onOpenTon;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionTitle(l10n.tonOnlyWalletTitle),
+        const SizedBox(height: NocturneSpacing.x4),
+        Text(l10n.tonOnlyWalletBody),
+        const SizedBox(height: NocturneSpacing.x6),
+        FilledButton.icon(
+          onPressed: onOpenTon,
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          label: Text(l10n.tonOnlyOpen),
+        ),
+        if (tonWaiting > 0)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.hub_outlined),
+            title: const Text('TON'),
+            subtitle: Text(l10n.wcWaitingCount(tonWaiting)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: onOpenTon,
+          ),
+      ],
+    );
+  }
+}
+
 class _WalletTab extends StatefulWidget {
   const _WalletTab({
     required this.controller,

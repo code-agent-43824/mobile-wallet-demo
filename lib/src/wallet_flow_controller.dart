@@ -148,6 +148,24 @@ class WalletFlowController extends ChangeNotifier {
       proposal,
     ) {
       _pairingWatch?.cancel();
+      // A wallet with no Ethereum account has nothing to offer an EVM dApp;
+      // TON proposals reach the TON page through their own channel.
+      if (_summary != null && !_hasEthereum) {
+        unawaited(
+          _walletConnectService
+              .rejectSession(
+                proposal: proposal,
+                reason: DappErrorText.noEthereumAccount,
+              )
+              .catchError((Object _) {}),
+        );
+        _errorMessage = describeError(
+          _messages,
+          const VaultFailure.coded(AppErrorCode.walletTonOnly),
+        );
+        _notify();
+        return;
+      }
       _pendingProposal = proposal;
       _notify();
     });

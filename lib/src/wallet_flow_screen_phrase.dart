@@ -245,7 +245,9 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       runSpacing: 12,
       children: [
         FilledButton(
-          onPressed: _analysis.bip39 ? _find : null,
+          onPressed: _analysis.bip39 || _analysis.ton == TonPhraseKind.basic
+              ? _find
+              : null,
           child: Text(l10n.phraseFindFunds),
         ),
         TextButton(
@@ -301,8 +303,6 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         if (analysis.bip39) note(l10n.phraseSuitsBip39, ok: true),
         if (analysis.ton == TonPhraseKind.basic)
           note(l10n.phraseSuitsTon, ok: true),
-        if (analysis.ton == TonPhraseKind.basic && !analysis.bip39)
-          note(l10n.phraseTonOnlyLater),
         if (analysis.ton == TonPhraseKind.needsPassword)
           note(l10n.phraseTonPassword),
         if (analysis.electrum) note(l10n.phraseElectrum),
@@ -451,7 +451,8 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
               onPressed: () => setState(() => _step = _PhraseStep.phonePin),
               child: Text(l10n.phraseSaveOnPhone),
             ),
-          if (_controller.phraseOnCard)
+          // A TON-only phrase goes to a card in the next step.
+          if (_controller.phraseOnCard && keys.ethereumAddress != null)
             OutlinedButton.icon(
               onPressed: _saveOnCard,
               icon: const Icon(Icons.nfc),

@@ -130,6 +130,36 @@ void main() {
     controller.dispose();
   });
 
+  test('a wallet without Ethereum turns down an EVM dApp', () async {
+    final service = FakeWalletConnectService();
+    final controller = WalletFlowController(
+      store: InMemorySecureKeyValueStore(),
+      biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+      walletConnectService: service,
+    );
+    await controller.loadInitialState();
+    controller.goToImportWallet();
+    await controller.savePhraseOnPhone(
+      phrase: _tonOnly,
+      passphrase: '',
+      pin: '1234',
+      keys: await WalletFlowController.derivePhraseKeys(_tonOnly, ''),
+      tonScheme: TonKeyScheme.native,
+    );
+    await controller.completeBiometricChoice(false);
+
+    final proposal = service.simulateProposal(
+      peer: const WalletConnectPeer(name: 'dApp', url: 'https://dapp.example'),
+    );
+    await pumpEventQueue();
+    expect(controller.pendingProposal, isNull);
+    expect(service.rejectedProposals, [
+      (id: proposal.id, reason: DappErrorText.noEthereumAccount),
+    ]);
+    expect(controller.errorMessage, isNotNull);
+    controller.dispose();
+  });
+
   test(
     'a wrong PIN on a per-op sign surfaces an error and holds no key',
     () async {
