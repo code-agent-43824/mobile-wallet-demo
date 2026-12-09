@@ -252,6 +252,88 @@ void main() {
     },
   );
 
+  // Reference: tonsdk 1.0.15 `create_transfer_message` for the same key,
+  // recipient, amount, seqno 1 and deadline, signed with PyNaCl.
+  for (final (version, walletType, bodyHash, messageHash) in [
+    (
+      TonWalletVersion.v3r2,
+      'wallet v3 r2',
+      '7a95e46ae117172dd4fb190ad1edfe6a00b5001125de3a2db5070998f5fe791f',
+      '8c16a5d0bbbc3a01ea2bb833c7bfb82b5dc5cae597cf8ca3adabff1ec5415375',
+    ),
+    (
+      TonWalletVersion.v4r2,
+      'wallet v4 r2',
+      '16da45397d48cdc7f6d24652c367fa4fb6380d4bb6b2d9ab16249cef98000e6a',
+      'fd279a7c8ace85c3abd3f2805b5aac896c811106b1e8823bb5b8cba3de9184a9',
+    ),
+  ]) {
+    test('a ${version.label} transfer matches the tonsdk reference', () async {
+      final fixture = _Fixture()..walletType = walletType;
+      final account = _account.withVersion(version);
+      final quote = await fixture.service.prepare(
+        account: account,
+        recipient: _recipient,
+        amount: '1,2',
+      );
+      expect(quote.validUntil, 1800000000);
+      expect(await fixture.service.submit(quote, _sign), isTrue);
+      expect(hex.encode(base64Decode(fixture.bodyHash!)), bodyHash);
+      expect(hex.encode(Cell.fromBase64(fixture.boc!).hash()), messageHash);
+      // The seqno is read only from the wallet's own contract.
+      await expectLater(
+        _Fixture().service.prepare(
+          account: account,
+          recipient: _recipient,
+          amount: '1',
+        ),
+        throwsA(
+          isA<TransactionFailure>().having(
+            (error) => error.errorCode,
+            'code',
+            AppErrorCode.tonAccountUnavailable,
+          ),
+        ),
+      );
+    });
+  }
+
+  test('v3R2 and v4R2 requests carry at most four messages', () {
+    final message = TonOutgoingMessage(
+      MessageRelaxed(
+        info: CommonMessageInfoRelaxedInternal(
+          ihrDisabled: true,
+          bounce: false,
+          bounced: false,
+          dest: TonAddress(_recipient),
+          value: CurrencyCollection(coins: BigInt.one),
+          ihrFee: BigInt.zero,
+          forwardFee: BigInt.zero,
+          createdLt: BigInt.zero,
+          createdAt: 0,
+        ),
+        body: beginCell().endCell(),
+      ),
+      SendModeConst.payGasSeparately | SendModeConst.ignoreErrors,
+    );
+    for (final version in TonWalletVersion.values) {
+      final account = _account.withVersion(version);
+      TonWalletRequest build(int count) => TonWalletRequest.create(
+        account: account,
+        seqno: 1,
+        validUntil: 1800000000,
+        messages: List.filled(count, message),
+      );
+      expect(build(4).messages, hasLength(4));
+      if (version == TonWalletVersion.v5r1) {
+        expect(build(5).messages, hasLength(5));
+      } else {
+        expect(() => build(5), throwsA(isA<TransactionFailure>()));
+      }
+      expect(() => build(0), throwsA(isA<TransactionFailure>()));
+    }
+  });
+
   test(
     'the first transfer includes StateInit and has a finite deadline',
     () async {
@@ -582,6 +664,8 @@ class _Fixture {
   late final TonTransferService service;
   final TonNetwork network;
   bool deployed = true;
+  String walletType = 'wallet v5 r1';
+  String? boc;
   int seqno = 1;
   int broadcasts = 0;
   int nativeBalance = 9000000000;
@@ -605,7 +689,7 @@ class _Fixture {
           'balance': nativeBalance.toString(),
           'account_state': deployed ? 'active' : 'uninitialized',
           'seqno': seqno,
-          'wallet_type': 'wallet v5 r1',
+          'wallet_type': walletType,
         };
       case 'getAddressInformation':
         result = {'balance': '9000000000', 'state': 'uninitialized'};
@@ -670,6 +754,7 @@ class _Fixture {
       case 'sendBoc':
         broadcasts++;
         final boc = (jsonDecode(request.body) as Map)['boc'] as String;
+        this.boc = boc;
         envelope = Message.deserialize(Cell.fromBase64(boc).beginParse());
         bodyHash = base64Encode(envelope!.body.hash());
         result = {'@type': 'ok'};

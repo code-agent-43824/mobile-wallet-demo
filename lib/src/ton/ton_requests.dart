@@ -327,7 +327,8 @@ final class TonTransactionRequest {
   }
 }
 
-/// A Wallet V5R1 signing cell, kept byte-for-byte for offline approval.
+/// A wallet's signing cell in its version's format, kept byte-for-byte for
+/// offline approval.
 final class TonWalletRequest {
   TonWalletRequest._({
     required this.account,
@@ -343,21 +344,41 @@ final class TonWalletRequest {
     required int validUntil,
     required List<TonOutgoingMessage> messages,
   }) {
-    final body = beginCell()
-        .storeUint32(WalletV5AuthType.external.tag)
-        .store(account.wallet.state!.context)
-        .storeUint32(validUntil)
-        .storeUint32(seqno)
-        .store(
-          OutActionsV5(
-            actions: [
-              // ton_dart's V5 writer reverses the list before packing it.
-              for (final entry in messages.reversed)
-                OutActionSendMsg(mode: entry.mode, outMessage: entry.message),
-            ],
-          ),
-        )
-        .endCell();
+    if (messages.isEmpty || messages.length > account.maxMessages) {
+      throw invalidTonRequest;
+    }
+    final Cell body;
+    if (account.version == TonWalletVersion.v5r1) {
+      body = beginCell()
+          .storeUint32(WalletV5AuthType.external.tag)
+          .storeUint32(account.walletId)
+          .storeUint32(validUntil)
+          .storeUint32(seqno)
+          .store(
+            OutActionsV5(
+              actions: [
+                // ton_dart's V5 writer reverses the list before packing it.
+                for (final entry in messages.reversed)
+                  OutActionSendMsg(mode: entry.mode, outMessage: entry.message),
+              ],
+            ),
+          )
+          .endCell();
+    } else {
+      // wallet-v3r2 and wallet-v4r2: subwallet, deadline, seqno, v4's
+      // "simple send" op, then each message's mode and a reference to it.
+      final builder = beginCell()
+          .storeUint32(account.walletId)
+          .storeUint32(validUntil)
+          .storeUint32(seqno);
+      if (account.version == TonWalletVersion.v4r2) builder.storeUint(0, 8);
+      for (final entry in messages) {
+        builder
+          ..storeUint(entry.mode, 8)
+          ..storeRef(beginCell().store(entry.message).endCell());
+      }
+      body = builder.endCell();
+    }
     return TonWalletRequest._(
       account: account,
       body: body,
@@ -368,6 +389,9 @@ final class TonWalletRequest {
   }
 
   factory TonWalletRequest.fromKeeperBody(TonAccount account, String bocHex) {
+    if (account.version != TonWalletVersion.v5r1) {
+      throw const TransactionFailure.coded(AppErrorCode.tonAirGapW5Only);
+    }
     if (bocHex.isEmpty ||
         bocHex.length > _maxCellBytes * 2 ||
         !RegExp(r'^[0-9a-fA-F]+$').hasMatch(bocHex)) {
@@ -432,10 +456,17 @@ final class TonWalletRequest {
   BigInt get total =>
       messages.fold(BigInt.zero, (sum, entry) => sum + entry.amount);
 
-  Cell attachSignature(List<int> signature) => beginCell()
-      .storeSlice(body.beginParse())
-      .storeBuffer(signature)
-      .endCell();
+  /// v5R1 takes the signature after the signed fields, v3R2 and v4R2 before.
+  Cell attachSignature(List<int> signature) =>
+      account.version == TonWalletVersion.v5r1
+      ? beginCell()
+            .storeSlice(body.beginParse())
+            .storeBuffer(signature)
+            .endCell()
+      : beginCell()
+            .storeBuffer(signature)
+            .storeSlice(body.beginParse())
+            .endCell();
 
   void checkDeadline(int nowSeconds) {
     if (nowSeconds >= validUntil) throw expiredTonRequest;

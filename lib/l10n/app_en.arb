@@ -929,6 +929,7 @@
   "errTonJettonUnavailable": "The Jetton wallet or token details could not be verified.",
   "errTonSignatureInvalid": "The Ed25519 signature does not match the TON account.",
   "errTonRequestInvalid": "The TON request is malformed or uses an unsupported operation.",
+  "errTonAirGapW5Only": "Tonkeeper AirGap works only with the W5 (v5R1) wallet. Send from older wallet versions in the app.",
   "tonNetwork": "TON Testnet",
   "tonPhone": "On this phone",
   "tonCard": "Rutoken",

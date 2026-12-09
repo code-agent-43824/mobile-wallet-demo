@@ -11,6 +11,7 @@ extension _TonApiReads on TonCenterClient {
     String address, {
     required bool forSigning,
     required TonNetwork network,
+    required TonWalletVersion version,
   }) async {
     final result = await _jsonRequest(
       Uri.https(network.tonApiHost, '/v2/blockchain/accounts/$address'),
@@ -31,27 +32,23 @@ extension _TonApiReads on TonCenterClient {
         final code = Cell.fromHex(result['code'] as String);
         final data = Cell.fromHex(result['data'] as String).beginParse();
         if (hex.encode(code.hash()) !=
-                hex.encode(WalletVersion.v5R1.getCode().hash()) ||
-            !data.loadBit()) {
-          throw const FormatException('Unsupported V5R1 account');
+            hex.encode(version.contract.getCode().hash())) {
+          throw const FormatException('Another wallet contract');
+        }
+        // v5R1 data opens with "signature allowed"; v3R2 and v4R2 with the
+        // seqno. All three go on with the wallet id and the public key.
+        if (version == TonWalletVersion.v5r1 && !data.loadBit()) {
+          throw const FormatException('Signing is disabled');
         }
         seqno = data.loadUint32();
         final walletId = data.loadUint32();
-        final publicKey = data.loadBuffer(32);
-        final wallet = WalletV5R1.create(
-          publicKey: publicKey,
-          context: V5R1ClientContext(
-            chainId: network.chainId,
-            workchain: TonWorkChain.basechain,
-            subwalletNumber: 0,
-          ),
+        final wallet = TonAccount(
+          data.loadBuffer(32),
+          network: network,
+          version: version,
         );
-        final expectedId = wallet.state!.initialData().beginParse()
-          ..loadBit()
-          ..loadUint32();
-        if (walletId != expectedId.loadUint32() ||
-            wallet.address.toRawAddress() !=
-                TonAddress(address).toRawAddress()) {
+        if (walletId != wallet.walletId ||
+            wallet.rawAddress != TonAddress(address).toRawAddress()) {
           throw const FormatException('Wallet address mismatch');
         }
       } catch (_) {

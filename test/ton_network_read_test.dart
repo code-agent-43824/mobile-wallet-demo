@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_assets.dart';
@@ -114,6 +115,66 @@ void main() {
       ]);
     },
   );
+
+  test('a signing read accepts only the wallet version it signs for', () async {
+    for (final version in TonWalletVersion.values) {
+      final account = _account.withVersion(version);
+      final state = account.initialState;
+      for (final tonApi in [false, true]) {
+        final client = TonCenterClient(
+          requestInterval: Duration.zero,
+          client: MockClient((request) async {
+            if (request.url.host == 'toncenter.com') {
+              if (tonApi) return http.Response('{}', 503);
+              return _json({
+                'ok': true,
+                'result': {
+                  'balance': '100000',
+                  'account_state': 'active',
+                  'seqno': 7,
+                  'wallet_type': switch (version) {
+                    TonWalletVersion.v3r2 => 'wallet v3 r2',
+                    TonWalletVersion.v4r2 => 'wallet v4 r2',
+                    TonWalletVersion.v5r1 => 'wallet v5 r1',
+                  },
+                },
+              });
+            }
+            return _json({
+              'balance': 100000,
+              'status': 'active',
+              'code': hex.encode(state.code!.toBoc()),
+              'data': hex.encode(state.data!.toBoc()),
+            });
+          }),
+        );
+        addTearDown(client.close);
+        for (final expected in TonWalletVersion.values) {
+          final read = client.wallet(
+            account.rawAddress,
+            network: TonNetwork.mainnet,
+            forSigning: true,
+            version: expected,
+          );
+          if (expected == version) {
+            expect((await read).seqno, tonApi ? 0 : 7);
+          } else {
+            await expectLater(
+              read,
+              throwsA(
+                isA<TransactionFailure>().having(
+                  (error) => error.errorCode,
+                  'code',
+                  AppErrorCode.tonAccountUnavailable,
+                ),
+              ),
+              reason: '$version read as $expected, TonAPI: $tonApi',
+            );
+          }
+        }
+      }
+    }
+  });
 
   test(
     'offline snapshots survive restart and are isolated by network and account',

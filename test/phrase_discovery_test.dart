@@ -10,6 +10,7 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_discovery.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/phrase/wallet_phrase.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 

@@ -5,6 +5,7 @@ import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
 import '../bitcoin/bitcoin_wallet_reader.dart';
 import '../transactions/transaction_service.dart';
+import '../ton/ton_account.dart';
 import '../ton/ton_center_client.dart';
 import '../ton/ton_network.dart';
 import 'phrase_keys.dart';

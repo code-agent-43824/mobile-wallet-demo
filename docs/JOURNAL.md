@@ -1,5 +1,18 @@
 # Журнал решений
 
+## 2026-12-09 — Кошельки TON v3R2 и v4R2: что отвечают TON Center и TonAPI
+
+- Вопрос: какие строки `wallet_type` отдаёт TON Center v2 `getWalletInformation` для старых контрактов и как
+  выглядят их данные в TonAPI — от этого зависит проверка «кошелёк той версии, которой подписываем».
+- Проверка: живые запросы к Mainnet по отправителям переводов USD₮. TON Center: `wallet v3 r2`, `wallet v4 r2`
+  (wallet_id 698983191), `wallet v5 r1` (2147483409); встречается и `wallet v3 r1` — его приложение не
+  поддерживает. TonAPI `/v2/blockchain/accounts`: хеш кода v3R2 `84dafa44…d599`, v4R2 `feb5ff68…d5c0` —
+  совпадают с tonsdk и `ton_dart`; данные v3R2 — seqno, subwallet, ключ (320 бит), у v4R2 ещё бит словаря
+  плагинов (321).
+- Вывод: проверка версии — по `wallet_type` у TON Center и по хешу кода с разбором данных у TonAPI
+  (`TonCenterClient.wallet(..., version:)`). Тела переводов v3R2/v4R2 сверены с tonsdk (тесты
+  `ton_transfer_service_test.dart`).
+
 ## 2026-12-09 — Поиск средств по фразе: что отвечают TON Center и обозреватели Bitcoin
 
 - Гипотеза: нетронутый адрес TON виден по состоянию `nonexist`, а `uninitialized` значит, что на адрес

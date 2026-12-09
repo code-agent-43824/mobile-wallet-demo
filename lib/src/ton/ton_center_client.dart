@@ -3,10 +3,11 @@ import 'dart:convert';
 
 import 'package:convert/convert.dart';
 import 'package:http/http.dart' as http;
-import 'package:ton_dart/ton_dart.dart';
+import 'package:ton_dart/ton_dart.dart' hide TonAccount;
 
 import '../errors/app_error.dart';
 import '../transactions/transaction_service.dart';
+import 'ton_account.dart';
 import 'ton_assets.dart';
 import 'ton_network.dart';
 
@@ -28,6 +29,13 @@ class TonWalletState {
   bool get canDeploy => status == 'uninitialized' || status == 'nonexist';
 }
 
+/// TON Center's `wallet_type` for each contract (checked live, 2026-12-09).
+const _tonCenterWalletTypes = {
+  TonWalletVersion.v3r2: 'wallet v3 r2',
+  TonWalletVersion.v4r2: 'wallet v4 r2',
+  TonWalletVersion.v5r1: 'wallet v5 r1',
+};
+
 class TonCenterClient {
   TonCenterClient({
     http.Client? client,
@@ -43,19 +51,33 @@ class TonCenterClient {
   final Stopwatch _clock = Stopwatch()..start();
   final Map<String, _TonRequestQueue> _queues = {};
 
+  /// The account at [address]. [forSigning] also reads its seqno and
+  /// requires an active account to be the [version] wallet contract.
   Future<TonWalletState> wallet(
     String address, {
     required bool forSigning,
     TonNetwork network = TonNetwork.testnet,
+    TonWalletVersion version = TonWalletVersion.v5r1,
   }) => _withFallback(
-    () => _centerWallet(address, forSigning: forSigning, network: network),
-    () => _apiWallet(address, forSigning: forSigning, network: network),
+    () => _centerWallet(
+      address,
+      forSigning: forSigning,
+      network: network,
+      version: version,
+    ),
+    () => _apiWallet(
+      address,
+      forSigning: forSigning,
+      network: network,
+      version: version,
+    ),
   );
 
   Future<TonWalletState> _centerWallet(
     String address, {
     required bool forSigning,
     required TonNetwork network,
+    required TonWalletVersion version,
   }) async {
     final result = await _request<Map<String, dynamic>>(
       forSigning ? 'getWalletInformation' : 'getAddressInformation',
@@ -70,7 +92,7 @@ class TonCenterClient {
         (seqno is! int ||
             seqno < 0 ||
             seqno > 0xffffffff ||
-            result['wallet_type'] != 'wallet v5 r1' ||
+            result['wallet_type'] != _tonCenterWalletTypes[version] ||
             result['is_signature_allowed'] == false)) {
       throw const TransactionFailure.coded(AppErrorCode.tonAccountUnavailable);
     }

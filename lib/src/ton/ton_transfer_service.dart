@@ -229,6 +229,7 @@ class TonTransferService {
       account.rawAddress,
       forSigning: true,
       network: network,
+      version: account.version,
     );
     if (!sender.active && !sender.canDeploy) {
       throw const TransactionFailure.coded(AppErrorCode.tonAccountUnavailable);
@@ -239,7 +240,7 @@ class TonTransferService {
     final bounce = route != null || await _nativeBounce(destination, network);
     final nativeAmount = route == null ? value : _jettonAttachment;
     final seqno = sender.active ? sender.seqno! : 0;
-    final init = sender.active ? null : account.wallet.state!.initialState();
+    final init = sender.active ? null : account.initialState;
     final validUntil = _nowSeconds + 180;
     final message = MessageRelaxed(
       info: CommonMessageInfoRelaxedInternal(
@@ -290,6 +291,7 @@ class TonTransferService {
       account.rawAddress,
       forSigning: true,
       network: account.network,
+      version: account.version,
     );
     if (!sender.active && !sender.canDeploy) {
       throw const TransactionFailure.coded(AppErrorCode.tonAccountUnavailable);
@@ -302,7 +304,7 @@ class TonTransferService {
       messages: input.messages,
     );
     request.checkDeadline(_nowSeconds);
-    final init = sender.active ? null : account.wallet.state!.initialState();
+    final init = sender.active ? null : account.initialState;
     final fee = await _estimate(request, init);
     _requireFunds(sender.balance, request.total, fee);
     request.checkDeadline(_nowSeconds);
@@ -328,6 +330,7 @@ class TonTransferService {
       account.rawAddress,
       forSigning: true,
       network: account.network,
+      version: account.version,
     );
     if ((state.active ? state.seqno : 0) != request.seqno ||
         state.active != (init == null) ||
@@ -470,6 +473,7 @@ class TonTransferService {
           account.rawAddress,
           forSigning: true,
           network: account.network,
+          version: account.version,
         );
         if (!state.active || state.seqno! <= (pending['seqno'] as int)) {
           throw const TransactionFailure.coded(AppErrorCode.tonTransferPending);

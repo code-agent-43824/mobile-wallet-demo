@@ -93,6 +93,7 @@ enum AppErrorCode {
   tonTransferPending,
   tonSignatureInvalid,
   tonRequestInvalid,
+  tonAirGapW5Only,
   tonRestoreAddressMismatch,
 
   /// Shared by WalletConnect and AirGap. Args: `address`.

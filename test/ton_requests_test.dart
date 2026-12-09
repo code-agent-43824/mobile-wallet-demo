@@ -89,6 +89,13 @@ void main() {
         ),
         _failsWith(AppErrorCode.tonRequestInvalid),
       );
+      // Tonkeeper's signer builds W5 bodies; an older wallet sends in the app.
+      for (final version in [TonWalletVersion.v3r2, TonWalletVersion.v4r2]) {
+        expect(
+          () => KeeperSignRequest.parse(link, _account.withVersion(version)),
+          _failsWith(AppErrorCode.tonAirGapW5Only),
+        );
+      }
     },
   );
 

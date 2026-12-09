@@ -419,6 +419,7 @@
   "errTonJettonUnavailable": "Не удалось проверить кошелёк Jetton или данные токена.",
   "errTonSignatureInvalid": "Подпись Ed25519 не соответствует аккаунту TON.",
   "errTonRequestInvalid": "Запрос TON повреждён или содержит неподдерживаемую операцию.",
+  "errTonAirGapW5Only": "AirGap с Tonkeeper работает только с кошельком W5 (v5R1). С кошельков старых версий отправляйте из приложения.",
   "tonNetwork": "TON Testnet",
   "tonPhone": "На этом телефоне",
   "tonCard": "Рутокен",

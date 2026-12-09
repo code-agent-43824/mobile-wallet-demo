@@ -5,13 +5,14 @@ import 'package:bip32/bip32.dart' as bip32;
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:blockchain_utils/blockchain_utils.dart' hide hex;
 import 'package:convert/convert.dart';
-import 'package:ton_dart/ton_dart.dart';
+import 'package:ton_dart/ton_dart.dart' hide TonAccount;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'package:web3dart/web3dart.dart' show EthPrivateKey;
 
 import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
 import '../key_storage/key_storage_backend.dart';
+import '../ton/ton_account.dart';
 import '../ton/ton_network.dart';
 import 'wallet_phrase.dart';
 
@@ -23,9 +24,6 @@ enum TonKeyScheme {
   /// TON's multichain path: BIP-39 seed, SLIP-10 Ed25519 `m/44'/607'/0'`.
   slip10,
 }
-
-/// The TON wallet contracts a key is looked up in.
-enum TonWalletVersion { v3r2, v4r2, v5r1 }
 
 /// One TON wallet contract a key may hold funds in.
 final class TonWalletCandidate {
@@ -39,30 +37,14 @@ final class TonWalletCandidate {
   final TonWalletVersion version;
   final Uint8List publicKey;
 
+  TonAccount account(TonNetwork network) =>
+      TonAccount(publicKey, network: network, version: version);
+
   /// The non-bounceable friendly address. v3R2 and v4R2 have one contract on
   /// both networks; v5R1 puts the network id into its state, so it differs.
-  String address(TonNetwork network) => _address(network).address;
+  String address(TonNetwork network) => account(network).address;
 
-  String rawAddress(TonNetwork network) => _address(network).toRawAddress();
-
-  TonAddress _address(TonNetwork network) => switch (version) {
-    TonWalletVersion.v3r2 => WalletV3R2.create(
-      publicKey: publicKey,
-      chainId: network.chainId,
-    ).address,
-    TonWalletVersion.v4r2 => WalletV4.create(
-      publicKey: publicKey,
-      chainId: network.chainId,
-    ).address,
-    TonWalletVersion.v5r1 => WalletV5R1.create(
-      publicKey: publicKey,
-      context: V5R1ClientContext(
-        chainId: network.chainId,
-        workchain: TonWorkChain.basechain,
-        subwalletNumber: 0,
-      ),
-    ).address,
-  };
+  String rawAddress(TonNetwork network) => account(network).rawAddress;
 }
 
 /// The public side of everything a phrase can hold, for finding funds:
