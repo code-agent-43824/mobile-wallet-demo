@@ -193,9 +193,8 @@ void main() {
     );
   });
 
-  // The recorded test wallets: Ethereum addresses, TON Wallet V5R1 testnet
-  // addresses over SLIP-10, and the first testnet4 BIP-44 and BIP-84
-  // receive addresses.
+  // The recorded test wallets: Ethereum addresses, TON Wallet V5R1 over
+  // SLIP-10 and the first BIP-44 and BIP-84 receive addresses on both networks.
   test('the test wallets in testwallets-sepolia.md derive as recorded', () {
     final text = File('testwallets-sepolia.md').readAsStringSync();
     final phrases = RegExp(
@@ -204,39 +203,53 @@ void main() {
     final ethereum = RegExp(
       r'- Адрес: `(0x[0-9a-fA-F]{40})`',
     ).allMatches(text).map((m) => m.group(1)!).toList();
-    final ton = RegExp(
-      r'`(0Q[A-Za-z0-9_-]{46})`',
-    ).allMatches(text).map((m) => m.group(1)!).toList();
-    final bitcoin = RegExp(
-      r'\| Кошелёк \d \| `([mn][1-9A-HJ-NP-Za-km-z]{25,34})` \| `(tb1q[a-z0-9]{38})`',
-    ).allMatches(text).map((m) => (m.group(1)!, m.group(2)!)).toList();
+    final tonAddresses =
+        {
+          TonNetwork.testnet: RegExp(r'`(0Q[A-Za-z0-9_-]{46})`'),
+          TonNetwork.mainnet: RegExp(r'`(UQ[A-Za-z0-9_-]{46})`'),
+        }.map(
+          (network, pattern) =>
+              MapEntry(network, pattern.allMatches(text).toList()),
+        );
+    final bitcoinAddresses = {
+      BitcoinChain.testnet4: RegExp(
+        r'\| Кошелёк \d \| `([mn][1-9A-HJ-NP-Za-km-z]{25,34})` \| `(tb1q[a-z0-9]{38})`',
+      ),
+      BitcoinChain.mainnet: RegExp(
+        r'\| Кошелёк \d \| `(1[1-9A-HJ-NP-Za-km-z]{25,34})` \| `(bc1q[a-z0-9]{38})`',
+      ),
+    }.map((chain, pattern) => MapEntry(chain, pattern.allMatches(text).toList()));
     expect(phrases, hasLength(2));
-    expect([ethereum.length, ton.length, bitcoin.length], [2, 2, 2]);
+    expect(ethereum, hasLength(2));
+    for (final matches in [
+      ...tonAddresses.values,
+      ...bitcoinAddresses.values,
+    ]) {
+      expect(matches, hasLength(2));
+    }
     for (var i = 0; i < phrases.length; i++) {
       final keys = PhraseKeys.deriveSync(phrases[i]);
       expect(keys.ethereumAddress!.toLowerCase(), ethereum[i].toLowerCase());
-      expect(
-        keys.tonWallets
-            .firstWhere(
-              (w) =>
-                  w.scheme == TonKeyScheme.slip10 &&
-                  w.version == TonWalletVersion.v5r1,
-            )
-            .address(TonNetwork.testnet),
-        ton[i],
+      final tonWallet = keys.tonWallets.firstWhere(
+        (w) =>
+            w.scheme == TonKeyScheme.slip10 &&
+            w.version == TonWalletVersion.v5r1,
       );
-      expect(
-        keys
-            .bitcoinAccount(BitcoinPurpose.bip44, BitcoinChain.testnet4)!
-            .address(index: 0),
-        bitcoin[i].$1,
-      );
-      expect(
-        keys
-            .bitcoinAccount(BitcoinPurpose.bip84, BitcoinChain.testnet4)!
-            .address(index: 0),
-        bitcoin[i].$2,
-      );
+      for (final MapEntry(key: network, value: matches)
+          in tonAddresses.entries) {
+        expect(tonWallet.address(network), matches[i].group(1));
+      }
+      for (final MapEntry(key: chain, value: matches)
+          in bitcoinAddresses.entries) {
+        expect(
+          keys.bitcoinAccount(BitcoinPurpose.bip44, chain)!.address(index: 0),
+          matches[i].group(1),
+        );
+        expect(
+          keys.bitcoinAccount(BitcoinPurpose.bip84, chain)!.address(index: 0),
+          matches[i].group(2),
+        );
+      }
     }
   });
 }
