@@ -20,6 +20,12 @@ was planned, what shipped, and what's next.
 - В `testwallets-sepolia.md` добавлены первые адреса BIP-44 и BIP-84 в Bitcoin Mainnet и адреса TON
   Mainnet Wallet V5R1. Все 12 адресов совпали с независимым расчётом через `@scure` и `@ton/ton`.
   Вычисление адресов обеих сетей покрыто тестом в `phrase_keys_test.dart`.
+- Прогон 412 опубликовал v1.69.0 на коммите `b743e8b`. Прошли 511 автотестов и проверки запуска на
+  Android x86_64, симуляторе iPhone Duo и обеих архитектурах Windows, Linux и macOS. Для Android arm64
+  у раннера нет KVM. APK включает ARMv7. Для iOS-устройств опубликована неподписанная сборка.
+  Сверены тег и восемь файлов. Архив Linux x64 скачан и прочитан.
+  [Прогон 412](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/48703701032) ·
+  [Релиз](https://github.com/code-agent-43824/mobile-wallet-demo/releases/tag/v1.69.0)
 
 Entry template:
 
