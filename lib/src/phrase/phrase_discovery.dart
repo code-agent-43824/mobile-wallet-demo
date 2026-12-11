@@ -189,7 +189,7 @@ final class PhraseDiscoverer {
     required TonNetwork tonNetwork,
   }) async {
     final (bitcoin, ton) = await (
-      _readBitcoin(keys, bitcoinChain),
+      scanBitcoinAccounts(keys.bitcoinAccounts, bitcoinChain),
       _readTon(keys, tonNetwork),
     ).wait;
     return PhraseDiscovery(
@@ -201,19 +201,27 @@ final class PhraseDiscoverer {
     );
   }
 
-  Future<List<BitcoinAccountDiscovery>?> _readBitcoin(
-    PhraseKeys keys,
+  /// Scans every supplied account on [chain], even a BIP-44 account that
+  /// was empty on a previous read. Only account public keys are needed.
+  Future<List<BitcoinAccountDiscovery>?> scanBitcoinAccounts(
+    Iterable<BitcoinAccountKey> accounts,
     BitcoinChain chain,
   ) async {
     try {
       return <BitcoinAccountDiscovery>[
-        for (final account in keys.bitcoinAccounts)
+        for (final account in accounts)
           if (account.chain == chain) await _readAccount(account),
       ];
     } on TransactionFailure {
       return null;
     }
   }
+
+  /// Checks every contract of an already saved TON key on its network.
+  Future<Set<TonWalletVersion>> scanTonVersions(TonAccount account) async => {
+    for (final version in TonWalletVersion.values)
+      if ((await _ton.check(account.withVersion(version))).found) version,
+  };
 
   Future<BitcoinAccountDiscovery> _readAccount(
     BitcoinAccountKey account,

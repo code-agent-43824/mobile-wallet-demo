@@ -79,7 +79,7 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                       _wallet.selection == null ||
                       _wallet.refreshing
                   ? null
-                  : _wallet.refresh,
+                  : () => _wallet.refresh(rescanVersions: true),
               icon: const Icon(Icons.refresh),
               tooltip: l10n.actionRetry,
             ),

@@ -159,19 +159,22 @@ class TonWalletController extends ChangeNotifier {
     }
   }
 
-  /// Looks up the older versions of every key not yet looked up on
-  /// [network]. Offline, the keys are looked up on the next visit.
-  Future<void> _scanVersions() async {
+  /// Looks up older versions on [network]. An explicit refresh checks
+  /// already searched keys as well.
+  Future<void> _scanVersions({bool force = false}) async {
     final network = this.network;
     for (final key in _keys) {
       final publicKey = key.account.publicKeyHex;
       final job = '${network.name}.$publicKey';
-      if (_older.containsKey(publicKey) || !_scanning.add(job)) continue;
+      if ((!force && _older.containsKey(publicKey)) || !_scanning.add(job)) {
+        continue;
+      }
       try {
-        final found = await _scanner.olderVersions(
-          key.account.onNetwork(network),
+        final account = key.account.onNetwork(network);
+        final found = await _versions.rememberFound(
+          account,
+          await _scanner.olderVersions(account),
         );
-        await _versions.save(network, publicKey, found);
         if (_disposed || network != this.network) return;
         _older[publicKey] = found;
         _changed();
@@ -227,7 +230,7 @@ class TonWalletController extends ChangeNotifier {
     unawaited(refresh());
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool rescanVersions = false}) async {
     final selected = selection;
     if (_disposed || selected == null) return;
     final requestId = ++_refreshId;
@@ -239,6 +242,7 @@ class TonWalletController extends ChangeNotifier {
       await Future.wait([
         _refreshNative(account, requestId),
         _refreshJettons(account, requestId),
+        if (rescanVersions) _scanVersions(force: true),
       ]);
     } finally {
       if (requestId == _refreshId) {

@@ -21,8 +21,10 @@ final class BitcoinKeyStore {
 
   final SecureKeyValueStore _store;
 
-  Future<BitcoinWalletKeys?> read({required String walletAddress}) async {
-    final json = (await _all())[walletAddress.toLowerCase()];
+  Future<BitcoinWalletKeys?> read({required String walletAddress}) async =>
+      _decode((await _all())[walletAddress.toLowerCase()]);
+
+  BitcoinWalletKeys? _decode(Object? json) {
     if (json == null) return null;
     try {
       return BitcoinWalletKeys.fromJson(json as Map<String, dynamic>);
@@ -39,6 +41,28 @@ final class BitcoinKeyStore {
       ..[walletAddress.toLowerCase()] = keys.toJson();
     await _store.write(storageKey, jsonEncode(all));
     await _store.delete(_earlierKey);
+  }
+
+  /// Records a scan against the current entry, preserving the other network
+  /// and discarding a result for a wallet that was removed during the scan.
+  Future<BitcoinWalletKeys?> rememberLegacyUse({
+    required String walletAddress,
+    required BitcoinWalletKeys scannedKeys,
+    required BitcoinChain chain,
+    required bool used,
+  }) async {
+    final address = walletAddress.toLowerCase();
+    final all = await _all();
+    final current = _decode(all[address]);
+    if (current == null || current.id(chain) != scannedKeys.id(chain)) {
+      return null;
+    }
+    final updated = current.withLegacyUsed(chain, used);
+    if (!identical(updated, current)) {
+      all[address] = updated.toJson();
+      await _store.write(storageKey, jsonEncode(all));
+    }
+    return updated;
   }
 
   /// Drops the wallet's keys and what the Bitcoin page kept for them: the

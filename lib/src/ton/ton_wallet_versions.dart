@@ -120,6 +120,22 @@ final class TonWalletVersionStore {
     ]),
   );
 
+  /// Keeps contracts already discovered on this network. They can still
+  /// have a history after their balance reaches zero.
+  Future<Set<TonWalletVersion>> rememberFound(
+    TonAccount account,
+    Set<TonWalletVersion> observed,
+  ) async {
+    final network = account.network;
+    final publicKey = account.publicKeyHex;
+    final previous = await read(network, publicKey);
+    final found = {...?previous, ...observed}..remove(TonWalletVersion.v5r1);
+    if (previous == null || !previous.containsAll(found)) {
+      await save(network, publicKey, found);
+    }
+    return found;
+  }
+
   Future<void> forget(String publicKeyHex) async {
     for (final network in TonNetwork.values) {
       await _store.delete(_key(network, publicKeyHex));

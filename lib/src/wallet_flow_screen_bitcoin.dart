@@ -164,13 +164,14 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     try {
       final state = await reading;
       // BIP-44 is read until a first read finds it unused.
-      final checked = keys.withLegacyUsed(
-        chain,
-        state.addresses.any((address) => address.owned.legacy),
-      );
-      if (!identical(checked, keys)) {
-        await _keyStore.remember(walletAddress: wallet, keys: checked);
-        if (identical(_keys, keys)) _keys = checked;
+      if (!keys.legacyUsed.containsKey(chain)) {
+        final checked = await _keyStore.rememberLegacyUse(
+          walletAddress: wallet,
+          scannedKeys: keys,
+          chain: chain,
+          used: state.addresses.any((address) => address.owned.legacy),
+        );
+        if (checked != null && identical(_keys, keys)) _keys = checked;
       }
       await _local.saveState(keys.id(chain), state);
       if (mounted && generation == _generation) {

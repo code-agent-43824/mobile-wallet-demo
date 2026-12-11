@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
@@ -20,6 +21,7 @@ import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
 
 import 'fixtures/bitcoin_explorer_fake.dart';
@@ -105,6 +107,93 @@ void main() {
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
   final keys = PhraseKeys.deriveSync(phoneTestPhrase);
+
+  testWidgets('Settings searches saved keys again in the selected networks', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = InMemorySecureKeyValueStore();
+    await seedPhoneWallet(tester, store);
+
+    const chain = BitcoinChain.mainnet;
+    const network = TonNetwork.testnet;
+    await BitcoinChainPreference(store).save(chain);
+    await TonNetworkPreference(store).save(network);
+    final address = keys.ethereumAddress!;
+    final bitcoinStore = BitcoinKeyStore(store: store);
+    await bitcoinStore.remember(
+      walletAddress: address,
+      keys: BitcoinWalletKeys(
+        accounts: keys.bitcoinAccounts,
+        legacyUsed: {chain: false, BitcoinChain.testnet4: true},
+      ),
+    );
+    final tonStore = TonWalletVersionStore(store);
+    await tonStore.save(network, phoneTonPublicKey, {});
+    const oldVersion = TonWalletVersion.v4r2;
+    final tonAccount = TonAccount(
+      hex.decode(phoneTonPublicKey),
+      network: network,
+    );
+    final tonStates = {tonAccount.withVersion(oldVersion).rawAddress: 'active'};
+    final tonClient = _tonClient(tonStates);
+    addTearDown(tonClient.close);
+
+    final legacy = keys.bitcoinAccount(BitcoinPurpose.bip44, chain)!;
+    final explorer = FakeBitcoinExplorer()
+      ..coins[legacy.address(index: 0)] = [
+        (txid: 'a' * 64, vout: 0, value: 50000),
+      ];
+    final bitcoinClient = explorer.client();
+    addTearDown(bitcoinClient.close);
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        locale: const Locale('ru'),
+        store: store,
+        blockchainProvider: _FakeBlockchainProvider(),
+        bitcoinClient: bitcoinClient,
+        tonClient: tonClient,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Настройки'));
+    final search = find.text('Найти средства');
+    await _tap(tester, search);
+
+    expect(find.text('Результаты поиска средств'), findsOneWidget);
+    expect(find.text('Найдены адреса с активностью'), findsNWidgets(2));
+    expect(explorer.requests, isNotEmpty);
+    expect(
+      explorer.requests.every((uri) => !uri.path.contains('testnet4')),
+      isTrue,
+    );
+    expect((await bitcoinStore.read(walletAddress: address))?.legacyUsed, {
+      chain: true,
+      BitcoinChain.testnet4: true,
+    });
+    expect(await tonStore.read(network, phoneTonPublicKey), {oldVersion});
+    expect(await tonStore.read(TonNetwork.mainnet, phoneTonPublicKey), isNull);
+
+    await _tap(tester, find.text('Готово'));
+    // Bitcoin may be offline while TON can still find another version.
+    explorer.down = true;
+    const otherVersion = TonWalletVersion.v3r2;
+    tonStates
+      ..clear()
+      ..[tonAccount.withVersion(otherVersion).rawAddress] = 'active';
+    await _tap(tester, search);
+    expect(find.text('Не удалось проверить эту сеть'), findsOneWidget);
+    expect(find.text('Найдены адреса с активностью'), findsOneWidget);
+    expect(
+      (await bitcoinStore.read(walletAddress: address))?.legacyUsed[chain],
+      isTrue,
+    );
+    expect(await tonStore.read(network, phoneTonPublicKey), {
+      oldVersion,
+      otherVersion,
+    });
+  });
 
   Future<void> open(
     WidgetTester tester,

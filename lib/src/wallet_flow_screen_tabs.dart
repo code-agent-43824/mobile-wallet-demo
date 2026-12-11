@@ -142,6 +142,7 @@ class _SettingsTab extends StatelessWidget {
     required this.onLockOnOpenChanged,
     required this.onLock,
     required this.onRefresh,
+    required this.onFindFunds,
     required this.onListWallets,
     required this.onSwitchWallet,
     required this.onSelectedCardProfileId,
@@ -165,6 +166,7 @@ class _SettingsTab extends StatelessWidget {
   final Future<void> Function(bool enabled) onLockOnOpenChanged;
   final VoidCallback onLock;
   final Future<void> Function() onRefresh;
+  final Future<void> Function() onFindFunds;
   final Future<List<SwitchableWallet>> Function() onListWallets;
   final Future<void> Function(SwitchableWallet wallet) onSwitchWallet;
 
@@ -253,6 +255,11 @@ class _SettingsTab extends StatelessWidget {
               onPressed: onRefresh,
               icon: const Icon(Icons.refresh),
               label: Text(l10n.settingsRefreshChain),
+            ),
+            OutlinedButton.icon(
+              onPressed: onFindFunds,
+              icon: const Icon(Icons.search),
+              label: Text(l10n.phraseFindFunds),
             ),
             // A card unlocks with its PIN and a tap, so locking is offered for
             // both kinds of wallet.

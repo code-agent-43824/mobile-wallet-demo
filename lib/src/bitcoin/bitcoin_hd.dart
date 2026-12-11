@@ -221,9 +221,9 @@ final class BitcoinWalletKeys {
         account,
   ];
 
-  /// What a read of [chain] found on BIP-44, kept after the first read.
+  /// Keep the first result and allow a later scan to discover use.
   BitcoinWalletKeys withLegacyUsed(BitcoinChain chain, bool used) =>
-      legacyUsed.containsKey(chain)
+      legacyUsed[chain] == true || legacyUsed[chain] == used
       ? this
       : BitcoinWalletKeys(
           accounts: accounts,

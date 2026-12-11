@@ -22,6 +22,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_wallet_controller.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
 import 'package:ton_dart/ton_dart.dart'
     show beginCell, Cell, CommonMessageInfoExternalIn, Message, TonAddress;
 
@@ -173,19 +174,31 @@ void main() {
   ) async {
     final store = InMemorySecureKeyValueStore();
     final card = _TonCard();
+    final versions = TonWalletVersionStore(store);
+    final older = TonAccount(
+      hex.decode(_TonCard.publicKey),
+      version: TonWalletVersion.v4r2,
+    );
+    var olderActive = false;
     final client = TonCenterClient(
       requestInterval: Duration.zero,
-      client: MockClient(
-        (request) async => http.Response(
+      client: MockClient((request) async {
+        final url = request.url;
+        if (url.path.endsWith('/jettons')) {
+          return http.Response('{"balances":[]}', 200);
+        }
+        final active =
+            olderActive && url.queryParameters['address'] == older.rawAddress;
+        return http.Response(
           jsonEncode({
             'ok': true,
-            'result': request.url.pathSegments.last == 'getAddressInformation'
-                ? {'state': 'nonexist', 'balance': '0'}
+            'result': url.pathSegments.last == 'getAddressInformation'
+                ? {'state': active ? 'active' : 'nonexist', 'balance': '0'}
                 : [],
           }),
           200,
-        ),
-      ),
+        );
+      }),
     );
     addTearDown(client.close);
     await tester.pumpWidget(
@@ -213,6 +226,18 @@ void main() {
     expect(await store.read(RutokenTonVault.storageKey), isNotNull);
     expect(await store.read(PhoneTonVault.storageKey), isNull);
     expect(find.text(l10n.tonCardOnlyBackup), findsOneWidget);
+
+    expect(
+      await versions.read(TonNetwork.mainnet, _TonCard.publicKey),
+      isEmpty,
+    );
+    olderActive = true;
+    await tester.tap(find.byTooltip(l10n.actionRetry));
+    await tester.pumpAndSettle();
+    expect(await versions.read(TonNetwork.mainnet, _TonCard.publicKey), {
+      TonWalletVersion.v4r2,
+    });
+    expect(card.reads, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -606,6 +631,9 @@ Future<void> _selectNetwork(WidgetTester tester, String label) async {
 }
 
 class _TonCard implements RutokenTonAdapter {
+  static const publicKey =
+      'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd';
+
   int reads = 0;
   int closedSessions = 0;
 
@@ -623,9 +651,7 @@ class _TonCard implements RutokenTonAdapter {
     return [
       RutokenTonKey(
         id: List<int>.filled(16, 9),
-        publicKey: hex.decode(
-          'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
-        ),
+        publicKey: hex.decode(publicKey),
         generatedOnCard: true,
       ),
     ];

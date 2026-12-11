@@ -39,6 +39,15 @@ class SwitchableWallet {
   bool get isEmptySlot => address == null;
 }
 
+enum _FundSearchStatus { noKeys, unavailable, partial, empty, found }
+
+typedef _WalletFundSearch = ({
+  BitcoinChain bitcoinChain,
+  TonNetwork tonNetwork,
+  _FundSearchStatus bitcoin,
+  _FundSearchStatus ton,
+});
+
 /// Owns the wallet onboarding/unlock state machine and every domain action,
 /// independent of any widget. [WalletFlowScreen] is now a thin listener that
 /// renders [stage] and forwards user intents to the methods here, so this logic
@@ -998,6 +1007,118 @@ class WalletFlowController extends ChangeNotifier {
     await BitcoinChainPreference(_store).read(),
     await TonNetworkPreference(_store).read(),
   );
+
+  /// Runs the search against the active wallet's saved public keys.
+  Future<_WalletFundSearch?> _rescanWalletFunds(
+    PhraseDiscoverer discoverer,
+  ) async {
+    final wallet = _summary;
+    if (wallet == null || _busyMessage != null) return null;
+    _WalletFundSearch? result;
+    await _runBusy(_messages.phraseSearchingTitle, () async {
+      final (chain, network) = await phraseSearchNetworks();
+      final (bitcoin, ton) = await (
+        _rescanBitcoin(wallet, chain, discoverer),
+        _rescanTon(wallet, network, discoverer),
+      ).wait;
+      if (!_disposed && identical(_summary, wallet)) {
+        result = (
+          bitcoinChain: chain,
+          tonNetwork: network,
+          bitcoin: bitcoin,
+          ton: ton,
+        );
+      }
+    });
+    return result;
+  }
+
+  Future<_FundSearchStatus> _rescanBitcoin(
+    StoredWalletSummary wallet,
+    BitcoinChain chain,
+    PhraseDiscoverer discoverer,
+  ) async {
+    final address = wallet.address;
+    if (address == null) return _FundSearchStatus.noKeys;
+    try {
+      final store = BitcoinKeyStore(store: _store);
+      final keys = await store.read(walletAddress: address);
+      if (keys == null) return _FundSearchStatus.noKeys;
+      final accounts = await discoverer.scanBitcoinAccounts(
+        keys.accounts,
+        chain,
+      );
+      if (accounts == null || _disposed || !identical(_summary, wallet)) {
+        return _FundSearchStatus.unavailable;
+      }
+      await store.rememberLegacyUse(
+        walletAddress: address,
+        scannedKeys: keys,
+        chain: chain,
+        used: accounts.any(
+          (account) =>
+              account.account.purpose == BitcoinPurpose.bip44 && account.found,
+        ),
+      );
+      return accounts.any((account) => account.found)
+          ? _FundSearchStatus.found
+          : _FundSearchStatus.empty;
+    } on Object {
+      return _FundSearchStatus.unavailable;
+    }
+  }
+
+  Future<_FundSearchStatus> _rescanTon(
+    StoredWalletSummary wallet,
+    TonNetwork network,
+    PhraseDiscoverer discoverer,
+  ) async {
+    final List<TonAccount> accounts;
+    try {
+      accounts = await _tonAccountsForSearch();
+    } on Object {
+      return _FundSearchStatus.unavailable;
+    }
+    if (accounts.isEmpty) return _FundSearchStatus.noKeys;
+    final store = TonWalletVersionStore(_store);
+    var checked = 0;
+    var found = false;
+    for (final key in accounts) {
+      try {
+        final account = key.onNetwork(network);
+        final used = await discoverer.scanTonVersions(account);
+        if (_disposed || !identical(_summary, wallet)) {
+          return _FundSearchStatus.unavailable;
+        }
+        await store.rememberFound(account, used);
+        checked++;
+        found = found || used.isNotEmpty;
+      } on Object {
+        // Other registered keys can still be checked.
+      }
+    }
+    if (checked == 0) return _FundSearchStatus.unavailable;
+    if (checked < accounts.length) return _FundSearchStatus.partial;
+    return found ? _FundSearchStatus.found : _FundSearchStatus.empty;
+  }
+
+  Future<List<TonAccount>> _tonAccountsForSearch() async {
+    if (activeBackend is! RutokenCustodyBackend) {
+      return [?(await phoneTon.getAccount())];
+    }
+    final adapter = _rutokenNativeAdapter;
+    final card = await _rutokenProvisioning?.loadSelectedProfile();
+    final serial = card?.serial;
+    if (adapter is! RutokenTonAdapter || serial == null) return [];
+    final profiles = await RutokenTonVault(
+      adapter: adapter,
+      store: _store,
+    ).profiles();
+    return [
+      for (final profile in profiles)
+        if (profile.serial == serial) profile.key.account,
+    ];
+  }
 
   /// Keeps an entered phrase on this phone: the vault seals it and its
   /// BIP-39 [passphrase] under [pin]; the TON key of [tonScheme] and what

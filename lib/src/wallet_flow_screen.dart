@@ -551,6 +551,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           onLockOnOpenChanged: _controller.setLockOnOpen,
           onLock: _controller.lockWallet,
           onRefresh: _chainData.refresh,
+          onFindFunds: _findWalletFunds,
           onListWallets: _controller.listSwitchableWallets,
           onSwitchWallet: _controller.switchActiveWallet,
           onSelectedCardProfileId: _controller.selectedCardProfileId,
@@ -570,6 +571,59 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
               : _deletePhoneWallet,
         );
     }
+  }
+
+  Future<void> _findWalletFunds() async {
+    final bitcoin = widget.bitcoinClient ?? BitcoinExplorerClient();
+    final ton = widget.tonClient ?? TonCenterClient();
+    final _WalletFundSearch? result;
+    try {
+      result = await _controller._rescanWalletFunds(
+        PhraseDiscoverer(bitcoin: bitcoin, ton: ton),
+      );
+    } finally {
+      if (widget.bitcoinClient == null) bitcoin.close();
+      if (widget.tonClient == null) ton.close();
+    }
+    final search = result;
+    if (!mounted || !_isMainAppStage || search == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        final l10n = AppLocalizations.of(context);
+        String label(_FundSearchStatus status) => switch (status) {
+          _FundSearchStatus.noKeys => l10n.settingsFundSearchNoKeys,
+          _FundSearchStatus.unavailable => l10n.settingsFundSearchUnavailable,
+          _FundSearchStatus.partial => l10n.settingsFundSearchPartial,
+          _FundSearchStatus.empty => l10n.settingsFundSearchEmpty,
+          _FundSearchStatus.found => l10n.settingsFundSearchFound,
+        };
+        return AlertDialog(
+          scrollable: true,
+          title: Text(l10n.settingsFundSearchTitle),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SummaryTile(
+                label: _btcChainLabel(l10n, search.bitcoinChain),
+                value: label(search.bitcoin),
+              ),
+              const SizedBox(height: NocturneSpacing.x3),
+              _SummaryTile(
+                label: _tonNetworkLabel(l10n, search.tonNetwork),
+                value: label(search.ton),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.actionDone),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// After deleting, the next wallet starts on its first tab, not on the
