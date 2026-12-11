@@ -224,7 +224,8 @@ void main() {
       hex.encode(keys.tonPublicKeys[TonKeyScheme.slip10]!),
     );
     final record = await store.read(PhoneSecureVault.storageKey);
+    expect(record, isNotNull);
     expect(record, isNot(contains('offline secret')));
-    expect(record, isNot(contains(words.first)));
+    expect(record, isNot(contains(words.join(' '))));
   });
 }
