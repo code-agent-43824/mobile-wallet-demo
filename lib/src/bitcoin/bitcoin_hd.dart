@@ -202,8 +202,8 @@ final class BitcoinWalletKeys {
 
   final List<BitcoinAccountKey> accounts;
 
-  /// Per network, whether BIP-44 had history at its first read; a network
-  /// not read yet is absent.
+  /// Per network, whether BIP-44 had history at its first read or when it
+  /// was explicitly checked again; a network not read yet is absent.
   final Map<BitcoinChain, bool> legacyUsed;
 
   BitcoinAccountKey segwit(BitcoinChain chain) => accounts.singleWhere(
@@ -221,14 +221,19 @@ final class BitcoinWalletKeys {
         account,
   ];
 
-  /// Keep the first result and allow a later scan to discover use.
-  BitcoinWalletKeys withLegacyUsed(BitcoinChain chain, bool used) =>
-      legacyUsed[chain] == true || legacyUsed[chain] == used
-      ? this
-      : BitcoinWalletKeys(
-          accounts: accounts,
-          legacyUsed: {...legacyUsed, chain: used},
-        );
+  /// Keep the first result. An explicit rescan can discover new use.
+  BitcoinWalletKeys withLegacyUsed(
+    BitcoinChain chain,
+    bool used, {
+    bool rescanned = false,
+  }) {
+    final previous = legacyUsed[chain];
+    if (previous != null && !(rescanned && used && !previous)) return this;
+    return BitcoinWalletKeys(
+      accounts: accounts,
+      legacyUsed: {...legacyUsed, chain: used},
+    );
+  }
 
   /// Names this wallet on [chain] in what the page keeps: the BIP-84
   /// account key.

@@ -1059,6 +1059,7 @@ class WalletFlowController extends ChangeNotifier {
           (account) =>
               account.account.purpose == BitcoinPurpose.bip44 && account.found,
         ),
+        rescanned: true,
       );
       return accounts.any((account) => account.found)
           ? _FundSearchStatus.found

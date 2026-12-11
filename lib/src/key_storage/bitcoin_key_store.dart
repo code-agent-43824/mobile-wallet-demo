@@ -50,6 +50,7 @@ final class BitcoinKeyStore {
     required BitcoinWalletKeys scannedKeys,
     required BitcoinChain chain,
     required bool used,
+    bool rescanned = false,
   }) async {
     final address = walletAddress.toLowerCase();
     final all = await _all();
@@ -57,7 +58,7 @@ final class BitcoinKeyStore {
     if (current == null || current.id(chain) != scannedKeys.id(chain)) {
       return null;
     }
-    final updated = current.withLegacyUsed(chain, used);
+    final updated = current.withLegacyUsed(chain, used, rescanned: rescanned);
     if (!identical(updated, current)) {
       all[address] = updated.toJson();
       await _store.write(storageKey, jsonEncode(all));
