@@ -4,6 +4,7 @@ import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart' show Bip32KeyIndex, BytesUtils, StringUtils, StringEncoding;
 import 'package:convert/convert.dart' show hex;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
@@ -168,6 +169,32 @@ void main(){
           while(!ready() && DateTime.now().isBefore(end)){await pump(250);}
           return ready();
         }
+        Future<void> checkReceive(String id) async {
+          begin('${id}_RECEIVE_COPY');
+          final btcAddress=find.byWidgetPredicate((w)=>w is SelectableText && (w.data??'').startsWith('tb1q'));
+          if(id=='BTC' && !await until(()=>has(btcAddress),150)){
+            mark('CHECK','BTC_ADDRESS_NOT_READY');
+            return;
+          }
+          final expected=id=='BTC'?t.widget<SelectableText>(btcAddress.first).data!:
+              id=='ETH'?keys.ethereumAddress!:ton.address;
+          await tap('Получить');
+          if(!await until(()=>has(txt('Ваш адрес')) && has(txt('Копировать адрес')),10)){
+            mark('CHECK','${id}_RECEIVE_NOT_OPEN');
+            return;
+          }
+          final sheet=find.ancestor(of:txt('Копировать адрес').last,matching:find.byType(SingleChildScrollView));
+          final visible=find.descendant(of:sheet,matching:txt(expected));
+          mark(has(visible)?'PASS':'CHECK','${id}_RECEIVE_ADDRESS');
+          await tap('Копировать адрес');
+          await pump(900);
+          final pasted=await Clipboard.getData(Clipboard.kTextPlain);
+          mark(pasted?.text==expected?'PASS':'CHECK','${id}_CLIPBOARD');
+          await pump(3500);
+          await tap('Закрыть');
+          await pump(500);
+          ok();
+        }
         Future<void> enterField(Finder f,String value) async {
           await wait(f,10);
           await t.ensureVisible(f);
@@ -289,6 +316,7 @@ void main(){
         await tap('Закрыть');
         ok();
         await tap('Кошелёк');
+        await checkReceive('ETH');
         await checkForm('ETH',q['peerEth']!,'0.000001');
         begin('TON_HISTORY');
         await tap('Тестовая сеть Sepolia');
@@ -297,6 +325,7 @@ void main(){
         await until(()=>!has(find.byType(LinearProgressIndicator))&&has(txt('Получить')),120);
         mark(has(txt('Активность'))?'PASS':'CHECK','TON_ACTIVITY_VISIBLE');
         if(has(txt('Балансы и история Jetton временно недоступны.')))mark('CHECK','JETTON_UNAVAILABLE');
+        await checkReceive('TON');
         await checkForm('TON',q['peerTon']!,'0.000001');
         begin('TON_BACK');
         await t.binding.handlePopRoute();
@@ -305,20 +334,7 @@ void main(){
         await tap('Тестовая сеть Sepolia');
         await tap('Bitcoin');
         await wait(txt('Bitcoin testnet4'));
-        await until(()=>has(find.ancestor(of:txt('Получить'),matching:find.byWidgetPredicate(
-          (w)=>w is OutlinedButton && w.onPressed!=null))),180);
-        final recv=txt('Получить');
-        if(has(recv)&&has(find.ancestor(of:recv.last,matching:find.byWidgetPredicate(
-          (w)=>w is OutlinedButton && w.onPressed!=null)))){
-          await tap('Получить');
-          await wait(find.textContaining('tb1q'));
-          await tap('Копировать адрес');
-          await pump(2000);
-          await tap('Закрыть');
-          ok();
-        }else{
-          mark('CHECK','BTC_RECEIVE_UNAVAILABLE');
-        }
+        await checkReceive('BTC');
         await checkForm('BTC',q['peerBtc']!,'0.000005');
         await t.binding.handlePopRoute();
         await pump();
@@ -423,23 +439,6 @@ void main(){
         begin('BTC_CONNECTIONS');
         await t.binding.handlePopRoute();
         await pump();
-        begin('BTC_RECEIVE_READY');
-        final receive=txt('Получить');
-        final enabledReceive=find.ancestor(of:receive,matching:find.byWidgetPredicate(
-          (w)=>w is OutlinedButton && w.onPressed!=null));
-        final deadline=DateTime.now().add(const Duration(seconds:100));
-        while(enabledReceive.evaluate().isEmpty && DateTime.now().isBefore(deadline)){await pump(500);}
-        if(enabledReceive.evaluate().isNotEmpty){
-          await tap('Получить');
-          await wait(txt('Копировать адрес'),15);
-          await wait(find.textContaining('tb1q'),15);
-          await tap('Копировать адрес');
-          await pump(2600);
-          await tap('Закрыть');
-          ok();
-        }else{
-          mark('CHECK','BTC_RECEIVE_UNAVAILABLE');
-        }
         begin('BTC_WC_OPEN');
         await tap('Подключения WalletConnect');
         ok();
