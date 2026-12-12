@@ -480,6 +480,7 @@ class _SettingsTab extends StatelessWidget {
   }
 
   String _walletSubtitle(AppLocalizations l10n, SwitchableWallet wallet) {
+    if (wallet.isTonOnly) return l10n.tonOnlyWalletTitle;
     final address = wallet.address;
     if (address == null) {
       // The card backend's empty row is always present, so it sits next to

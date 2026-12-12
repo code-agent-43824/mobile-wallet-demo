@@ -399,6 +399,13 @@ void main() {
       );
       expect(await store.read(BitcoinKeyStore.storageKey), isNull);
 
+      await _tap(tester, find.text('Настройки'));
+      await _tap(tester, find.text('Переключить кошелёк'));
+      final phone = find.widgetWithText(ListTile, 'Кошелёк только для TON');
+      expect(phone, findsOneWidget);
+      expect(find.text('Пока пусто — откроется создание'), findsNothing);
+      await _tap(tester, phone);
+
       // Connections and history point to the TON page too.
       await _tap(tester, find.text('Связи'));
       expect(find.text('Кошелёк только для TON'), findsOneWidget);

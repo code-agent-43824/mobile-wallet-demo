@@ -11,6 +11,7 @@ class SwitchableWallet {
     required this.label,
     required this.address,
     required this.isCardStorage,
+    this.isTonOnly = false,
     this.cardProfileId,
     this.serial,
   });
@@ -24,9 +25,10 @@ class SwitchableWallet {
   /// Translated name of the storage, not of this particular wallet.
   final String label;
 
-  /// The wallet's address, or null for a slot that holds no wallet yet —
-  /// selecting such a row starts the flow that creates or connects one.
+  /// The wallet's Ethereum address, if it has one.
   final String? address;
+
+  final bool isTonOnly;
 
   /// Which registered card this row means. Null for the phone vault and for
   /// the card backend's empty slot.
@@ -36,7 +38,7 @@ class SwitchableWallet {
   final String? serial;
 
   bool get isCard => cardProfileId != null;
-  bool get isEmptySlot => address == null;
+  bool get isEmptySlot => address == null && !isTonOnly;
 }
 
 enum _FundSearchStatus { noKeys, unavailable, partial, empty, found }
@@ -655,6 +657,7 @@ class WalletFlowController extends ChangeNotifier {
           label: _labelForBackendKind(entry.descriptor.kind),
           address: summary?.address,
           isCardStorage: false,
+          isTonOnly: summary?.hasEthereum == false,
         ),
       );
     }
