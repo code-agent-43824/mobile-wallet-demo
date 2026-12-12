@@ -28,21 +28,29 @@ import 'fixtures/bitcoin_explorer_fake.dart';
 import 'fixtures/phone_wallet_fixture.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
+  _FakeBlockchainProvider({this.ether = 0});
+
+  final int ether;
+  final reads = <(EvmNetwork, String)>[];
+
   @override
   Future<WalletChainSnapshot> loadSnapshot({
     required EvmNetwork network,
     required String address,
-  }) async => WalletChainSnapshot(
-    network: network,
-    address: address,
-    nativeBalanceWei: BigInt.zero,
-    nativeBalanceFormatted: '0',
-    baseFeeGwei: 1,
-    providerLabel: 'fake-rpc.local',
-    fetchedAtUtc: DateTime.utc(2026, 12, 9),
-    tokenBalances: const <TokenBalanceSnapshot>[],
-    recentTransactions: const <RecentTransactionSnapshot>[],
-  );
+  }) async {
+    reads.add((network, address));
+    return WalletChainSnapshot(
+      network: network,
+      address: address,
+      nativeBalanceWei: BigInt.from(ether) * BigInt.from(10).pow(18),
+      nativeBalanceFormatted: '$ether',
+      baseFeeGwei: 1,
+      providerLabel: 'fake-rpc.local',
+      fetchedAtUtc: DateTime.utc(2026, 12, 9),
+      tokenBalances: const <TokenBalanceSnapshot>[],
+      recentTransactions: const <RecentTransactionSnapshot>[],
+    );
+  }
 }
 
 /// TON Center states by raw address (`uninitialized` otherwise, as TON
@@ -200,6 +208,7 @@ void main() {
     InMemorySecureKeyValueStore store, {
     required FakeBitcoinExplorer explorer,
     required Map<String, String> tonStates,
+    BlockchainProvider? ethereum,
   }) async {
     await tester.binding.setSurfaceSize(const Size(430, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -209,7 +218,7 @@ void main() {
       MobileWalletDemoApp(
         locale: const Locale('ru'),
         store: store,
-        blockchainProvider: _FakeBlockchainProvider(),
+        blockchainProvider: ethereum ?? _FakeBlockchainProvider(),
         bitcoinClient: explorer.client(),
         tonClient: ton,
       ),
@@ -217,6 +226,29 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, find.text('Импортировать seed-фразу'));
   }
+
+  testWidgets('import finds an Ethereum balance before saving the wallet', (
+    tester,
+  ) async {
+    final store = InMemorySecureKeyValueStore();
+    final ethereum = _FakeBlockchainProvider(ether: 1);
+    await open(
+      tester,
+      store,
+      explorer: FakeBitcoinExplorer(),
+      tonStates: {},
+      ethereum: ethereum,
+    );
+    await tester.enterText(find.byType(EditableText).first, phoneTestPhrase);
+    await tester.pump();
+    await _search(tester);
+    expect(ethereum.reads, [
+      (EvmNetwork.ethereumMainnet, keys.ethereumAddress!),
+    ]);
+    expect(find.text('1 ETH'), findsOneWidget);
+    expect(find.textContaining('Средств не найдено.'), findsNothing);
+    expect(await store.read(PhoneSecureVault.storageKey), isNull);
+  });
 
   testWidgets(
     'finds Bitcoin and an older TON wallet, keeps them with the phone wallet',
@@ -383,7 +415,7 @@ void main() {
 
       // Only TON is found; no Ethereum or Bitcoin to show.
       expect(find.text('v4R2 · 2.5 GRAM'), findsOneWidget);
-      expect(find.text('Ethereum'), findsNothing);
+      expect(find.text('Ethereum Mainnet'), findsNothing);
       await _saveOnPhone(tester);
       await _tap(tester, find.text('Пока без биометрии'));
 

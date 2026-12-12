@@ -720,6 +720,8 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       case WalletFlowStage.phraseImport:
         return _PhraseImportStage(
           controller: controller,
+          ethereum: widget.blockchainProvider,
+          ethereumNetwork: _chainData.selectedNetwork,
           bitcoinClient: widget.bitcoinClient,
           tonClient: widget.tonClient,
         );

@@ -3,19 +3,23 @@ part of 'wallet_flow_screen.dart';
 enum _PhraseStep { enter, searching, found, phonePin }
 
 /// «У меня есть фраза»: the phrase (and, under «Дополнительно», its BIP-39
-/// passphrase) → the search for its funds on the networks chosen for Bitcoin
-/// and TON → what was found, with the TON question when the phrase allows
+/// passphrase) → the search for its funds on the selected networks → what
+/// was found, with the TON question when the phrase allows
 /// both schemes and the chain does not settle it → this phone (a PIN) or a
 /// card (its PIN and a tap). One flow for both, so the user decides where
 /// the keys live after seeing what the phrase holds.
 class _PhraseImportStage extends StatefulWidget {
   const _PhraseImportStage({
     required this.controller,
+    required this.ethereum,
+    required this.ethereumNetwork,
     this.bitcoinClient,
     this.tonClient,
   });
 
   final WalletFlowController controller;
+  final BlockchainProvider ethereum;
+  final EvmNetwork ethereumNetwork;
   final BitcoinExplorerClient? bitcoinClient;
   final TonCenterClient? tonClient;
 
@@ -32,6 +36,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   late final PhraseDiscoverer _discoverer = PhraseDiscoverer(
     bitcoin: _bitcoin,
     ton: _ton,
+    ethereum: widget.ethereum,
   );
 
   PhraseAnalysis _analysis = WalletPhrase.analyze('');
@@ -81,6 +86,8 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
     setState(() {
       _step = _PhraseStep.searching;
       _error = null;
+      _chain = null;
+      _network = null;
       _keys = null;
       _discovery = null;
     });
@@ -100,6 +107,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         keys,
         bitcoinChain: chain,
         tonNetwork: network,
+        ethereumNetwork: widget.ethereumNetwork,
       );
       if (!mounted || search != _search) return;
       _show(discovery);
@@ -324,8 +332,13 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       if (_network case final network?)
         Text(
           l10n.phraseSearching(
-            _btcChainLabel(l10n, chain),
-            _tonNetworkLabel(l10n, network),
+            [
+              if (_keys?.ethereumAddress != null)
+                _networkLabel(l10n, widget.ethereumNetwork),
+              if (_keys?.bitcoinAccounts.isNotEmpty ?? false)
+                _btcChainLabel(l10n, chain),
+              _tonNetworkLabel(l10n, network),
+            ].join(', '),
           ),
         ),
     const SizedBox(height: 12),
@@ -430,8 +443,21 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       else if (discovery.complete && !discovery.anythingFound)
         Text(l10n.phraseNothingFound),
       if (keys.ethereumAddress case final address?) ...[
-        heading(l10n.phraseEthereum),
+        heading(
+          _networkLabel(
+            l10n,
+            discovery?.ethereumNetwork ?? widget.ethereumNetwork,
+          ),
+        ),
         SelectableText(address),
+        if (discovery?.ethereum case final snapshot?) ...[
+          if (snapshot.loadedFromCache) const _OfflineCacheBanner(),
+          Text('${snapshot.nativeBalanceFormatted} ETH'),
+          for (final token in snapshot.tokenBalances)
+            if (token.rawBalance > BigInt.zero)
+              Text('${token.balanceFormatted} ${token.symbol}'),
+        ] else if (discovery != null)
+          Text(l10n.phraseNotChecked),
       ],
       if (keys.bitcoinAccounts.isNotEmpty) ...[
         heading(_btcChainLabel(l10n, chain)),

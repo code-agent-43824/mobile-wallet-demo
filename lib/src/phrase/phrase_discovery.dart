@@ -4,6 +4,8 @@ import '../bitcoin/bitcoin_explorer_client.dart';
 import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_network.dart';
 import '../bitcoin/bitcoin_wallet_reader.dart';
+import '../blockchain/blockchain_provider.dart';
+import '../blockchain/network_config.dart';
 import '../transactions/transaction_service.dart';
 import '../ton/ton_account.dart';
 import '../ton/ton_center_client.dart';
@@ -85,6 +87,8 @@ final class PhraseDiscovery {
     required this.tonNetwork,
     required this.bitcoin,
     required this.ton,
+    this.ethereumNetwork,
+    this.ethereum,
   });
 
   final PhraseKeys keys;
@@ -92,13 +96,25 @@ final class PhraseDiscovery {
   final TonNetwork tonNetwork;
   final List<BitcoinAccountDiscovery>? bitcoin;
   final List<TonWalletDiscovery>? ton;
+  final EvmNetwork? ethereumNetwork;
+  final WalletChainSnapshot? ethereum;
 
-  /// Both chains answered.
-  bool get complete => bitcoin != null && ton != null;
+  /// Each chain that was queried returned fresh data.
+  bool get complete =>
+      bitcoin != null &&
+      ton != null &&
+      (ethereumNetwork == null || ethereum?.loadedFromCache == false);
 
-  bool get anythingFound =>
-      (bitcoin?.any((account) => account.found) ?? false) ||
-      (ton?.any((wallet) => wallet.found) ?? false);
+  bool get anythingFound {
+    final eth = ethereum;
+    return (eth != null &&
+            (eth.nativeBalanceWei > BigInt.zero ||
+                eth.tokenBalances.any(
+                  (token) => token.rawBalance > BigInt.zero,
+                ))) ||
+        (bitcoin?.any((account) => account.found) ?? false) ||
+        (ton?.any((wallet) => wallet.found) ?? false);
+  }
 
   BitcoinAccountDiscovery? bitcoinAccount(BitcoinPurpose purpose) {
     for (final account in bitcoin ?? const <BitcoinAccountDiscovery>[]) {
@@ -164,6 +180,7 @@ final class PhraseDiscoverer {
   PhraseDiscoverer({
     required BitcoinExplorerClient bitcoin,
     required TonCenterClient ton,
+    BlockchainProvider? ethereum,
     int gapLimit = 20,
     int batchSize = 5,
     Duration pause = const Duration(milliseconds: 300),
@@ -175,10 +192,12 @@ final class PhraseDiscoverer {
          pause: pause,
          retryPause: retryPause,
        ),
-       _ton = TonWalletScanner(ton, retryPause: retryPause);
+       _ton = TonWalletScanner(ton, retryPause: retryPause),
+       _ethereum = ethereum;
 
   final BitcoinGapScanner _scanner;
   final TonWalletScanner _ton;
+  final BlockchainProvider? _ethereum;
 
   /// The wait before the one retry of a failed read.
   final Duration retryPause;
@@ -187,10 +206,15 @@ final class PhraseDiscoverer {
     PhraseKeys keys, {
     required BitcoinChain bitcoinChain,
     required TonNetwork tonNetwork,
+    EvmNetwork ethereumNetwork = EvmNetwork.ethereumMainnet,
   }) async {
-    final (bitcoin, ton) = await (
+    final ethNetwork = _ethereum != null && keys.ethereumAddress != null
+        ? ethereumNetwork
+        : null;
+    final (bitcoin, ton, ethereum) = await (
       scanBitcoinAccounts(keys.bitcoinAccounts, bitcoinChain),
       _readTon(keys, tonNetwork),
+      _readEthereum(keys.ethereumAddress, ethNetwork),
     ).wait;
     return PhraseDiscovery(
       keys: keys,
@@ -198,7 +222,21 @@ final class PhraseDiscoverer {
       tonNetwork: tonNetwork,
       bitcoin: bitcoin,
       ton: ton,
+      ethereumNetwork: ethNetwork,
+      ethereum: ethereum,
     );
+  }
+
+  Future<WalletChainSnapshot?> _readEthereum(
+    String? address,
+    EvmNetwork? network,
+  ) async {
+    if (address == null || network == null) return null;
+    try {
+      return await _ethereum!.loadSnapshot(network: network, address: address);
+    } on Object {
+      return null;
+    }
   }
 
   /// Scans every supplied account on [chain], even a BIP-44 account that
