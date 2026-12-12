@@ -6,6 +6,12 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## 2026-12-12 — Выпуск v1.70.0
+
+- Владелец поручил выпустить исправления Bitcoin, TON, импорта Ethereum и Рутокена. Прогон 421
+  на `ecd90e5` подтвердил 518 тестов и сборки всех платформ. Выпускной прогон опубликует файлы
+  после проверок запуска. Физические проверки остаются в `PLAN.md`.
+
 ## 2026-12-12 — Пропуски после v1.69.0
 
 - Локальные сценарии воспроизвели скрытую сдачу Bitcoin, зависимость AirGap от кэша, переход из TON-only
