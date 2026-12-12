@@ -305,7 +305,8 @@ void main(){
         await tap('Тестовая сеть Sepolia');
         await tap('Bitcoin');
         await wait(txt('Bitcoin testnet4'));
-        await until(()=>has(txt('Получить'))&&!has(find.byType(LinearProgressIndicator)),180);
+        await until(()=>has(find.ancestor(of:txt('Получить'),matching:find.byWidgetPredicate(
+          (w)=>w is OutlinedButton && w.onPressed!=null))),180);
         final recv=txt('Получить');
         if(has(recv)&&has(find.ancestor(of:recv.last,matching:find.byWidgetPredicate(
           (w)=>w is OutlinedButton && w.onPressed!=null)))){
@@ -422,6 +423,24 @@ void main(){
         begin('BTC_CONNECTIONS');
         await t.binding.handlePopRoute();
         await pump();
+        begin('BTC_RECEIVE_READY');
+        final receive=txt('Получить');
+        final enabledReceive=find.ancestor(of:receive,matching:find.byWidgetPredicate(
+          (w)=>w is OutlinedButton && w.onPressed!=null));
+        final deadline=DateTime.now().add(const Duration(seconds:100));
+        while(enabledReceive.evaluate().isEmpty && DateTime.now().isBefore(deadline)){await pump(500);}
+        if(enabledReceive.evaluate().isNotEmpty){
+          await tap('Получить');
+          await wait(txt('Копировать адрес'),15);
+          await wait(find.textContaining('tb1q'),15);
+          await tap('Копировать адрес');
+          await pump(2600);
+          await tap('Закрыть');
+          ok();
+        }else{
+          mark('CHECK','BTC_RECEIVE_UNAVAILABLE');
+        }
+        begin('BTC_WC_OPEN');
         await tap('Подключения WalletConnect');
         ok();
       }
@@ -446,8 +465,41 @@ void main(){
       ok();
       begin('WC_SIGN_MESSAGE');
       if(net=='ton')await tap('ton_signData');
-      if(net=='btc')await tap('Подпись сообщения');
-      await wait(find.textContaining(session['message'] as String));
+      if(net=='btc'){
+        final ready=find.byWidgetPredicate((w)=>w is ListTile && w.enabled &&
+            w.title is Text && (w.title as Text).data=='Подпись сообщения');
+        final displayed=find.byWidgetPredicate((w)=>w is SelectableText && w.data==session['message']);
+        final error=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_ErrorBanner');
+        final busy=find.byType(LinearProgressIndicator);
+        begin('BTC_WC_REVIEW');
+        await wait(ready,120);
+        await pump(1500);
+        for(int i=0;i<3 && displayed.evaluate().isEmpty;i++){
+          if(ready.evaluate().isNotEmpty){
+            await tapF(ready,15);
+            await pump(1000);
+          }
+          final limit=DateTime.now().add(const Duration(seconds:90));
+          while(busy.evaluate().isNotEmpty && DateTime.now().isBefore(limit)){await pump(500);}
+          await pump(1500);
+          if(displayed.evaluate().isNotEmpty)break;
+          if(error.evaluate().isNotEmpty){
+            mark('CHECK','BTC_REQUEST_ERROR');
+            if(find.textContaining('недоступ').evaluate().isNotEmpty)mark('CHECK','BTC_PROVIDER_UNAVAILABLE');
+            if(find.textContaining('некоррект').evaluate().isNotEmpty)mark('CHECK','BTC_REQUEST_INVALID');
+          }
+          if(ready.evaluate().isNotEmpty)mark('CHECK','BTC_RETRY_REVIEW');
+          if(find.byType(ListView).evaluate().isNotEmpty){
+            await t.drag(find.byType(ListView).last,const Offset(0,420));
+            await pump(1500);
+          }
+        }
+        await wait(displayed,20);
+        ok();
+        begin('BTC_WC_SIGNATURE');
+      }else{
+        await wait(find.textContaining(session['message'] as String));
+      }
       if(net=='ton'){
         await fill(find.byType(TextField).last,pin);
         await tap('Подписать данные');
