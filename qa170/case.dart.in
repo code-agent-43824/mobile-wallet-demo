@@ -1,0 +1,228 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:bitcoin_base/bitcoin_base.dart' as btc;
+import 'package:blockchain_utils/blockchain_utils.dart' show Bip32KeyIndex, BytesUtils, StringUtils, StringEncoding;
+import 'package:convert/convert.dart' show hex;
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:integration_test/integration_test.dart';
+import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/airgap/eip4527.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
+import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
+
+void main(){
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('Wallet 170 testnets', (t) async {
+    final net=q['net']!, pin=q['pin']!;
+    final scanner=FakeQrScanner();
+    debugPrint("QA170_BEGIN_DERIVE");
+    final keys=PhraseKeys.deriveSync(q['words']!);
+    final seg=keys.bitcoinAccount(BitcoinPurpose.bip84,BitcoinChain.testnet4)!;
+    final legacy=keys.bitcoinAccount(BitcoinPurpose.bip44,BitcoinChain.testnet4)!;
+    final ton=keys.tonWallets.firstWhere((w)=>w.scheme==TonKeyScheme.slip10 && w.version==TonWalletVersion.v5r1).account(TonNetwork.testnet);
+    var stage='DERIVE';
+    void mark(String status,String id)=>debugPrint('QA170_${status}_$id');
+    void begin(String id){stage=id;mark('BEGIN',id);}
+    void ok()=>mark('PASS',stage);
+    void require(bool yes){if(!yes)throw StateError(stage);}
+    Future<void> pump([int ms=450]) async {
+      for(int i=0;i<ms;i+=100){await t.pump(const Duration(milliseconds:100));}
+    }
+    Finder txt(String s)=>find.text(s);
+    Future<void> wait(Finder f,[int seconds=90]) async{
+      final deadline=DateTime.now().add(Duration(seconds:seconds));
+      while(f.evaluate().isEmpty){
+        if(DateTime.now().isAfter(deadline))throw StateError(stage);
+        await pump(200);
+      }
+    }
+    Future<void> tapF(Finder f,[int seconds=90]) async{
+      await wait(f,seconds);
+      await t.ensureVisible(f.last);
+      await pump(250);
+      await t.tap(f.last);
+      await pump();
+    }
+    Future<void> tap(String s,[int seconds=90])=>tapF(txt(s),seconds);
+    Future<void> fill(Finder f,String v) async{
+      await wait(f);
+      await t.ensureVisible(f);
+      await t.enterText(f,v);
+      t.testTextInput.hide();
+      await pump();
+    }
+    Future<void> confirm() async {
+      for(final n in pin.split('')){
+        await tapF(find.byKey(ValueKey<String>('pin-key-$n')));
+      }
+      await tap('Подтвердить');
+      await tap('Продолжить',420);
+    }
+    Future<Map> peer(String step) async {
+      final deadline=DateTime.now().add(const Duration(seconds:100));
+      while(DateTime.now().isBefore(deadline)){
+        final r=await http.get(Uri.parse('http://127.0.0.1:18374/check')).timeout(const Duration(seconds:8));
+        final obj=jsonDecode(r.body) as Map;
+        require(obj['state']!='failed');
+        if(obj['state']==step)return obj;
+        await pump(500);
+      }
+      throw StateError(stage);
+    }
+    try{
+      require(keys.ethereumAddress!.toLowerCase()==q['eth']!.toLowerCase());
+      require(ton.address==q['ton'] && seg.address(index:0)==q['btc'] && legacy.address(index:0)==q['legacy']);
+      ok();
+      begin('IMPORT');
+      await t.pumpWidget(MobileWalletDemoApp(locale:const Locale('ru'),qrScanner:scanner));
+      await tap('Импортировать seed-фразу');
+      await fill(find.byType(EditableText).first,q['words']!);
+      await tap('Найти средства');
+      begin('DISCOVER');
+      await wait(txt('Что нашлось'),360);
+      begin('DISCOVERY_LABELS');
+      for(final label in ['Тестовая сеть Sepolia','TON Testnet','Bitcoin testnet4',keys.ethereumAddress!,ton.address]){
+        await wait(txt(label),5);
+      }
+      if(find.textContaining('Проверить не удалось').evaluate().isNotEmpty)mark('CHECK','DISCOVERY_PARTIAL');
+      ok();
+      begin('SAVE_PHONE');
+      await tap('Сохранить на этом телефоне');
+      for(int i=0;i<2;i++){await fill(find.byType(EditableText).at(i),pin);}
+      await tap('Импортировать кошелёк');
+      await tap('Пока без биометрии',480);
+      await wait(txt('Тестовая сеть Sepolia'));
+      ok();
+      if(net=='eth'){
+        begin('ETH_RECEIVE');
+        await tap('Получить');
+        await wait(txt(keys.ethereumAddress!));
+        await tap('Закрыть');
+        ok();
+        begin('TABS_AND_RESCAN');
+        await tap('Активность');
+        await tap('Настройки');
+        await tap('Найти средства');
+        await wait(txt('Результаты поиска средств'),360);
+        await wait(txt('Bitcoin testnet4'));
+        await wait(txt('TON Testnet'));
+        if(find.textContaining('Не удалось проверить').evaluate().isNotEmpty)mark('CHECK','RESCAN_PARTIAL');
+        await tap('Готово');
+        await tap('Связи');
+        await wait(txt('Подключения WalletConnect'));
+        ok();
+        begin('ETH_EXPORT');
+        await tap('Показать QR аккаунта');
+        await confirm();
+        await wait(txt('Обновить QR аккаунта'));
+        ok();
+        begin('ETH_AIRGAP_1559');
+        final dest=q['peerEth']!.substring(2);
+        scanner.nextResult=const Eip4527Codec().encodeSignRequest(EthSignRequest(
+          requestId:'aa1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+          signData:Uint8List.fromList(hex.decode('02ef83aa36a780843b9aca0085069db9ac0082520894${dest}808412345678c0')),
+          dataType:EthSignDataType.typedTransaction,chainId:11155111,
+          derivationPath:CryptoKeypath.parse("M/44'/60'/0'/0/0"),origin:'metamask'));
+        await tap('Загрузить QR из файлов');
+        await tap('Подписать транзакцию');
+        await confirm();
+        await wait(txt('Новая транзакция'));
+        await tap('Новая транзакция');
+        ok();
+      }else if(net=='ton'){
+        begin('TON_RECEIVE');
+        await tap('Тестовая сеть Sepolia');
+        await tap('TON');
+        await wait(txt('TON Testnet'));
+        await tap('Получить');
+        await wait(txt(ton.address));
+        await tap('Закрыть');
+        ok();
+        begin('TON_AIRGAP_W5');
+        await tap('TON AirGap');
+        await tap('Связать с Tonkeeper');
+        await tap('Связать с Tonkeeper');
+        final req=TonTransactionRequest.parse(account:ton,payload:{
+          'network':'-3','messages':[<String,Object?>{'address':q['peerTon']!,'amount':'1'}]});
+        final body=TonWalletRequest.create(account:ton,seqno:1234567,
+          validUntil:DateTime.now().millisecondsSinceEpoch~/1000+1200,messages:req.messages);
+        final link=Uri(scheme:'tonsign',host:'v1',path:'/',queryParameters:{
+          'network':'ton','tn':'-3','v':'v5r1','pk':ton.publicKeyHex,'body':body.body.toHex()});
+        await fill(find.byType(TextField).last,link.toString());
+        await tap('Проверить перевод');
+        await wait(txt('Проверка запроса офлайн-подписи'));
+        await fill(find.byType(TextField).last,pin);
+        await tap('Подписать офлайн');
+        await wait(txt('Отсканируйте подпись в Tonkeeper'),300);
+        await tap('Закрыть');
+        ok();
+        await tap('Подключения TON');
+      }else{
+        begin('BTC_EXPORT');
+        await tap('Тестовая сеть Sepolia');
+        await tap('Bitcoin');
+        await wait(txt('Bitcoin testnet4'));
+        await tap('AirGap: подпись PSBT');
+        await tap('Данные для координатора');
+        await wait(find.textContaining('дескриптор получения'));
+        await tap('Данные для координатора');
+        ok();
+        begin('BTC_AIRGAP_PSBT');
+        final psbt=_coordinatorPsbt(seg.owned(index:9),master:seg.masterFingerprint);
+        await fill(find.byType(TextField).last,psbt);
+        await tap('Проверить перевод');
+        await wait(txt('0.000198 tBTC · сдача на ваш адрес'));
+        await tap('Подписать');
+        await confirm();
+        await wait(txt('Покажите этот QR координатору.'));
+        ok();
+        await t.pageBack();
+        await pump();
+        await tap('Подключения WalletConnect');
+      }
+      begin('WC_PAIR');
+      final pair=await peer('pair');
+      await fill(find.byType(TextField).last,pair['uri'] as String);
+      if(net=='eth'){
+        await tap('Подключить');
+        await wait(txt('QA170'));
+        await wait(find.textContaining('eip155:11155111'));
+        await tap('Одобрить');
+      }else{
+        await tap('Подключить dApp');
+        await tap('QA170');
+        await tap('Подключить dApp');
+      }
+      begin('WC_ACCOUNT');
+      final session=await peer('request');
+      final account=session['account'] as String;
+      require(net=='eth'?account.toLowerCase()==q[net]!.toLowerCase():account==q[net]);
+      ok();
+      begin('WC_SIGN_MESSAGE');
+      if(net=='ton')await tap('ton_signData');
+      if(net=='btc')await tap('Подпись сообщения');
+      await wait(find.textContaining(session['message'] as String));
+      if(net=='ton'){
+        await fill(find.byType(TextField).last,pin);
+        await tap('Подписать данные');
+      }else{
+        await tap(net=='eth'?'Одобрить и подписать':'Подписать');
+        await confirm();
+      }
+      begin('WC_DAPP_REPLY');
+      await peer('done');
+      ok();
+      mark('PASS','DONE');
+    }catch(_){
+      mark('FAIL',stage);
+      throw StateError(stage);
+    }
+  },timeout:const Timeout(Duration(minutes:40)));
+}

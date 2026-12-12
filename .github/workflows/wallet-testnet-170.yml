@@ -1,0 +1,60 @@
+name: Wallet testnets 1.70.0
+'on':
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['qa170/launch-170.txt']
+permissions:
+  contents: read
+jobs:
+  android:
+    timeout-minutes: 55
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        wallet: [1, 2]
+        network: [eth, ton, btc]
+    env:
+      WALLET: ${{ matrix.wallet }}
+      NET: ${{ matrix.network }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: qa170
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: code-agent-43824/mobile-wallet-demo
+          ref: 6c32869d496aa55aad775599ae394aab4fbe9dcf
+          path: release
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          cache: false
+      - name: Prepare disposable checkout
+        run: |
+          cd release
+          flutter pub get
+          curl -fsSL --retry 3 https://github.com/code-agent-43824/mobile-wallet-demo/releases/download/v1.70.0/mobile-wallet-demo-1.70.0-android.apk -o /tmp/wallet.apk
+          echo 'e89a99196e80c05bd84c0aeeafc5fa1e366cf0dbc4a339b1035788683f2b768a  /tmp/wallet.apk' | sha256sum -c -
+          npm install --prefix ../qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+          python3 ../qa170/prepare.py
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash qa170/run.sh

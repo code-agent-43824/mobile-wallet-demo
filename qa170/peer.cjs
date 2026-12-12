@@ -1,0 +1,51 @@
+// Ephemeral dApp on the runner. No transactions or token approvals.
+'use strict';
+const http = require('node:http');
+const {randomBytes} = require('node:crypto');
+const {SignClient} = require('@walletconnect/sign-client');
+const {WC_PROJECT_ID:projectId} = require(process.cwd()+'/dart_defines.json');
+const table = {
+  eth:['eip155:11155111','personal_sign'],
+  ton:['ton:-3','ton_signData'],
+  btc:['bip122:00000000da84f2bafbbc53dee25a72ae','signMessage']
+};
+const net = process.env.NET;
+const [chainId, method] = table[net];
+const ns=chainId.split(':')[0];
+let state='idle', account='', uri='';
+const message='Wallet QA 170 '+randomBytes(12).toString('hex');
+async function start(){
+  state='init';
+  const client=await SignClient.init({projectId,logger:'error',metadata:{
+    name:'QA170',description:'Wallet testnet sign-only check',
+    url:'https://github.com/code-agent-43824/mobile-wallet-demo',icons:[]
+  }});
+  const requiredNamespaces={[ns]:{chains:[chainId],methods:[method],events:net==='btc'?['bip122_addressesChanged']:[]}};
+  const pair=await client.connect({requiredNamespaces});
+  if (!pair.uri) throw Error();
+  uri=pair.uri; state='pair';
+  const session=await pair.approval();
+  const accounts=session.namespaces[ns].accounts;
+  if (accounts.length!==1 || !accounts[0].startsWith(chainId+':')) throw Error();
+  account=accounts[0].slice(chainId.length+1);
+  state='request';
+  const params=net==='eth'?['0x'+Buffer.from(message).toString('hex'),account]:
+    net==='ton'?{type:'text',text:message,network:'-3',from:account}:{account,message};
+  try {
+    const response=await client.request({topic:session.topic,chainId,request:{method,params}});
+    const valid=net==='eth'?/^0x[0-9a-f]{130}$/i.test(response):
+      net==='ton'?Buffer.from(response.signature,'base64').length===64 && response.payload?.text===message:
+      response.address===account && /^(27|28|29|2a)[0-9a-f]{128}$/i.test(response.signature);
+    if (!valid) throw Error();
+    state='reply';
+  } finally {
+    await client.disconnect({topic:session.topic,reason:{code:6000,message:'Test finished'}});
+  }
+  state='done';
+}
+http.createServer((req,res)=>{
+  if(req.url!=='/check'||req.method!=='GET'){res.writeHead(404);res.end();return}
+  if(state==='idle') start().catch(()=>{state='failed'});
+  res.setHeader('Cache-Control','no-store');
+  res.end(JSON.stringify({state,uri:state==='pair'?uri:'',account,message}));
+}).listen(18374,'127.0.0.1');
