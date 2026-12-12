@@ -6,6 +6,11 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## 2026-12-12 — Пропуски после v1.69.0
+
+- Локальные сценарии воспроизвели скрытую сдачу Bitcoin, зависимость AirGap от кэша, переход из TON-only
+  кошелька на экран создания и неполный поиск Ethereum и TON. Действия записаны в `PLAN.md`.
+
 ## 2026-12-11 — Повторный поиск средств и выпуск v1.69.0
 
 - В плане оставалась проверка уже сохранённого кошелька после импорта без сети. Настройки запускают её
