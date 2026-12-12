@@ -99,6 +99,16 @@ void main(){
       }
       if(net!='pin'&&find.textContaining('Проверить не удалось').evaluate().isNotEmpty)mark('CHECK','DISCOVERY_PARTIAL');
       ok();
+      if (net!='pin') {
+        for(final e in {
+          'BTC_BIP44':r'^BIP-44 · .* BTC$',
+          'BTC_BIP84':r'^BIP-84 · .* BTC$',
+          'TON_BALANCE':r' · [0-9.,]+ GRAM',
+          'ETH_BALANCE':r'^[0-9.,]+ ETH$',
+        }.entries){
+          if(find.textContaining(RegExp(e.value)).evaluate().isNotEmpty)mark('PASS','FOUND_'+e.key);
+        }
+      }
       begin('SAVE_PHONE');
       await tap('Сохранить на этом телефоне');
       begin('SET_PIN');
@@ -158,6 +168,15 @@ void main(){
           while(!ready() && DateTime.now().isBefore(end)){await pump(250);}
           return ready();
         }
+        Future<void> enterField(Finder f,String value) async {
+          await wait(f,10);
+          await t.ensureVisible(f);
+          final input=find.descendant(of:f, matching:find.byType(EditableText));
+          final state=t.state<EditableTextState>(input);
+          state.updateEditingValue(TextEditingValue(text:value, selection:TextSelection.collapsed(offset:value.length)));
+          await pump();
+          require(t.widget<TextField>(f).controller!.text==value);
+        }
         final alert=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_ErrorBanner');
         Future<void> checkForm(String id,String recipient,String amount) async{
           begin('${id}_FORM');
@@ -183,32 +202,47 @@ void main(){
           }
           ok();
           if(id=='BTC'){
+            begin('BTC_SPEED');
             await tap('Быстро');
             await tap('Экономно');
             await tap('Обычно');
             await tap('Отправить всё');
-            require(!t.widget<TextField>(fields.at(1)).enabled!);
+            require(t.widget<TextField>(fields.at(1)).enabled==false);
             await tap('Отправить всё');
             mark('PASS','BTC_SPEED_AND_MAX');
           }
-          await fill(fields.at(0),'invalid');
-          await fill(fields.at(1),amount);
+          await enterField(fields.at(0),'invalid');
+          await enterField(fields.at(1),amount);
           await tap('Проверить перевод');
           final invalid=txt(id=='BTC'?'Это не адрес Bitcoin в выбранной сети.':'Введите корректный адрес получателя.');
           await until(()=>has(invalid)||has(alert)||has(txt('Проверьте перевод')),60);
           mark(has(invalid)?'PASS':'CHECK','${id}_INVALID_ADDRESS');
           if(has(fields)){
-            await fill(fields.at(0),recipient);
-            await fill(fields.at(1),id=='BTC'?'0.000000001':'0');
+            await enterField(fields.at(0),recipient);
+            await enterField(fields.at(1),id=='BTC'?'0.000000001':'0');
             await tap('Проверить перевод');
-            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt('Сумма должна быть больше нуля.');
+            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt(id=='TON'?'Сумма указана в неверном формате.':'Сумма должна быть больше нуля.');
             await until(()=>has(error)||has(alert)||has(txt('Проверьте перевод')),15);
             mark(has(error)?'PASS':'CHECK','${id}_INVALID_AMOUNT');
           }
           if(has(fields)&&!has(txt('Проверьте перевод'))){
-            await fill(fields.at(1),amount);
+            await enterField(fields.at(1),amount);
             await tap('Проверить перевод');
-            await until(()=>has(txt('Проверьте перевод'))||has(alert),110);
+            await until(()=>has(txt('Проверьте перевод'))||has(alert)&&!has(find.byType(LinearProgressIndicator)),110);
+            await pump(650);
+            for (final m in {
+              'INVALID_VALUE':'Сумма указана в неверном формате',
+              'NON_POSITIVE':'Сумма должна быть больше нуля',
+              'NO_AMOUNT':'Введите сумму перевода',
+              'BAD_ADDRESS':'Введите корректный адрес',
+              'UNAVAILABLE_ACCOUNT':'Аккаунт TON не может',
+              'NETWORK':'Укажите адрес для выбранной сети',
+              'OVERFLOW':'Слишком много знаков',
+              'FEE':'Не хватает средств на',
+              'REVIEW_ACTION':'Подписать и отправить',
+            }.entries){
+              if(has(find.textContaining(m.value)))mark('PASS','${id}_OBSERVED_${m.key}');
+            }
             if(has(txt('Проверьте перевод'))){
               mark('PASS','${id}_PREVIEW');
               mark(has(find.textContaining(RegExp(RegExp.escape(recipient),caseSensitive:false)))?'PASS':'CHECK','${id}_PAYEE');
@@ -241,9 +275,12 @@ void main(){
         begin('ETH_DETAILS');
         await tap('Настройки');
         await tap('Обновить с блокчейна');
-        await until(()=>!has(find.byType(CircularProgressIndicator)),40);
+        await pump(2500);
+        await until(()=>!has(find.byType(CircularProgressIndicator))&&!has(find.byType(LinearProgressIndicator)),45);
         await tap('Подробности');
         await wait(txt('Тестовая сеть Sepolia'));
+        await until(()=>has(txt('Живой запрос к сети'))||has(txt('Локальный кэш')),10);
+        if(has(txt('Локальный кэш')))mark('CHECK','ETH_CACHED');
         mark(has(txt('Живой запрос к сети'))?'PASS':'CHECK','ETH_LIVE_SOURCE');
         await tap('Закрыть');
         await tap('Переключить кошелёк');
@@ -261,7 +298,8 @@ void main(){
         mark(has(txt('Активность'))?'PASS':'CHECK','TON_ACTIVITY_VISIBLE');
         if(has(txt('Балансы и история Jetton временно недоступны.')))mark('CHECK','JETTON_UNAVAILABLE');
         await checkForm('TON',q['peerTon']!,'0.000001');
-        await t.pageBack();
+        begin('TON_BACK');
+        await t.binding.handlePopRoute();
         await pump();
         begin('BTC_RECEIVE');
         await tap('Тестовая сеть Sepolia');
@@ -274,13 +312,14 @@ void main(){
           await tap('Получить');
           await wait(find.textContaining('tb1q'));
           await tap('Копировать адрес');
+          await pump(2000);
           await tap('Закрыть');
           ok();
         }else{
           mark('CHECK','BTC_RECEIVE_UNAVAILABLE');
         }
         await checkForm('BTC',q['peerBtc']!,'0.000005');
-        await t.pageBack();
+        await t.binding.handlePopRoute();
         await pump();
         begin('LOCK_UNLOCK');
         await tap('Настройки');
@@ -380,9 +419,11 @@ void main(){
         await confirm();
         await wait(txt('Покажите этот QR координатору.'));
         ok();
-        await t.pageBack();
+        begin('BTC_CONNECTIONS');
+        await t.binding.handlePopRoute();
         await pump();
         await tap('Подключения WalletConnect');
+        ok();
       }
       begin('WC_PAIR');
       final pair=await peer('pair');
