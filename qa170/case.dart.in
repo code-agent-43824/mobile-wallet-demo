@@ -55,7 +55,8 @@ void main(){
       await wait(f);
       await t.ensureVisible(f);
       await t.enterText(f,v);
-      t.testTextInput.hide();
+      // IntegrationTestWidgetsFlutterBinding does not register TestTextInput.
+      FocusManager.instance.primaryFocus?.unfocus();
       await pump();
     }
     Future<void> confirm() async {
@@ -83,7 +84,9 @@ void main(){
       begin('IMPORT');
       await t.pumpWidget(MobileWalletDemoApp(locale:const Locale('ru'),qrScanner:scanner));
       await tap('Импортировать seed-фразу');
-      await fill(find.byType(EditableText).first,q['words']!);
+      begin('ENTER_PHRASE');
+      await fill(find.byType(TextField).first,q['words']!);
+      begin('START_SEARCH');
       await tap('Найти средства');
       begin('DISCOVER');
       if(net=='pin'){
@@ -98,6 +101,7 @@ void main(){
       ok();
       begin('SAVE_PHONE');
       await tap('Сохранить на этом телефоне');
+      begin('SET_PIN');
       if(net=='pin'||net=='flows'){
         final inputs=find.byType(EditableText);
         for(int i=0;i<2;i++){await fill(inputs.at(i),pin.substring(0,3));}
@@ -111,6 +115,7 @@ void main(){
       }
       for(int i=0;i<2;i++){await fill(find.byType(EditableText).at(i),pin);}
       await tap('Импортировать кошелёк');
+      begin('WAIT_FOR_SAVE');
       await tap('Пока без биометрии',480);
       await wait(txt('Тестовая сеть Sepolia'));
       ok();
@@ -321,7 +326,9 @@ void main(){
           dataType:EthSignDataType.typedTransaction,chainId:11155111,
           derivationPath:CryptoKeypath.parse("M/44'/60'/0'/0/0"),origin:'metamask'));
         await tap('Загрузить QR из файлов');
+        begin('ETH_AIRGAP_REVIEW');
         await tap('Подписать транзакцию');
+        begin('ETH_AIRGAP_SIGN');
         await confirm();
         await wait(txt('Новая транзакция'));
         await tap('Новая транзакция');
@@ -380,6 +387,7 @@ void main(){
       begin('WC_PAIR');
       final pair=await peer('pair');
       await fill(find.byType(TextField).last,pair['uri'] as String);
+      begin('WC_PROPOSAL');
       if(net=='eth'){
         await tap('Подключить');
         await wait(txt('QA170'));
@@ -410,7 +418,11 @@ void main(){
       await peer('done');
       ok();
       mark('PASS','DONE');
-    }catch(_){
+    }catch(error,stack){
+      final kind=error.runtimeType.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9_]'),'');
+      mark('CHECK','EXCEPTION_$kind');
+      final frame=RegExp(r'testnet170_test\.dart:([0-9]+):').allMatches(stack.toString());
+      for(final entry in frame.take(4)){mark('CHECK','LINE_${entry.group(1)}');}
       mark('FAIL',stage);
       throw StateError(stage);
     }

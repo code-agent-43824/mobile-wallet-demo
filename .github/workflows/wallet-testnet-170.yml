@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 5
       matrix:
         wallet: [1, 2]
-        network: ${{ fromJSON(inputs.suite == 'all' && '["eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["eth","ton","btc"]' || '["pin","flows"]') }}
+        network: ${{ fromJSON((github.event_name == 'push' || inputs.suite == 'all') && '["eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["eth","ton","btc"]' || '["pin","flows"]') }}
     env:
       WALLET: ${{ matrix.wallet }}
       NET: ${{ matrix.network }}

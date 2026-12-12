@@ -18,11 +18,17 @@ if [[ $NET != pin && $NET != flows ]]; then
 fi
 cleanup_qa() {
   if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
-  rm -f /tmp/{wallet-qa,peer-qa}.log integration_test/testnet170_test.dart
+  rm -f /tmp/{wallet-qa,peer-qa}.log /tmp/qa-syntax integration_test/testnet170_test.dart
 }
 trap cleanup_qa EXIT
 status=0
 echo 'BEGIN testnet-only integration build'
+# Safe diagnostics: only static categories, exception types and test line numbers.
+if ! dart format --output=none integration_test/testnet170_test.dart > /tmp/qa-syntax 2>&1; then
+  echo 'Invalid Dart syntax'
+  grep -Eo 'line [0-9]+, column [0-9]+' /tmp/qa-syntax || true
+  exit 1
+fi
 flutter test integration_test/testnet170_test.dart -d emulator-5554 --timeout 40m --dart-define-from-file=dart_defines.json --reporter expanded > /tmp/wallet-qa.log 2>&1 || status=$?
 # Only short pre-defined stage names may leave the disposable runner.
 grep -oE 'QA170_(BEGIN|PASS|FAIL|CHECK)_[A-Z0-9_]+' /tmp/wallet-qa.log | uniq || true
