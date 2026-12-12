@@ -132,7 +132,7 @@ class MethodChannelRutokenNativeAdapter
           'Invalid Bitcoin account from the card.',
         );
       }
-      final chainCode = _bytes(result, 'chainCode');
+      final chainCode = _bytes(result, 'accountChainCode');
       if (chainCode.length != 32) {
         throw const RutokenNativeException(
           'Invalid Bitcoin chain code from the card.',

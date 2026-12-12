@@ -114,7 +114,7 @@ void main() {
                 for (final account in expected)
                   {
                     'publicKey': account.publicKey,
-                    'chainCode': account.chainCode,
+                    'accountChainCode': account.chainCode,
                     'parentPublicKey': root
                         .derivePath(
                           account.path.substring(

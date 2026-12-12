@@ -133,9 +133,8 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         val master = findSingleMasterKey(session)
         buildMap {
             if (readMasterPoint) {
-                // The SDK encodes a null relative path as a null pointer and
-                // a zero length. Request the public point of the master itself.
-                put("masterPublicKey", derivePoint(session, master, null))
+                // The vendor's public derivation uses an empty path for the master.
+                put("masterPublicKey", derivePoint(session, master, longArrayOf()))
             }
             put("accounts", accountPaths.map { path ->
                 val parent = derivePoint(session, master, path.copyOf(path.size - 1))
@@ -143,7 +142,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
                 try {
                     mapOf(
                         "publicKey" to ecPoint(session, account),
-                        "chainCode" to account.getByteArrayAttributeValue(
+                        "accountChainCode" to account.getByteArrayAttributeValue(
                             session,
                             CKA_VENDOR_BIP32_CHAINCODE,
                         ).byteArrayValue,
@@ -439,7 +438,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
     private fun derivePoint(
         session: RtPkcs11Session,
         master: Pkcs11PrivateKeyObject,
-        path: LongArray?,
+        path: LongArray,
     ): ByteArray {
         val publicKey = derivePublic(session, master, path)
         try {
@@ -452,7 +451,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
     private fun derivePublic(
         session: RtPkcs11Session,
         master: Pkcs11PrivateKeyObject,
-        path: LongArray?,
+        path: LongArray,
     ): Pkcs11EcPublicKeyObject {
         val template = listOf(
             session.attributeFactory.makeAttribute(CKA_CLASS, CKO_PUBLIC_KEY),
@@ -465,7 +464,8 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
             Pkcs11EcPublicKeyObject::class.java,
             Pkcs11Mechanism.make(
                 CKM_VENDOR_BIP32_DERIVE_PUBLIC_FROM_PRIVATE,
-                CkVendorBip32DeriveParams(path),
+                // The SDK serializes an absent path as NULL with length zero.
+                CkVendorBip32DeriveParams(path.takeUnless { it.isEmpty() }),
             ),
             master,
             template,
