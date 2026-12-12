@@ -6,6 +6,14 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## 2026-12-12 — Проверка Android на тестовых сетях
+
+- План. Запустить на одноразовых эмуляторах шесть сочетаний кошелька и сети для v1.70.0.
+  Владелец разрешил отдельный workflow через GitHub API. Обычная проверка релиза создаёт новый
+  кошелёк и не покрывает импорт, подпись через AirGap и сеансы WalletConnect. Проверяем запуск APK
+  отдельно от интеграционной сборки, в которой до первого поиска средств выбраны тестовые сети.
+  В открытые журналы выводим только этапы и результаты без фраз, PIN и ссылок подключения.
+
 ## 2026-12-12 — Выпуск v1.70.0
 
 - Владелец поручил выпустить исправления Bitcoin, TON, импорта Ethereum и Рутокена. Прогон 421
