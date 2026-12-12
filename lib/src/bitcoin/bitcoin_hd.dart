@@ -246,6 +246,7 @@ final class BitcoinWalletKeys {
 
   Map<String, Object> toJson() => <String, Object>{
     'accounts': [for (final account in accounts) account.toJson()],
+    'scannedChange': true,
     'legacyUsed': {
       for (final MapEntry(key: chain, value: used) in legacyUsed.entries)
         chain.name: used,
@@ -261,7 +262,10 @@ final class BitcoinWalletKeys {
         legacyUsed: {
           for (final MapEntry(key: chain, value: used)
               in (json['legacyUsed'] as Map<String, dynamic>).entries)
-            BitcoinChain.values.byName(chain): used as bool,
+            // A negative from the old reader did not prove the change branch
+            // was empty. Leave that network eligible for another read.
+            if (json['scannedChange'] == true || used == true)
+              BitcoinChain.values.byName(chain): used as bool,
         },
       );
 }

@@ -126,8 +126,8 @@ void main() {
           tonNetwork: TonNetwork.testnet,
         );
 
-    // BIP-84: receive 0..23, change 0..20; BIP-44: receive 0..19, no change.
-    expect(asked, hasLength(24 + 21 + 20));
+    // BIP-84: receive 0..23, change 0..20; BIP-44: 0..19 on both branches.
+    expect(asked, hasLength(24 + 21 + 20 + 20));
     expect(asked.toSet(), hasLength(asked.length));
     final account = discovery.bitcoinAccount(BitcoinPurpose.bip84)!;
     expect(account.found, isTrue);
@@ -145,31 +145,35 @@ void main() {
     expect(discovery.complete, isTrue);
   });
 
-  test('Bitcoin: a legacy account with history is kept too', () async {
-    final bip44 = abandon.bitcoinAccount(
-      BitcoinPurpose.bip44,
-      BitcoinChain.mainnet,
-    )!;
-    final discovery =
-        await _discoverer(
-          bitcoin: MockClient(
-            (request) async => _esplora(request, {bip44.address(index: 0): 9}),
-          ),
-          ton: _noTon,
-        ).discover(
-          abandon,
-          bitcoinChain: BitcoinChain.mainnet,
-          tonNetwork: TonNetwork.mainnet,
-        );
-    expect(discovery.bitcoinAccounts.map((a) => a.purpose), [
-      BitcoinPurpose.bip84,
-      BitcoinPurpose.bip44,
-    ]);
-    expect(
-      discovery.bitcoinAccounts.every((a) => a.chain == BitcoinChain.mainnet),
-      isTrue,
-    );
-  });
+  test(
+    'Bitcoin: a legacy account used only on the change branch is kept',
+    () async {
+      final bip44 = abandon.bitcoinAccount(
+        BitcoinPurpose.bip44,
+        BitcoinChain.mainnet,
+      )!;
+      final discovery =
+          await _discoverer(
+            bitcoin: MockClient(
+              (request) async =>
+                  _esplora(request, {bip44.address(change: true, index: 0): 9}),
+            ),
+            ton: _noTon,
+          ).discover(
+            abandon,
+            bitcoinChain: BitcoinChain.mainnet,
+            tonNetwork: TonNetwork.mainnet,
+          );
+      expect(discovery.bitcoinAccounts.map((a) => a.purpose), [
+        BitcoinPurpose.bip84,
+        BitcoinPurpose.bip44,
+      ]);
+      expect(
+        discovery.bitcoinAccounts.every((a) => a.chain == BitcoinChain.mainnet),
+        isTrue,
+      );
+    },
+  );
 
   test('Bitcoin: one failed read is retried', () async {
     var failures = 2; // both explorers, once

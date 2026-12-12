@@ -310,6 +310,22 @@ void main() {
     expect(await local.cachedState(id), isNull);
     expect(await local.pending(id), isNull);
   });
+
+  test(
+    'negative BIP-44 results from before change was scanned are rechecked',
+    () {
+      final record = BitcoinWalletKeys(
+        accounts: BitcoinAccountKey.allFromRoot(_root),
+        legacyUsed: {BitcoinChain.mainnet: false, BitcoinChain.testnet4: true},
+      ).toJson()..remove('scannedChange');
+      final keys = BitcoinWalletKeys.fromJson(record);
+      expect(keys.legacyUsed, {BitcoinChain.testnet4: true});
+      expect(keys.toRead(BitcoinChain.mainnet).map((key) => key.purpose), [
+        BitcoinPurpose.bip84,
+        BitcoinPurpose.bip44,
+      ]);
+    },
+  );
 }
 
 /// Whether [signature], DER with a SIGHASH_ALL byte, is a low-s signature of

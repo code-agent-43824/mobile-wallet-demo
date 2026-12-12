@@ -226,11 +226,7 @@ final class PhraseDiscoverer {
   Future<BitcoinAccountDiscovery> _readAccount(
     BitcoinAccountKey account,
   ) async {
-    final receive = await _scanner.scan(account, change: false);
-    // Change only appears after a spend, which needs a receive first.
-    final change = receive.any((address) => address.summary.used)
-        ? await _scanner.scan(account, change: true)
-        : const <BitcoinScannedAddress>[];
+    final (receive, change) = await _scanner.scanAccount(account);
     return BitcoinAccountDiscovery(
       account: account,
       used: List.unmodifiable(<DiscoveredBitcoinAddress>[

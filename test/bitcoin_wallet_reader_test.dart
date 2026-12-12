@@ -187,15 +187,50 @@ void main() {
     expect(asked.where((path) => path.endsWith('/utxo')), hasLength(4));
   });
 
-  test('a wallet with nothing reads only the receive branches', () async {
+  test('an empty account searches both branches to the gap limit', () async {
     final asked = <String>[];
     final state = await _reader(_esplora(const {}, asked)).read([_segwit]);
-    expect(asked, hasLength(20));
+    expect(asked, hasLength(40));
     expect(state.addresses, isEmpty);
     expect(state.confirmed, BigInt.zero);
     expect(state.receive.path, "m/84'/1'/0'/0/0");
     expect(state.change.path, "m/84'/1'/0'/1/0");
   });
+
+  test(
+    'keeps BIP-84 change from a BIP-44 spend before a BIP-84 receipt',
+    () async {
+      final legacy = _legacy.address(index: 0);
+      final change = _segwit.owned(change: true, index: 0);
+      final spend = _tx(
+        'b',
+        time: 200,
+        from: [(legacy, 50000)],
+        to: [(_elsewhere, 30000), (change.address, 19560)],
+      );
+      final reader = _reader(
+        _esplora({
+          legacy: _Address(
+            txs: [
+              spend,
+              _tx('a', time: 100, to: [(legacy, 50000)]),
+            ],
+          ),
+          change.address: _Address(
+            confirmed: 19560,
+            txs: [spend],
+            utxos: [_utxo('b', 1, 19560, true)],
+          ),
+        }, []),
+      );
+      final state = await reader.read([_segwit, _legacy]);
+      expect(state.confirmed, BigInt.from(19560));
+      expect(state.coins.single.owner, change);
+      expect(state.activity.first.amount, BigInt.from(-30440));
+      expect(state.receive.path, "m/84'/1'/0'/0/0");
+      expect(state.change.path, "m/84'/1'/0'/1/1");
+    },
+  );
 
   test('older history is paged per address and merged', () async {
     final receive0 = _segwit.address(index: 0);

@@ -40,6 +40,12 @@ final class BitcoinGapScanner {
   final Duration pause;
   final Duration retryPause;
 
+  /// A spend from another account can return change here before this account
+  /// has ever received funds on its external branch.
+  Future<(List<BitcoinScannedAddress>, List<BitcoinScannedAddress>)>
+  scanAccount(BitcoinAccountKey account) async =>
+      (await scan(account, change: false), await scan(account, change: true));
+
   /// Every address read, used or not, in index order.
   Future<List<BitcoinScannedAddress>> scan(
     BitcoinAccountKey account, {
@@ -204,9 +210,8 @@ final class BitcoinWalletState {
 }
 
 /// Reads the wallet's state on one network from its accounts: BIP-84, and
-/// BIP-44 when it has history. Each account's receive branch is scanned,
-/// the change branch only after a receive (change follows a spend), then
-/// every used address is read in full.
+/// BIP-44 when it has history. Both branches are scanned and every used
+/// address is read in full.
 final class BitcoinWalletReader {
   BitcoinWalletReader(this._client, {BitcoinGapScanner? scanner})
     : _scanner = scanner ?? BitcoinGapScanner(_client);
@@ -226,11 +231,7 @@ final class BitcoinWalletReader {
     late int nextReceive;
     var nextChange = 0;
     for (final account in accounts) {
-      final receive = await _scanner.scan(account, change: false);
-      final anyReceived = receive.any((address) => address.summary.used);
-      final change = anyReceived
-          ? await _scanner.scan(account, change: true)
-          : const <BitcoinScannedAddress>[];
+      final (receive, change) = await _scanner.scanAccount(account);
       if (account == segwit) {
         nextReceive = BitcoinGapScanner.firstUnused(receive);
         nextChange = BitcoinGapScanner.firstUnused(change);
