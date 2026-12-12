@@ -10,10 +10,17 @@ sleep 30
 adb shell pidof "$pkg" | grep -q '[0-9]'
 echo 'PASS release APK process alive 30s'
 adb uninstall "$pkg" >/dev/null
-adb reverse tcp:18374 tcp:18374
-node ../qa170/peer.cjs > /tmp/peer-qa.log 2>&1 &
-peer=$!
-trap 'kill "$peer" 2>/dev/null || true; rm -f /tmp/{wallet-qa,peer-qa}.log integration_test/testnet170_test.dart' EXIT
+peer=''
+if [[ $NET != pin && $NET != flows ]]; then
+  adb reverse tcp:18374 tcp:18374
+  node ../qa170/peer.cjs > /tmp/peer-qa.log 2>&1 &
+  peer=$!
+fi
+cleanup_qa() {
+  if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
+  rm -f /tmp/{wallet-qa,peer-qa}.log integration_test/testnet170_test.dart
+}
+trap cleanup_qa EXIT
 status=0
 echo 'BEGIN testnet-only integration build'
 flutter test integration_test/testnet170_test.dart -d emulator-5554 --timeout 40m --dart-define-from-file=dart_defines.json --reporter expanded > /tmp/wallet-qa.log 2>&1 || status=$?

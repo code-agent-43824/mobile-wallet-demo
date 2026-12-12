@@ -1,6 +1,12 @@
 name: Wallet testnets 1.70.0
 'on':
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Test group
+        options: [protocols, forms, all]
+        default: protocols
   push:
     branches: [main]
     paths: ['qa170/launch-170.txt']
@@ -15,7 +21,7 @@ jobs:
       max-parallel: 3
       matrix:
         wallet: [1, 2]
-        network: [eth, ton, btc]
+        network: ${{ fromJSON(inputs.suite == 'all' && '["eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["eth","ton","btc"]' || '["pin","flows"]') }}
     env:
       WALLET: ${{ matrix.wallet }}
       NET: ${{ matrix.network }}
@@ -44,7 +50,9 @@ jobs:
           flutter pub get
           curl -fsSL --retry 3 https://github.com/code-agent-43824/mobile-wallet-demo/releases/download/v1.70.0/mobile-wallet-demo-1.70.0-android.apk -o /tmp/wallet.apk
           echo 'e89a99196e80c05bd84c0aeeafc5fa1e366cf0dbc4a339b1035788683f2b768a  /tmp/wallet.apk' | sha256sum -c -
-          npm install --prefix ../qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+          if [[ $NET != pin && $NET != flows ]]; then
+            npm install --prefix ../qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+          fi
           python3 ../qa170/prepare.py
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules

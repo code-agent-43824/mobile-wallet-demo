@@ -17,7 +17,9 @@ assert all(len(v)==2 for v in data.values())
 selected = {k:v[i] for k,v in data.items()}
 selected.update(peerTon=data['ton'][1-i],peerBtc=data['btc'][1-i],peerEth=data['eth'][1-i],
                 net=os.environ['NET'],pin=str(secrets.randbelow(900000)+100000))
-assert selected['net'] in ('eth','ton','btc')
+assert selected['net'] in ('eth','ton','btc','pin','flows')
+if selected['net']=='pin':
+    selected['pin']=selected['pin']+'A' if i==0 else str(secrets.randbelow(9000000000000)+1000000000000)
 # In this tag the first EVM choice is hard-coded. Change only the test build.
 for file,a,b in [
     ('chain_data_controller.dart','initialNetwork = EvmNetwork.ethereumMainnet','initialNetwork = EvmNetwork.ethereumSepolia'),

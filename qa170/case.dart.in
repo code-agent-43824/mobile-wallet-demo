@@ -86,20 +86,210 @@ void main(){
       await fill(find.byType(EditableText).first,q['words']!);
       await tap('Найти средства');
       begin('DISCOVER');
+      if(net=='pin'){
+        await tap('Пропустить поиск');
+      }
       await wait(txt('Что нашлось'),360);
       begin('DISCOVERY_LABELS');
       for(final label in ['Тестовая сеть Sepolia','TON Testnet','Bitcoin testnet4',keys.ethereumAddress!,ton.address]){
         await wait(txt(label),5);
       }
-      if(find.textContaining('Проверить не удалось').evaluate().isNotEmpty)mark('CHECK','DISCOVERY_PARTIAL');
+      if(net!='pin'&&find.textContaining('Проверить не удалось').evaluate().isNotEmpty)mark('CHECK','DISCOVERY_PARTIAL');
       ok();
       begin('SAVE_PHONE');
       await tap('Сохранить на этом телефоне');
+      if(net=='pin'||net=='flows'){
+        final inputs=find.byType(EditableText);
+        for(int i=0;i<2;i++){await fill(inputs.at(i),pin.substring(0,3));}
+        await tap('Импортировать кошелёк');
+        await wait(txt('PIN должен быть не короче 4 символов.'),5);
+        mark('PASS','REJECT_SHORT_PIN');
+        await fill(inputs.first,pin);
+        await tap('Импортировать кошелёк');
+        await wait(txt('PIN и подтверждение не совпадают.'),5);
+        mark('PASS','REJECT_MISMATCH');
+      }
       for(int i=0;i<2;i++){await fill(find.byType(EditableText).at(i),pin);}
       await tap('Импортировать кошелёк');
       await tap('Пока без биометрии',480);
       await wait(txt('Тестовая сеть Sepolia'));
       ok();
+      if(net=='pin'){
+        begin('PIN_LOCK');
+        await tap('Настройки');
+        await tap('Заблокировать снова');
+        await wait(txt('Кошелёк заблокирован'));
+        ok();
+        if(pin.length>12){
+          begin('PIN_13_SAVED');
+          for(final n in pin.split('')){
+            await tapF(find.byKey(ValueKey<String>('pin-key-$n')));
+          }
+          final dots=t.widget<Row>(find.byKey(const ValueKey<String>('pin-dots')));
+          if(dots.children.length==12){
+            mark('CHECK','PIN_13_TRUNCATED_TO_12');
+          }else{
+            mark('CHECK','PIN_13_OTHER_LENGTH');
+          }
+          await tap('Разблокировать');
+          await wait(txt('Неверный PIN.'),420);
+          mark('CHECK','PIN_13_CANNOT_UNLOCK');
+        }else{
+          begin('PIN_LETTERS_SAVED');
+          for(final n in '0123456789'.split('')){
+            require(find.byKey(ValueKey<String>('pin-key-$n')).evaluate().isNotEmpty);
+          }
+          require(find.byKey(const ValueKey<String>('pin-key-A')).evaluate().isEmpty);
+          require(find.byType(EditableText).evaluate().isEmpty);
+          mark('CHECK','PIN_LETTERS_NO_INPUT');
+        }
+        mark('PASS','DONE');
+        return;
+      }
+      if(net=='flows'){
+        bool has(Finder f)=>f.evaluate().isNotEmpty;
+        Future<bool> until(bool Function() ready,[int seconds=90]) async{
+          final end=DateTime.now().add(Duration(seconds:seconds));
+          while(!ready() && DateTime.now().isBefore(end)){await pump(250);}
+          return ready();
+        }
+        final alert=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_ErrorBanner');
+        Future<void> checkForm(String id,String recipient,String amount) async{
+          begin('${id}_FORM');
+          final send=txt('Отправить');
+          if(!await until(()=>has(send))){
+            mark('CHECK','${id}_SEND_NOT_FOUND');
+            return;
+          }
+          bool enabled(){
+            final ancestors=find.ancestor(of:send.last,matching:find.byWidgetPredicate(
+              (w)=>w is ButtonStyleButton && w.onPressed!=null || w is InkWell && w.onTap!=null));
+            return has(ancestors);
+          }
+          if(!await until(enabled,120)){
+            mark('CHECK','${id}_SEND_DISABLED');
+            return;
+          }
+          await tap('Отправить');
+          final fields=find.byType(TextField);
+          if(!await until(()=>fields.evaluate().length>=2,10)){
+            mark('CHECK','${id}_NO_FORM');
+            return;
+          }
+          ok();
+          if(id=='BTC'){
+            await tap('Быстро');
+            await tap('Экономно');
+            await tap('Обычно');
+            await tap('Отправить всё');
+            require(!t.widget<TextField>(fields.at(1)).enabled!);
+            await tap('Отправить всё');
+            mark('PASS','BTC_SPEED_AND_MAX');
+          }
+          await fill(fields.at(0),'invalid');
+          await fill(fields.at(1),amount);
+          await tap('Проверить перевод');
+          final invalid=txt(id=='BTC'?'Это не адрес Bitcoin в выбранной сети.':'Введите корректный адрес получателя.');
+          await until(()=>has(invalid)||has(alert)||has(txt('Проверьте перевод')),60);
+          mark(has(invalid)?'PASS':'CHECK','${id}_INVALID_ADDRESS');
+          if(has(fields)){
+            await fill(fields.at(0),recipient);
+            await fill(fields.at(1),id=='BTC'?'0.000000001':'0');
+            await tap('Проверить перевод');
+            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt('Сумма должна быть больше нуля.');
+            await until(()=>has(error)||has(alert)||has(txt('Проверьте перевод')),15);
+            mark(has(error)?'PASS':'CHECK','${id}_INVALID_AMOUNT');
+          }
+          if(has(fields)&&!has(txt('Проверьте перевод'))){
+            await fill(fields.at(1),amount);
+            await tap('Проверить перевод');
+            await until(()=>has(txt('Проверьте перевод'))||has(alert),110);
+            if(has(txt('Проверьте перевод'))){
+              mark('PASS','${id}_PREVIEW');
+              mark(has(find.textContaining(RegExp(RegExp.escape(recipient),caseSensitive:false)))?'PASS':'CHECK','${id}_PAYEE');
+              if(id=='ETH'){
+                await tap('Подписать и отправить');
+                await wait(txt('Отмена'),10);
+                await tap('Отмена');
+                await wait(txt('Проверьте перевод'),10);
+                mark('PASS','ETH_CANCEL_PIN');
+              }
+              if(id!='BTC'){
+                await tap('Изменить');
+                await wait(fields,10);
+                mark('PASS','${id}_EDIT');
+              }
+            }else if(has(find.textContaining('Не хватает'))||has(find.textContaining('Недостаточно'))){
+              mark('CHECK','${id}_LOW_FUNDS');
+            }else if(has(find.textContaining('временно недоступна'))){
+              mark('CHECK','${id}_RPC_UNAVAILABLE');
+            }else{
+              mark('CHECK','${id}_NO_PREVIEW');
+            }
+          }
+          if(id=='ETH'){
+            await tapF(find.byTooltip('Закрыть'),10);
+          }else{
+            await tap('Закрыть',100);
+          }
+        }
+        begin('ETH_DETAILS');
+        await tap('Настройки');
+        await tap('Обновить с блокчейна');
+        await until(()=>!has(find.byType(CircularProgressIndicator)),40);
+        await tap('Подробности');
+        await wait(txt('Тестовая сеть Sepolia'));
+        mark(has(txt('Живой запрос к сети'))?'PASS':'CHECK','ETH_LIVE_SOURCE');
+        await tap('Закрыть');
+        await tap('Переключить кошелёк');
+        await wait(txt('Кошельки'));
+        await wait(txt(keys.ethereumAddress!),15);
+        await tap('Закрыть');
+        ok();
+        await tap('Кошелёк');
+        await checkForm('ETH',q['peerEth']!,'0.000001');
+        begin('TON_HISTORY');
+        await tap('Тестовая сеть Sepolia');
+        await tap('TON');
+        await wait(txt('TON Testnet'));
+        await until(()=>!has(find.byType(LinearProgressIndicator))&&has(txt('Получить')),120);
+        mark(has(txt('Активность'))?'PASS':'CHECK','TON_ACTIVITY_VISIBLE');
+        if(has(txt('Балансы и история Jetton временно недоступны.')))mark('CHECK','JETTON_UNAVAILABLE');
+        await checkForm('TON',q['peerTon']!,'0.000001');
+        await t.pageBack();
+        await pump();
+        begin('BTC_RECEIVE');
+        await tap('Тестовая сеть Sepolia');
+        await tap('Bitcoin');
+        await wait(txt('Bitcoin testnet4'));
+        await until(()=>has(txt('Получить'))&&!has(find.byType(LinearProgressIndicator)),180);
+        final recv=txt('Получить');
+        if(has(recv)&&has(find.ancestor(of:recv.last,matching:find.byWidgetPredicate(
+          (w)=>w is OutlinedButton && w.onPressed!=null)))){
+          await tap('Получить');
+          await wait(find.textContaining('tb1q'));
+          await tap('Копировать адрес');
+          await tap('Закрыть');
+          ok();
+        }else{
+          mark('CHECK','BTC_RECEIVE_UNAVAILABLE');
+        }
+        await checkForm('BTC',q['peerBtc']!,'0.000005');
+        await t.pageBack();
+        await pump();
+        begin('LOCK_UNLOCK');
+        await tap('Настройки');
+        await tap('Заблокировать снова');
+        await wait(txt('Кошелёк заблокирован'));
+        for(final n in pin.split('')){
+          await tapF(find.byKey(ValueKey<String>('pin-key-$n')));
+        }
+        await tap('Разблокировать');
+        await wait(txt('Связи'),420);
+        ok();
+        mark('PASS','DONE');
+        return;
+      }
       if(net=='eth'){
         begin('ETH_RECEIVE');
         await tap('Получить');
