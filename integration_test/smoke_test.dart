@@ -9,9 +9,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:uikit_tab_bar/uikit_tab_bar.dart';
 
-/// PIN-derived key stretching (600k PBKDF2 rounds) and the first chain read
-/// are real here, so each step may take a while on a slow emulator.
+/// The first chain read is real, so allow time for a slow emulator or RPC.
 const Duration _stepTimeout = Duration(minutes: 2);
+
+/// The Android emulator runs the app in debug mode, including the vault's
+/// full 600k PBKDF2 rounds. Saving can exceed the normal UI wait there.
+const Duration _walletSaveTimeout = Duration(minutes: 5);
 final RegExp _addressPattern = RegExp(r'^0x[0-9a-fA-F]{40}$');
 
 void main() {
@@ -61,7 +64,11 @@ void main() {
     await tester.pump();
     await _tapWhenShown(tester, find.text('Создать кошелёк'));
 
-    await _tapWhenShown(tester, find.text('Пока без биометрии'));
+    await _tapWhenShown(
+      tester,
+      find.text('Пока без биометрии'),
+      timeout: _walletSaveTimeout,
+    );
 
     // The dashboard: the four tabs and the wallet's balance card. On iOS 26+
     // the tabs are UIKit's own bar, drawn natively: its labels are not in the
@@ -116,18 +123,26 @@ Future<String> _readAddress(WidgetTester tester) async {
 
 /// Pumps frames until [finder] matches. `pumpAndSettle` cannot be used: the
 /// dashboard keeps animating while it loads chain data.
-Future<void> _waitFor(WidgetTester tester, Finder finder) async {
-  final deadline = DateTime.now().add(_stepTimeout);
+Future<void> _waitFor(
+  WidgetTester tester,
+  Finder finder, {
+  Duration timeout = _stepTimeout,
+}) async {
+  final deadline = DateTime.now().add(timeout);
   while (finder.evaluate().isEmpty) {
     if (DateTime.now().isAfter(deadline)) {
-      fail('Timed out waiting for $finder');
+      fail('Timed out after $timeout waiting for $finder');
     }
     await tester.pump(const Duration(milliseconds: 200));
   }
 }
 
-Future<void> _tapWhenShown(WidgetTester tester, Finder finder) async {
-  await _waitFor(tester, finder);
+Future<void> _tapWhenShown(
+  WidgetTester tester,
+  Finder finder, {
+  Duration timeout = _stepTimeout,
+}) async {
+  await _waitFor(tester, finder, timeout: timeout);
   final target = finder.last;
   await tester.ensureVisible(target);
   await tester.pump();
