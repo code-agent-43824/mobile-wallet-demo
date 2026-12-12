@@ -56,20 +56,22 @@ class BitcoinPsbtOutput {
 
 /// A PSBT read for one wallet: what it spends, where it pays, and the fee.
 ///
-/// The wallet signs only inputs that spend an address it knows (one read
-/// by [BitcoinWalletReader]), only with `SIGHASH_ALL`, and only when it
-/// knows each such input's amount — BIP143 signs the amount, and the review
-/// shows what leaves the wallet.
+/// The wallet signs its own addresses with `SIGHASH_ALL` when the amounts
+/// are known. BIP143 signs the amount, and the review shows what leaves
+/// the wallet.
 class BitcoinPsbtReview {
   BitcoinPsbtReview._({
-    required this.wallet,
+    required this.chain,
+    required BitcoinOwnedAddress fallbackChange,
     required this.inputs,
     required this.outputs,
     required this.signalsReplacement,
     required btc.PsbtBuilder builder,
-  }) : _builder = builder;
+  }) : _fallbackChange = fallbackChange,
+       _builder = builder;
 
-  final BitcoinWalletState wallet;
+  final BitcoinChain chain;
+  final BitcoinOwnedAddress _fallbackChange;
   final List<BitcoinPsbtInput> inputs;
   final List<BitcoinPsbtOutput> outputs;
 
@@ -86,8 +88,6 @@ class BitcoinPsbtReview {
   BigInt get change => outputs
       .where((output) => output.ours)
       .fold(BigInt.zero, (sum, output) => sum + output.amount);
-
-  BitcoinChain get chain => wallet.chain;
 
   /// What leaves the wallet's addresses, fee included: spent less change.
   BigInt get leaves => spent - change;
@@ -124,7 +124,7 @@ class BitcoinPsbtReview {
     if (recipient == null) return null;
     return BitcoinTransferPlan(
       chain: chain,
-      changeAddress: back.isEmpty ? wallet.change : back.single.owner!,
+      changeAddress: back.isEmpty ? _fallbackChange : back.single.owner!,
       recipient: recipient,
       amount: payees.single.amount,
       fee: fee,
@@ -162,6 +162,32 @@ abstract final class BitcoinPsbt {
     String base64,
     BitcoinWalletState wallet, {
     List<BitcoinAccountKey> accounts = const [],
+  }) => _read(
+    base64,
+    chain: wallet.chain,
+    fallbackChange: wallet.change,
+    knownOwner: wallet.owner,
+    accounts: accounts,
+  );
+
+  /// Uses account keys and PSBT derivation records before any explorer read.
+  static BitcoinPsbtReview readOffline(
+    String base64, {
+    required BitcoinChain chain,
+    required BitcoinWalletKeys keys,
+  }) => _read(
+    base64,
+    chain: chain,
+    fallbackChange: keys.segwit(chain).owned(change: true, index: 0),
+    accounts: keys.accounts,
+  );
+
+  static BitcoinPsbtReview _read(
+    String base64, {
+    required BitcoinChain chain,
+    required BitcoinOwnedAddress fallbackChange,
+    required List<BitcoinAccountKey> accounts,
+    BitcoinOwnedAddress? Function(String)? knownOwner,
   }) {
     final btc.PsbtBuilder builder;
     try {
@@ -171,18 +197,11 @@ abstract final class BitcoinPsbt {
         'detail': '$failure',
       });
     }
-    return _review(builder, wallet, [
+    final network = chain.network;
+    final chainAccounts = [
       for (final account in accounts)
-        if (account.chain == wallet.chain) account,
-    ]);
-  }
-
-  static BitcoinPsbtReview _review(
-    btc.PsbtBuilder builder,
-    BitcoinWalletState wallet,
-    List<BitcoinAccountKey> accounts,
-  ) {
-    final network = wallet.chain.network;
+        if (account.chain == chain) account,
+    ];
     BitcoinOwnedAddress? ownerOf(
       btc.Script script,
       List<_Derivation> records,
@@ -192,8 +211,8 @@ abstract final class BitcoinPsbt {
       if (address == null) return null;
       // Checked even for a known address: a record naming the wallet's
       // path with another key is refused either way.
-      final derived = _derivedOwner(records, accounts, address, where);
-      return wallet.owner(address) ?? derived;
+      final derived = _derivedOwner(records, chainAccounts, address, where);
+      return knownOwner?.call(address) ?? derived;
     }
 
     final List<btc.TxInput> txInputs;
@@ -279,7 +298,8 @@ abstract final class BitcoinPsbt {
         ),
     ];
     return BitcoinPsbtReview._(
-      wallet: wallet,
+      chain: chain,
+      fallbackChange: fallbackChange,
       inputs: List.unmodifiable(inputs),
       outputs: List.unmodifiable(outputs),
       signalsReplacement: txInputs.any(

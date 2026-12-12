@@ -11,6 +11,7 @@ part of 'wallet_flow_screen.dart';
 class _BitcoinAirGapPage extends StatefulWidget {
   const _BitcoinAirGapPage({
     required this.controller,
+    required this.chain,
     required this.wallet,
     required this.keys,
     required this.client,
@@ -19,11 +20,11 @@ class _BitcoinAirGapPage extends StatefulWidget {
   });
 
   final WalletFlowController controller;
-  final BitcoinWalletState wallet;
+  final BitcoinChain chain;
+  final BitcoinWalletState? wallet;
 
-  /// The account keys [wallet] was read with, exported for a watching
-  /// wallet.
-  final BitcoinWalletKeys? keys;
+  /// The account keys used to identify addresses and export for Sparrow.
+  final BitcoinWalletKeys keys;
   final BitcoinExplorerClient client;
   final QrScanner scanner;
 
@@ -43,8 +44,6 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
   Object? _error;
   bool _busy = false;
 
-  BitcoinWalletState get _wallet => widget.wallet;
-
   @override
   void dispose() {
     _pasted.dispose();
@@ -61,11 +60,14 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
       final raw = await load();
       if (!mounted || raw == null || raw.trim().isEmpty) return;
       final qr = BitcoinPsbtUr.decode(raw);
-      final review = BitcoinPsbt.read(
-        qr.base64,
-        _wallet,
-        accounts: widget.keys?.accounts ?? const [],
-      );
+      final wallet = widget.wallet;
+      final review = wallet == null
+          ? BitcoinPsbt.readOffline(
+              qr.base64,
+              chain: widget.chain,
+              keys: widget.keys,
+            )
+          : BitcoinPsbt.read(qr.base64, wallet, accounts: widget.keys.accounts);
       setState(() {
         _review = review;
         _urType = qr.urType;
@@ -102,14 +104,14 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
     try {
       final transaction = BitcoinPsbt.finalize(signed);
       final txid = await widget.client.broadcast(
-        _wallet.chain,
+        widget.chain,
         transaction.rawHex,
       );
       if (mounted) setState(() => _sentTxid = txid);
       await widget.onSent(
         BitcoinPendingSend(
           txid: txid,
-          chain: _wallet.chain,
+          chain: widget.chain,
           plan: review.replaceablePlan(vsize: transaction.vsize),
         ),
       );
@@ -153,7 +155,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
             child: ListView(
               padding: const EdgeInsets.all(NocturneSpacing.gutter),
               children: [
-                Text(_btcChainLabel(l10n, _wallet.chain)),
+                Text(_btcChainLabel(l10n, widget.chain)),
                 const SizedBox(height: NocturneSpacing.x2),
                 if (_busy) const LinearProgressIndicator(),
                 if (error != null) ...[
@@ -176,10 +178,7 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
 
   List<Widget> _loadStep(AppLocalizations l10n) {
     final scanner = widget.scanner;
-    final keys = widget.keys;
-    final accounts = keys == null
-        ? const <BitcoinAccountKey>[]
-        : BitcoinAccountExport.accountsOf(keys, _wallet.chain);
+    final accounts = BitcoinAccountExport.accountsOf(widget.keys, widget.chain);
     return [
       Text(l10n.btcAirGapIntro),
       ExpansionTile(
@@ -214,14 +213,12 @@ class _BitcoinAirGapPageState extends State<_BitcoinAirGapPage> {
                 ),
               ),
             ],
-          for (final (label, value) in [
-            (l10n.receiveTitle, _wallet.receive.address),
-          ]) ...[
-            _SummaryTile(label: label, value: value),
+          if (widget.wallet?.receive.address case final address?) ...[
+            _SummaryTile(label: l10n.receiveTitle, value: address),
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: TextButton(
-                onPressed: () => _copy(value),
+                onPressed: () => _copy(address),
                 child: Text(l10n.btcCopy),
               ),
             ),

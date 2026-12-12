@@ -364,13 +364,16 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
     }
   }
 
-  Future<void> _openAirGap(BitcoinWalletState wallet) async {
+  Future<void> _openAirGap(BitcoinWalletKeys keys) async {
+    final chain = _chain;
+    final wallet = _state;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => _BitcoinAirGapPage(
           controller: _controller,
-          wallet: wallet,
-          keys: _keys,
+          chain: chain,
+          wallet: wallet?.chain == chain ? wallet : null,
+          keys: keys,
           client: _client,
           scanner: widget.scanner,
           onSent: _sent,
@@ -551,9 +554,7 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                           ),
                           const SizedBox(height: NocturneSpacing.x3),
                           OutlinedButton.icon(
-                            onPressed: state == null
-                                ? null
-                                : () => _openAirGap(state),
+                            onPressed: () => _openAirGap(keys),
                             icon: const Icon(Icons.qr_code_scanner),
                             label: Text(l10n.btcAirGap),
                           ),

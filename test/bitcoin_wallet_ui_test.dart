@@ -129,6 +129,61 @@ void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
+  testWidgets('Bitcoin exports and signs offline before the first read', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = InMemorySecureKeyValueStore();
+    await tester.runAsync(() async {
+      final vault = PhoneSecureVault(store: store);
+      final wallet = await vault.importWallet(
+        mnemonic: bitcoinTestMnemonic,
+        pin: '1234',
+      );
+      vault.lock();
+      await BitcoinKeyStore(store: store).remember(
+        walletAddress: wallet.address,
+        keys: BitcoinWalletKeys(accounts: bitcoinTestAccounts),
+      );
+    });
+    final explorer = FakeBitcoinExplorer()..down = true;
+    final client = explorer.client();
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        locale: const Locale('ru'),
+        store: store,
+        blockchainProvider: _FakeBlockchainProvider(),
+        bitcoinClient: client,
+        bitcoinReader: FakeBitcoinExplorer.reader(client),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Ethereum Mainnet'));
+    await _tap(tester, find.text('Bitcoin'));
+    final requests = explorer.requests.length;
+
+    await _tap(tester, find.text('AirGap: подпись PSBT'));
+    await _tap(tester, find.text('Данные для координатора'));
+    expect(_accountsQr, findsOneWidget);
+    await _tap(tester, find.text('Данные для координатора'));
+
+    final segwit = bitcoinTestAccount(BitcoinPurpose.bip84);
+    final psbt = _coordinatorPsbt(
+      segwit.owned(index: 9),
+      master: segwit.masterFingerprint,
+    );
+    await tester.enterText(find.byType(TextField).last, psbt);
+    await _tap(tester, find.text('Проверить перевод'));
+    expect(find.text('0.000198 tBTC · сдача на ваш адрес'), findsOneWidget);
+    await _tap(tester, find.text('Подписать'));
+    await _confirmWithPin(tester, 'PSBT подписан.');
+    expect(find.text('Покажите этот QR координатору.'), findsOneWidget);
+    expect(explorer.requests, hasLength(requests));
+    expect(explorer.broadcasts, isEmpty);
+  });
+
   testWidgets(
     'Bitcoin: found at import, sends, speeds up and falls back to the cache',
     (tester) async {
