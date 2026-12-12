@@ -48,6 +48,7 @@ typedef _WalletFundSearch = ({
   TonNetwork tonNetwork,
   _FundSearchStatus bitcoin,
   _FundSearchStatus ton,
+  bool recoverTonKeys,
 });
 
 /// Owns the wallet onboarding/unlock state machine and every domain action,
@@ -861,27 +862,30 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
-  /// What the phone wallet's TON key left behind: its public key, the cached
-  /// reads and pending transfers of each version, the versions found, and
-  /// its dApp sessions (TON Connect and WalletConnect).
+  /// Drops public keys, cached reads, pending transfers and dApp sessions
+  /// for every TON key of the deleted phone wallet.
   Future<void> _forgetPhoneTon() async {
-    TonAccount? key;
+    final List<TonAccount> keys;
     try {
-      key = await phoneTon.getAccount();
+      keys = await phoneTon.getAccounts();
     } on Object {
-      key = null; // Unreadable: only the record itself can go.
+      await phoneTon.forget();
+      return;
     }
     await phoneTon.forget();
-    if (key == null) return;
+    if (keys.isEmpty) return;
     final accounts = [
-      for (final network in TonNetwork.values)
-        for (final version in TonWalletVersion.values)
-          key.onNetwork(network).withVersion(version),
+      for (final key in keys)
+        for (final network in TonNetwork.values)
+          for (final version in TonWalletVersion.values)
+            key.onNetwork(network).withVersion(version),
     ];
-    for (final version in TonWalletVersion.values) {
-      await TonTransferService.forget(_store, key.withVersion(version));
+    for (final key in keys) {
+      for (final version in TonWalletVersion.values) {
+        await TonTransferService.forget(_store, key.withVersion(version));
+      }
+      await TonWalletVersionStore(_store).forget(key.publicKeyHex);
     }
-    await TonWalletVersionStore(_store).forget(key.publicKeyHex);
     await TonConnectService.forgetStored(
       _store,
       (network, rawAddress) => accounts.any(
@@ -1020,7 +1024,7 @@ class WalletFlowController extends ChangeNotifier {
     _WalletFundSearch? result;
     await _runBusy(_messages.phraseSearchingTitle, () async {
       final (chain, network) = await phraseSearchNetworks();
-      final (bitcoin, ton) = await (
+      final (bitcoin, (ton, recoverTonKeys)) = await (
         _rescanBitcoin(wallet, chain, discoverer),
         _rescanTon(wallet, network, discoverer),
       ).wait;
@@ -1030,6 +1034,7 @@ class WalletFlowController extends ChangeNotifier {
           tonNetwork: network,
           bitcoin: bitcoin,
           ton: ton,
+          recoverTonKeys: recoverTonKeys,
         );
       }
     });
@@ -1072,18 +1077,22 @@ class WalletFlowController extends ChangeNotifier {
     }
   }
 
-  Future<_FundSearchStatus> _rescanTon(
+  Future<(_FundSearchStatus, bool)> _rescanTon(
     StoredWalletSummary wallet,
     TonNetwork network,
     PhraseDiscoverer discoverer,
   ) async {
     final List<TonAccount> accounts;
+    final bool recoverTonKeys;
     try {
       accounts = await _tonAccountsForSearch();
+      recoverTonKeys =
+          effectiveBackendId == _vault.backendId &&
+          await phoneTon.canRecoverPublicKeys();
     } on Object {
-      return _FundSearchStatus.unavailable;
+      return (_FundSearchStatus.unavailable, false);
     }
-    if (accounts.isEmpty) return _FundSearchStatus.noKeys;
+    if (accounts.isEmpty) return (_FundSearchStatus.noKeys, false);
     final store = TonWalletVersionStore(_store);
     var checked = 0;
     var found = false;
@@ -1092,7 +1101,7 @@ class WalletFlowController extends ChangeNotifier {
         final account = key.onNetwork(network);
         final used = await discoverer.scanTonVersions(account);
         if (_disposed || !identical(_summary, wallet)) {
-          return _FundSearchStatus.unavailable;
+          return (_FundSearchStatus.unavailable, false);
         }
         await store.rememberFound(account, used);
         checked++;
@@ -1101,14 +1110,19 @@ class WalletFlowController extends ChangeNotifier {
         // Other registered keys can still be checked.
       }
     }
-    if (checked == 0) return _FundSearchStatus.unavailable;
-    if (checked < accounts.length) return _FundSearchStatus.partial;
-    return found ? _FundSearchStatus.found : _FundSearchStatus.empty;
+    if (checked == 0) return (_FundSearchStatus.unavailable, recoverTonKeys);
+    if (checked < accounts.length) {
+      return (_FundSearchStatus.partial, recoverTonKeys);
+    }
+    return (
+      found ? _FundSearchStatus.found : _FundSearchStatus.empty,
+      recoverTonKeys,
+    );
   }
 
   Future<List<TonAccount>> _tonAccountsForSearch() async {
     if (activeBackend is! RutokenCustodyBackend) {
-      return [?(await phoneTon.getAccount())];
+      return phoneTon.getAccounts();
     }
     final adapter = _rutokenNativeAdapter;
     final card = await _rutokenProvisioning?.loadSelectedProfile();
@@ -1123,6 +1137,14 @@ class WalletFlowController extends ChangeNotifier {
         if (profile.serial == serial) profile.key.account,
     ];
   }
+
+  Future<void> _recoverTonSearchKeys(String? pin, bool useBiometrics) =>
+      _runBusy(_messages.busyUnlockingWallet, () async {
+        if (_summary == null || effectiveBackendId != _vault.backendId) {
+          throw const WalletNotInitializedFailure();
+        }
+        await phoneTon.recoverPublicKeys(pin: useBiometrics ? null : pin ?? '');
+      });
 
   /// Keeps an entered phrase on this phone: the vault seals it and its
   /// BIP-39 [passphrase] under [pin]; the TON key of [tonScheme] and what
@@ -1140,6 +1162,7 @@ class WalletFlowController extends ChangeNotifier {
         await phoneTon.remember(
           scheme: tonScheme,
           publicKey: keys.tonPublicKeys[tonScheme]!,
+          derivedKeys: keys.tonPublicKeys,
         );
       }
       await PhraseWalletRecords(_store).save(

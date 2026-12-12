@@ -203,6 +203,61 @@ void main() {
     });
   });
 
+  testWidgets('Settings recovers the other scheme of a saved TON wallet', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = InMemorySecureKeyValueStore();
+    await seedPhoneWallet(tester, store);
+    final alternate = TonAccount(
+      hex.decode(phoneTonSlip10PublicKey),
+      network: TonNetwork.mainnet,
+      version: TonWalletVersion.v4r2,
+    );
+    final ton = _tonClient({alternate.rawAddress: 'active'});
+    addTearDown(ton.close);
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        locale: const Locale('ru'),
+        store: store,
+        blockchainProvider: _FakeBlockchainProvider(),
+        tonClient: ton,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Настройки'));
+    await _tap(tester, find.text('Найти средства'));
+    expect(find.text('Активность не найдена'), findsOneWidget);
+
+    final checkBoth = find.text('Проверить обе схемы TON');
+    await _tap(tester, checkBoth);
+    for (final digit in phoneTestPin.split('')) {
+      await tester.tap(find.byKey(ValueKey<String>('pin-key-$digit')));
+      await tester.pump();
+    }
+    await _tap(tester, find.text('Подтвердить'));
+    expect(find.text('Публичные ключи TON готовы к поиску.'), findsOneWidget);
+    await _tap(tester, find.text('Продолжить'));
+    expect(find.text('Найдены адреса с активностью'), findsOneWidget);
+    expect(checkBoth, findsNothing);
+    expect(
+      await TonWalletVersionStore(
+        store,
+      ).read(TonNetwork.mainnet, phoneTonSlip10PublicKey),
+      {TonWalletVersion.v4r2},
+    );
+
+    final vault = PhoneTonVault(
+      vault: PhoneSecureVault(store: store),
+      store: store,
+    );
+    expect((await vault.getAccounts()).map((account) => account.publicKeyHex), [
+      phoneTonPublicKey,
+      phoneTonSlip10PublicKey,
+    ]);
+  });
+
   Future<void> open(
     WidgetTester tester,
     InMemorySecureKeyValueStore store, {
@@ -296,8 +351,10 @@ void main() {
         await PhoneTonVault(
           vault: PhoneSecureVault(store: store),
           store: store,
-        ).getAccount().then((account) => account?.publicKeyHex),
-        phoneTonPublicKey,
+        ).getAccounts().then(
+          (accounts) => accounts.map((key) => key.publicKeyHex),
+        ),
+        [phoneTonPublicKey, phoneTonSlip10PublicKey],
       );
       expect(
         await TonWalletVersionStore(

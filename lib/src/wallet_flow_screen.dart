@@ -574,6 +574,21 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   }
 
   Future<void> _findWalletFunds() async {
+    final recoverTonKeys = await _showWalletFunds();
+    if (!recoverTonKeys || !mounted || !_isMainAppStage) return;
+    final l10n = AppLocalizations.of(context);
+    final recovered = await _confirmOperation(
+      context,
+      controller: _controller,
+      reason: l10n.settingsFundSearchTonReason,
+      biometricsOffered: _controller.canUnlockWithBiometrics,
+      run: _controller._recoverTonSearchKeys,
+      successBody: () => l10n.settingsFundSearchTonReady,
+    );
+    if (recovered && mounted && _isMainAppStage) await _showWalletFunds();
+  }
+
+  Future<bool> _showWalletFunds() async {
     final bitcoin = widget.bitcoinClient ?? BitcoinExplorerClient();
     final ton = widget.tonClient ?? TonCenterClient();
     final _WalletFundSearch? result;
@@ -586,8 +601,8 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       if (widget.tonClient == null) ton.close();
     }
     final search = result;
-    if (!mounted || !_isMainAppStage || search == null) return;
-    await showDialog<void>(
+    if (!mounted || !_isMainAppStage || search == null) return false;
+    final recover = await showDialog<bool>(
       context: context,
       builder: (context) {
         final l10n = AppLocalizations.of(context);
@@ -616,6 +631,11 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             ],
           ),
           actions: [
+            if (search.recoverTonKeys)
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(l10n.settingsFundSearchMoreTon),
+              ),
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: Text(l10n.actionDone),
@@ -624,6 +644,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
         );
       },
     );
+    return recover ?? false;
   }
 
   /// After deleting, the next wallet starts on its first tab, not on the

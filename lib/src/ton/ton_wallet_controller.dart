@@ -74,8 +74,8 @@ class TonWalletController extends ChangeNotifier {
   final TonWalletScanner _scanner;
   final TonWalletVersionStore _versions;
 
-  /// The phone key's W5 wallet.
-  TonWalletSelection? phone;
+  /// The phone keys' W5 wallets, the chosen scheme first.
+  List<TonWalletSelection> _phoneWallets = const [];
 
   /// Each card key's W5 wallet.
   List<TonWalletSelection> cards = const [];
@@ -97,7 +97,7 @@ class TonWalletController extends ChangeNotifier {
     ],
   ];
 
-  List<TonWalletSelection> get _keys => [?phone, ...cards];
+  List<TonWalletSelection> get _keys => [..._phoneWallets, ...cards];
   TonNetwork _network = TonNetworkPreference.defaultNetwork;
   TonNetwork get network => _network;
   TonSnapshot? snapshot;
@@ -125,8 +125,9 @@ class TonWalletController extends ChangeNotifier {
     }
     // A failure in one vault must still let the other wallet open.
     try {
-      final account = await _phone.getAccount();
-      if (account != null) phone = TonWalletSelection.phone(account);
+      _phoneWallets = (await _phone.getAccounts())
+          .map(TonWalletSelection.phone)
+          .toList();
     } catch (failure) {
       error = failure;
     }
@@ -139,7 +140,7 @@ class TonWalletController extends ChangeNotifier {
     }
     await _readVersions();
     loading = false;
-    selection = phone ?? cards.firstOrNull;
+    selection = _keys.firstOrNull;
     _changed();
     await _loadBiometrics();
     unawaited(_scanVersions());
@@ -403,7 +404,7 @@ class TonWalletController extends ChangeNotifier {
   /// Whether the phone wallet's biometrics, switched in its settings, can
   /// open the phrase here.
   Future<void> _loadBiometrics() async {
-    if (phone == null) return;
+    if (_phoneWallets.isEmpty) return;
     try {
       biometricsEnabled =
           await _phone.isBiometricUnlockAvailable() &&

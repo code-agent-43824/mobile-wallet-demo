@@ -180,6 +180,41 @@ void main() {
       expect(await ton.getAccount(), isNull);
       expect(await store.read(PhoneTonVault.storageKey), isNotNull);
     });
+
+    test(
+      'a saved phone wallet recovers and signs with its other TON key',
+      () async {
+        final store = InMemorySecureKeyValueStore();
+        final wallet = PhoneSecureVault(store: store);
+        await wallet.importWallet(mnemonic: phoneTestPhrase, pin: phoneTestPin);
+        final ton = PhoneTonVault(vault: wallet, store: store);
+        await ton.remember(
+          scheme: TonKeyScheme.native,
+          publicKey: hex.decode(phoneTonPublicKey),
+        );
+        await expectLater(
+          ton.recoverPublicKeys(pin: '654321'),
+          throwsA(isA<InvalidPinFailure>()),
+        );
+        expect(await ton.canRecoverPublicKeys(), isTrue);
+
+        await ton.recoverPublicKeys(pin: phoneTestPin);
+        final accounts = await ton.getAccounts();
+        expect(accounts.map((account) => account.publicKeyHex), [
+          phoneTonPublicKey,
+          phoneTonSlip10PublicKey,
+        ]);
+        expect(await ton.canRecoverPublicKeys(), isFalse);
+        final signature = await ton.sign(
+          account: accounts.last
+              .onNetwork(TonNetwork.mainnet)
+              .withVersion(TonWalletVersion.v4r2),
+          hash: _hash,
+          pin: phoneTestPin,
+        );
+        expect(await verifies(signature, phoneTonSlip10PublicKey), isTrue);
+      },
+    );
   });
 
   test(
