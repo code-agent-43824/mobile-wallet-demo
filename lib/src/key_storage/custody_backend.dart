@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../bitcoin/bitcoin_hd.dart';
 import '../errors/app_error.dart';
 import 'key_storage_backend.dart';
 import 'rutoken_biometric_pin_store.dart';
@@ -19,8 +20,7 @@ class WalletAccountDescriptor {
 }
 
 /// Public account-level BIP-32 data used by EIP-4527 `crypto-hdkey` export.
-/// For Rutoken this is software-retained provisioning metadata: the minimal
-/// PKCS#11 signing adapter does not expose an account xpub or chain code.
+/// For Rutoken's Ethereum account this is software-retained provisioning metadata.
 class WalletAccountPublicKey {
   WalletAccountPublicKey({
     required this.account,
@@ -147,6 +147,13 @@ abstract interface class RutokenNativeAdapter {
   });
 
   Future<void> closeSession(RutokenNativeSession session);
+}
+
+abstract interface class RutokenBitcoinAdapter implements RutokenNativeAdapter {
+  Future<List<BitcoinAccountKey>> readBitcoinAccountKeys(
+    RutokenNativeSession session, {
+    int? masterFingerprint,
+  });
 }
 
 class RutokenNativeSession {
@@ -276,7 +283,7 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
   }
 
   @override
-  Future<CustodySigningSession> openSigningSession({
+  Future<RutokenSigningSession> openSigningSession({
     required String pin,
   }) async {
     final native = await _adapter.openSession(pin: pin);
@@ -286,10 +293,11 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
         throw StateError('Rutoken does not contain a configured wallet.');
       }
       await _verifyRegisteredAccount(account);
-      return _RutokenCustodySigningSession(
+      return RutokenSigningSession._(
         adapter: _adapter,
         native: native,
         account: account,
+        loadPublicAccount: _loadPublicAccount,
       );
     } catch (error, stackTrace) {
       try {
@@ -364,20 +372,42 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
   }
 }
 
-class _RutokenCustodySigningSession implements CustodySigningSession {
-  _RutokenCustodySigningSession({
+class RutokenSigningSession implements CustodySigningSession {
+  RutokenSigningSession._({
     required RutokenNativeAdapter adapter,
     required RutokenNativeSession native,
     required this.account,
+    required Future<WalletAccountPublicKey?> Function() loadPublicAccount,
   }) : _adapter = adapter,
-       _native = native;
+       _native = native,
+       _loadPublicAccount = loadPublicAccount;
 
   final RutokenNativeAdapter _adapter;
   final RutokenNativeSession _native;
+  final Future<WalletAccountPublicKey?> Function() _loadPublicAccount;
   bool _closed = false;
 
   @override
   final WalletAccountDescriptor account;
+
+  Future<List<BitcoinAccountKey>> readBitcoinAccountKeys() async {
+    if (_closed) throw StateError('Rutoken signing session is already closed.');
+    final adapter = _adapter;
+    if (adapter is! RutokenBitcoinAdapter) {
+      throw const VaultFailure.coded(AppErrorCode.bitcoinCardNeedsPhrase);
+    }
+    final metadata = await _loadPublicAccount();
+    final fingerprint =
+        metadata != null &&
+            metadata.account.address.toLowerCase() ==
+                account.address.toLowerCase()
+        ? metadata.sourceFingerprint
+        : null;
+    return adapter.readBitcoinAccountKeys(
+      _native,
+      masterFingerprint: fingerprint,
+    );
+  }
 
   @override
   Future<RawEcdsaSignature> signDigest(Uint8List digest) =>

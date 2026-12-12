@@ -113,15 +113,46 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
 
     fun readAccountDescriptor(sessionId: String): Map<String, ByteArray> = onCard(sessionId) { open ->
         val master = findSingleMasterKey(open.session)
-        val addressPublic = derivePublic(
+        val addressPoint = derivePoint(
             open.session,
             master,
             longArrayOf(hardened(44), hardened(60), hardened(0), 0, 0),
         )
-        try {
-            mapOf("addressPublicKey" to ecPoint(open.session, addressPublic))
-        } finally {
-            open.session.objectManager.destroyObject(addressPublic)
+        mapOf("addressPublicKey" to addressPoint)
+    }
+
+    fun readBitcoinAccountKeys(
+        sessionId: String,
+        accountPaths: List<LongArray>,
+        readMasterPoint: Boolean,
+    ): Map<String, Any> = onCard(sessionId) { open ->
+        require(accountPaths.size == 4 && accountPaths.all { path ->
+            path.size == 3 && path.all { it in HARDENED until HARDENED * 2 }
+        }) { "Expected four hardened Bitcoin account paths." }
+        val session = open.session
+        val master = findSingleMasterKey(session)
+        buildMap {
+            if (readMasterPoint) {
+                // The SDK encodes a null relative path as a null pointer and
+                // a zero length. Request the public point of the master itself.
+                put("masterPublicKey", derivePoint(session, master, null))
+            }
+            put("accounts", accountPaths.map { path ->
+                val parent = derivePoint(session, master, path.copyOf(path.size - 1))
+                val account = derivePublic(session, master, path)
+                try {
+                    mapOf(
+                        "publicKey" to ecPoint(session, account),
+                        "chainCode" to account.getByteArrayAttributeValue(
+                            session,
+                            CKA_VENDOR_BIP32_CHAINCODE,
+                        ).byteArrayValue,
+                        "parentPublicKey" to parent,
+                    )
+                } finally {
+                    session.objectManager.destroyObject(account)
+                }
+            })
         }
     }
 
@@ -405,10 +436,23 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         )
     }
 
+    private fun derivePoint(
+        session: RtPkcs11Session,
+        master: Pkcs11PrivateKeyObject,
+        path: LongArray?,
+    ): ByteArray {
+        val publicKey = derivePublic(session, master, path)
+        try {
+            return ecPoint(session, publicKey)
+        } finally {
+            session.objectManager.destroyObject(publicKey)
+        }
+    }
+
     private fun derivePublic(
         session: RtPkcs11Session,
         master: Pkcs11PrivateKeyObject,
-        path: LongArray,
+        path: LongArray?,
     ): Pkcs11EcPublicKeyObject {
         val template = listOf(
             session.attributeFactory.makeAttribute(CKA_CLASS, CKO_PUBLIC_KEY),

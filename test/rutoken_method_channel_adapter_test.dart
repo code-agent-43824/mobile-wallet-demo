@@ -1,10 +1,15 @@
 import 'dart:async';
 
+import 'package:bip32/bip32.dart' as bip32;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
+import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapter.dart';
-import 'package:web3dart/web3dart.dart' show hexToBytes;
+import 'package:web3dart/web3dart.dart'
+    show bytesToHex, hexToBytes, publicKeyToAddress;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -69,6 +74,89 @@ void main() {
       ),
     );
   });
+
+  test(
+    'reads Bitcoin xpub data from an adopted card in its PIN session',
+    () async {
+      final root = bip32.BIP32.fromSeed(
+        Uint8List.fromList(List<int>.generate(32, (i) => i)),
+      );
+      const ethPath = MethodChannelRutokenNativeAdapter.addressPath;
+      final ethPoint = root.derivePath(ethPath).publicKey;
+      final address = bytesToHex(
+        publicKeyToAddress(RutokenEcPoint.decode(ethPoint).uncompressedXY),
+        include0x: true,
+      );
+      final known = WalletAccountDescriptor(
+        backendId: 'rutoken_nfc',
+        address: address,
+        derivationPath: ethPath,
+      );
+      final expected = BitcoinAccountKey.allFromRoot(root);
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        switch (call.method) {
+          case 'openSession':
+            return {'sessionId': 'registered-card'};
+          case 'readAccountDescriptor':
+            return {'addressPublicKey': ethPoint};
+          case 'readBitcoinAccountKeys':
+            expect(call.arguments['sessionId'], 'registered-card');
+            expect(call.arguments['readMasterPoint'], isTrue);
+            expect(call.arguments['accountPaths'], [
+              for (final account in expected)
+                RutokenDerivationPath.parse(account.path),
+            ]);
+            return {
+              'masterPublicKey': root.publicKey,
+              'accounts': [
+                for (final account in expected)
+                  {
+                    'publicKey': account.publicKey,
+                    'chainCode': account.chainCode,
+                    'parentPublicKey': root
+                        .derivePath(
+                          account.path.substring(
+                            0,
+                            account.path.lastIndexOf('/'),
+                          ),
+                        )
+                        .publicKey,
+                  },
+              ],
+            };
+          case 'closeSession':
+            return null;
+        }
+        throw MissingPluginException(call.method);
+      });
+      final backend = RutokenCustodyBackend(
+        adapter: MethodChannelRutokenNativeAdapter(channel: channel),
+        accountLoader: () async => known,
+      );
+      final session = await backend.openSigningSession(pin: '12345678');
+      final access = CardBitcoinAccess(
+        session,
+        readAccounts: session.readBitcoinAccountKeys,
+      );
+      try {
+        final actual = await access.accountKeys();
+        expect(
+          actual.map((account) => account.toJson()),
+          expected.map((account) => account.toJson()),
+        );
+      } finally {
+        await session.close();
+      }
+      expect(methods, [
+        'openSession',
+        'readAccountDescriptor',
+        'readBitcoinAccountKeys',
+        'closeSession',
+      ]);
+    },
+  );
 
   test(
     'platform adapter keeps session opaque and requests raw EVM digest',

@@ -1,10 +1,13 @@
 import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 
+import 'package:blockchain_utils/blockchain_utils.dart' show QuickCrypto;
 import 'package:flutter/services.dart';
 import 'package:pointycastle/ecc/curves/secp256k1.dart';
 import 'package:web3dart/web3dart.dart' show bytesToHex, publicKeyToAddress;
 
+import '../bitcoin/bitcoin_hd.dart';
+import '../bitcoin/bitcoin_network.dart';
 import '../errors/app_error.dart';
 import 'custody_backend.dart';
 import 'rutoken_ton_vault.dart';
@@ -53,7 +56,8 @@ class RutokenNativeException implements Exception, CodedError {
 /// Native code owns NFC, login and PKCS#11 object/session lifetimes. This Dart
 /// layer turns only public EC points into the account descriptor and keeps EVM
 /// signature canonicalization in the already-tested EVM layer.
-class MethodChannelRutokenNativeAdapter implements RutokenTonAdapter {
+class MethodChannelRutokenNativeAdapter
+    implements RutokenTonAdapter, RutokenBitcoinAdapter {
   MethodChannelRutokenNativeAdapter({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(_channelName);
 
@@ -92,6 +96,69 @@ class MethodChannelRutokenNativeAdapter implements RutokenTonAdapter {
         _pendingOperationId = null;
       }
     }
+  }
+
+  @override
+  Future<List<BitcoinAccountKey>> readBitcoinAccountKeys(
+    RutokenNativeSession session, {
+    int? masterFingerprint,
+  }) async {
+    final requested = [
+      for (final purpose in BitcoinPurpose.values)
+        for (final chain in BitcoinChain.values) (purpose, chain),
+    ];
+    final reply = await _invokeMap('readBitcoinAccountKeys', {
+      'sessionId': session.id,
+      'readMasterPoint': masterFingerprint == null,
+      'accountPaths': [
+        for (final (purpose, chain) in requested)
+          RutokenDerivationPath.parse(BitcoinAccountKey.pathOf(purpose, chain)),
+      ],
+    });
+    final results = reply['accounts'];
+    if (results is! List || results.length != requested.length) {
+      throw const RutokenNativeException(
+        'Invalid Bitcoin accounts from the card.',
+      );
+    }
+    final master =
+        masterFingerprint ?? _fingerprint(_bytes(reply, 'masterPublicKey'));
+    final accounts = <BitcoinAccountKey>[];
+    for (var i = 0; i < requested.length; i++) {
+      final (purpose, chain) = requested[i];
+      final result = results[i];
+      if (result is! Map<Object?, Object?>) {
+        throw const RutokenNativeException(
+          'Invalid Bitcoin account from the card.',
+        );
+      }
+      final chainCode = _bytes(result, 'chainCode');
+      if (chainCode.length != 32) {
+        throw const RutokenNativeException(
+          'Invalid Bitcoin chain code from the card.',
+        );
+      }
+      accounts.add(
+        BitcoinAccountKey(
+          purpose: purpose,
+          chain: chain,
+          publicKey: RutokenEcPoint.decode(
+            _bytes(result, 'publicKey'),
+          ).compressed,
+          chainCode: chainCode,
+          masterFingerprint: master,
+          parentFingerprint: _fingerprint(_bytes(result, 'parentPublicKey')),
+        ),
+      );
+    }
+    return List.unmodifiable(accounts);
+  }
+
+  static int _fingerprint(Uint8List encodedPoint) {
+    final point = RutokenEcPoint.decode(encodedPoint).compressed;
+    return ByteData.sublistView(
+      Uint8List.fromList(QuickCrypto.hash160(point)),
+    ).getUint32(0);
   }
 
   @override

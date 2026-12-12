@@ -60,17 +60,19 @@ final class PhoneBitcoinAccess extends BitcoinKeyAccess {
 
 /// A card, through one open signing session.
 final class CardBitcoinAccess extends BitcoinKeyAccess {
-  const CardBitcoinAccess(this.session, {this.accounts});
+  const CardBitcoinAccess(this.session, {this.accounts, this.readAccounts});
 
   final CustodySigningSession session;
 
-  /// The card's account keys, computed on the phone from the phrase when the
-  /// card was written; null for a card written without them.
+  /// Public account keys already available to the caller, or a reader for
+  /// a card provisioned outside this app.
   final List<BitcoinAccountKey>? accounts;
+  final Future<List<BitcoinAccountKey>> Function()? readAccounts;
 
   @override
   Future<List<BitcoinAccountKey>> accountKeys() async =>
       accounts ??
+      await readAccounts?.call() ??
       (throw const VaultFailure.coded(AppErrorCode.bitcoinCardNeedsPhrase));
 
   /// Signs on the card with the key it derives at the owner's path; the raw

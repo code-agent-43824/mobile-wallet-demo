@@ -791,7 +791,12 @@ class WalletFlowController extends ChangeNotifier {
         () async {
           final session = await backend.openSigningSession(pin: pin ?? '');
           try {
-            result = await use(CardBitcoinAccess(session));
+            result = await use(
+              CardBitcoinAccess(
+                session,
+                readAccounts: session.readBitcoinAccountKeys,
+              ),
+            );
           } finally {
             await session.close();
           }

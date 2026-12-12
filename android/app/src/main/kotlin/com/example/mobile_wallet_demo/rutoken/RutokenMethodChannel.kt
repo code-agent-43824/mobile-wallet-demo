@@ -31,6 +31,15 @@ internal class RutokenMethodChannel(
             "readAccountDescriptor" -> execute(result) {
                 runtime.readAccountDescriptor(call.requiredString("sessionId"))
             }
+            "readBitcoinAccountKeys" -> execute(result) {
+                val paths = call.argument<List<List<Number>>>("accountPaths")
+                    ?: throw IllegalArgumentException("Missing 'accountPaths'.")
+                runtime.readBitcoinAccountKeys(
+                    sessionId = call.requiredString("sessionId"),
+                    accountPaths = paths.map { path -> path.map(Number::toLong).toLongArray() },
+                    readMasterPoint = call.argument<Boolean>("readMasterPoint") == true,
+                )
+            }
             "signDigest" -> execute(result) {
                 runtime.signDigest(
                     sessionId = call.requiredString("sessionId"),
