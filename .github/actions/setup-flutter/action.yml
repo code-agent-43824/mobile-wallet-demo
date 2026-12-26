@@ -1,14 +1,15 @@
 name: Set up Flutter
 description: >
-  Latest Flutter stable plus the pub cache, on any runner. x64 runners use
-  subosito/flutter-action (release archives); ARM64 runners have no release
-  archive, so the stable branch is cloned and the tool fetches its own
-  host-architecture Dart SDK.
+  Latest Flutter stable plus the pub cache, on any runner. x64 Linux and macOS
+  runners use subosito/flutter-action (release archives). ARM64 runners have no
+  release archive, and the windows-2022 image has had no unzip, which that
+  action needs, since 20261213; there the stable branch is cloned and the tool
+  fetches its own host-architecture Dart SDK.
 
 runs:
   using: composite
   steps:
-    - if: runner.arch != 'ARM64'
+    - if: runner.arch != 'ARM64' && runner.os != 'Windows'
       uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
       with:
         channel: stable
@@ -23,29 +24,28 @@ runs:
         git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$dir"
         echo "$dir/bin" >> "$GITHUB_PATH"
 
-    # Windows ARM64 has no Flutter archive anywhere, so every job used to
-    # clone the SDK, bootstrap its Dart SDK and tool, and fetch the engine
-    # files again. The whole SDK directory is cached after use, keyed by the
-    # stable commit, so a new Flutter release refreshes it.
-    - if: runner.arch == 'ARM64' && runner.os == 'Windows'
+    # A clone means bootstrapping the Dart SDK and the tool and fetching the
+    # engine files, slow on Windows. The whole SDK directory is cached after
+    # use, keyed by the stable commit, so a new Flutter release refreshes it.
+    - if: runner.os == 'Windows'
       id: flutter-stable
-      name: Find Flutter stable (Windows ARM64)
+      name: Find Flutter stable (Windows)
       shell: pwsh
       run: |
         $sha = ((git ls-remote https://github.com/flutter/flutter.git refs/heads/stable) -split '\s+')[0]
         if ($LASTEXITCODE -ne 0 -or -not $sha) { exit 1 }
         Add-Content -Path $env:GITHUB_OUTPUT -Value "sha=$sha"
 
-    - if: runner.arch == 'ARM64' && runner.os == 'Windows'
+    - if: runner.os == 'Windows'
       id: flutter-sdk-cache
-      name: Cache Flutter SDK (Windows ARM64)
+      name: Cache Flutter SDK (Windows)
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ${{ runner.temp }}/flutter
-        key: flutter-sdk-Windows-ARM64-${{ steps.flutter-stable.outputs.sha }}
+        key: flutter-sdk-Windows-${{ runner.arch }}-${{ steps.flutter-stable.outputs.sha }}
 
-    - if: runner.arch == 'ARM64' && runner.os == 'Windows'
-      name: Clone Flutter stable (Windows ARM64)
+    - if: runner.os == 'Windows'
+      name: Clone Flutter stable (Windows)
       shell: pwsh
       env:
         CACHE_HIT: ${{ steps.flutter-sdk-cache.outputs.cache-hit }}
@@ -62,9 +62,9 @@ runs:
         }
         Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dir 'bin')
 
-    # On x64, subosito/flutter-action (cache: true) already restores the pub
-    # cache; restoring it again here cost ~25 s on Windows.
-    - if: runner.arch == 'ARM64'
+    # Where subosito/flutter-action runs (cache: true), it already restores
+    # the pub cache.
+    - if: runner.arch == 'ARM64' || runner.os == 'Windows'
       name: Cache pub packages
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
