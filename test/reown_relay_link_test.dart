@@ -18,6 +18,10 @@ class _Relay {
   final _sockets = <WebSocket>[];
   final subscribed = <String>[];
 
+  /// The sockets open now never answer again; new ones do.
+  void silence() => _silent.addAll(_sockets);
+  final _silent = <WebSocket>{};
+
   Future<void> start() async {
     final server = _server = await HttpServer.bind(
       InternetAddress.loopbackIPv4,
@@ -27,6 +31,7 @@ class _Relay {
     server.transform(WebSocketTransformer()).listen((socket) {
       _sockets.add(socket);
       socket.listen((message) {
+        if (_silent.contains(socket)) return;
         final call = jsonDecode(message as String) as Map<String, dynamic>;
         final params = call['params'];
         if (params is Map) {
@@ -150,4 +155,26 @@ void main() {
     expect(service.relayState, WalletConnectRelayState.ready);
     expect(relay.subscribed, contains(topic));
   }, timeout: const Timeout(Duration(minutes: 1)));
+
+  // What a phone is left with when it moves from mobile data to Wi-Fi.
+  test('pairs over a new link when the open one no longer answers', () async {
+    final relay = _Relay(0);
+    await relay.start();
+    final service = ReownWalletConnectService(
+      projectId: 'test',
+      relayUrl: 'ws://127.0.0.1:${relay.port}',
+    );
+    addTearDown(service.dispose);
+    addTearDown(() => relay.drop(1000));
+    await service.init();
+    expect(service.relayState, WalletConnectRelayState.ready);
+
+    relay.silence();
+    final topic = 'c' * 64;
+    await service.pair(uri: 'wc:$topic$_uriTail');
+    expect(service.relayState, WalletConnectRelayState.ready);
+    while (!relay.subscribed.contains(topic)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }, timeout: const Timeout(Duration(seconds: 40)));
 }

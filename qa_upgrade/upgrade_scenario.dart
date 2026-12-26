@@ -211,7 +211,7 @@ class UpgradeScenario {
       final uri = (await peer('pair'))['uri'] as String;
       await fill(find.widgetWithText(TextField, 'wc: URI'), uri);
       await tap('Подключить');
-      await wait(find.text('QA170'));
+      await proposal();
       await tap('Одобрить');
       final message = (await peer('request'))['message'] as String;
       await wait(find.textContaining(message));
@@ -255,6 +255,30 @@ class UpgradeScenario {
       require(DateTime.now().isBefore(deadline));
       if (retry.evaluate().isNotEmpty) await tapOn(retry);
       await pump(3000);
+    }
+  }
+
+  /// Waits for the dApp's proposal and names what the screen shows until then.
+  Future<void> proposal() async {
+    final deadline = DateTime.now().add(const Duration(minutes: 2));
+    final error = find.byWidgetPredicate(
+      (widget) => '${widget.runtimeType}' == '_ErrorBanner',
+    );
+    var seen = '';
+    while (find.text('QA170').evaluate().isEmpty) {
+      require(DateTime.now().isBefore(deadline));
+      final now = [
+        for (final (id, finder) in [
+          ('LINK_UP', find.text('WalletConnect доступен')),
+          ('LINK_DOWN', find.text('WalletConnect без связи')),
+          ('BUSY', find.byType(LinearProgressIndicator)),
+          ('ERROR', error),
+        ])
+          if (finder.evaluate().isNotEmpty) id,
+      ].join('_');
+      if (now != seen) mark('CHECK', 'WAITING_$now');
+      seen = now;
+      await pump(500);
     }
   }
 

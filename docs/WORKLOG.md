@@ -47,6 +47,8 @@ was planned, what shipped, and what's next.
   Проверено по журналу [прогона 440](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/51891058943):
   Flutter 3.50.4 установлен, `WalletDemo.exe` собран, кэш SDK сохранён. Запуск приложения на Windows CI проверяет
   только перед выпуском, здесь его не было.
+- Сделано, QA-02, дополнение. Подключение по ссылке переживает немое соединение с relay (`docs/JOURNAL.md`). Проверено
+  в `test/reown_relay_link_test.dart` и отдельно с настоящим relay с рабочей машины агента.
 - Проверено, QA-03 и QA-04: `test/ton_waiting_requests_test.dart` на фразе `phoneTestPhrase`, из которой получаются
   оба ключа. Живой dApp не подключался.
 

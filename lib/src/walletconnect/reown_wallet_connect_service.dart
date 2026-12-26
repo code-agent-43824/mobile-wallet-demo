@@ -185,7 +185,25 @@ class ReownWalletConnectService
         AppErrorCode.wcInvalidUri,
       );
     }
-    await (await _connectedKit()).pair(uri: parsed);
+    await _pair(parsed);
+  }
+
+  /// How long the relay may take to answer a pairing; it usually needs well
+  /// under a second.
+  static const Duration _relayAnswerTimeout = Duration(seconds: 10);
+
+  /// Pairs over a link that answers. A phone that moved from mobile data to
+  /// Wi-Fi can keep a socket that looks open and carries nothing; Reown waits
+  /// on it without end. It stores the pairing before it asks the relay, and
+  /// follows every stored one again on a new link.
+  Future<void> _pair(Uri uri) async {
+    final kit = await _connectedKit();
+    try {
+      await kit.pair(uri: uri).timeout(_relayAnswerTimeout);
+    } on TimeoutException {
+      await kit.core.relayClient.disconnect();
+      await _connectedKit();
+    }
   }
 
   /// The kit with its relay link up. Reown accepts a pairing without one and
@@ -221,10 +239,9 @@ class ReownWalletConnectService
         AppErrorCode.wcInvalidUri,
       );
     }
-    final kit = await _connectedKit();
     side.pairings.add(identity.first);
     try {
-      await kit.pair(uri: parsed);
+      await _pair(parsed);
     } catch (_) {
       side.pairings.remove(identity.first);
       rethrow;

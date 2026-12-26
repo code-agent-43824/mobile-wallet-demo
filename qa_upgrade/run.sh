@@ -18,6 +18,11 @@ offline() {
   adb shell -n svc data disable
 }
 
+# The interface the emulator would send through, as in "dev wlan0".
+route() {
+  adb shell -n ip route get 1.1.1.1 2>/dev/null | grep -oE 'dev [a-z0-9_]+' || echo none
+}
+
 shown=0
 new_markers() {
   local lines
@@ -28,12 +33,15 @@ new_markers() {
 # start_until <last marker> <seconds>: starts the app, switches the network
 # when the scenario asks for it, and stops at the marker, a failure or a crash.
 start_until() {
-  local goal="$1" begun=$SECONDS deadline=$((SECONDS + $2)) marker found seen=''
+  local goal="$1" begun=$SECONDS deadline=$((SECONDS + $2)) marker found seen='' via='' now
   adb logcat -c
   shown=0
   # Not -W: it reports a timeout when a debug build is slow to draw.
   adb shell am start "$pkg/.MainActivity" >/dev/null
   while ((SECONDS < deadline)); do
+    now="$(route)"
+    [[ $now == "$via" ]] || echo "network: $now"
+    via="$now"
     found="$(new_markers)"
     while read -r marker; do
       [[ -n $marker ]] || continue
