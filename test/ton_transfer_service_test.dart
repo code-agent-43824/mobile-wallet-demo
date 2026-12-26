@@ -529,6 +529,21 @@ void main() {
         prepare(amount: '1.2500001'),
         failsWith(AppErrorCode.txAmountTooManyDecimals),
       );
+      for (final zero in ['0', '0,0', '0.000000']) {
+        await expectLater(
+          prepare(amount: zero),
+          failsWith(AppErrorCode.txAmountNotPositive),
+          reason: zero,
+        );
+      }
+      await expectLater(
+        prepare(amount: '0', decimals: 0),
+        failsWith(AppErrorCode.txAmountNotPositive),
+      );
+      await expectLater(
+        prepare(amount: '-1'),
+        failsWith(AppErrorCode.txAmountFormat),
+      );
       expect((await prepare(amount: '3', decimals: 0)).amount, BigInt.from(3));
       fixture.jettonOwner = _recipient;
       await expectLater(

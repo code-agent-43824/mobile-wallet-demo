@@ -368,7 +368,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         for (final account in found)
           Text(
             'BIP-${account.account.purpose.number} · '
-            '${_formatBtc(account.confirmed + account.pending)} BTC',
+            '${_formatBtc(account.confirmed + account.pending)} ${chain.symbol}',
           ),
       ];
     }
@@ -453,7 +453,10 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         SelectableText(address),
         if (discovery?.ethereum case final snapshot?) ...[
           if (snapshot.loadedFromCache) const _OfflineCacheBanner(),
-          Text('${snapshot.nativeBalanceFormatted} ETH'),
+          Text(
+            '${snapshot.nativeBalanceFormatted} '
+            '${evmNetworkConfigs[snapshot.network]!.nativeSymbol}',
+          ),
           for (final token in snapshot.tokenBalances)
             if (token.rawBalance > BigInt.zero)
               Text('${token.balanceFormatted} ${token.symbol}'),

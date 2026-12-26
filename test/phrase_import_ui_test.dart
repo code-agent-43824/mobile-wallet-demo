@@ -338,7 +338,7 @@ void main() {
       await _search(tester);
 
       expect(find.text(keys.ethereumAddress!), findsOneWidget);
-      expect(find.text('BIP-84 · 0.0012 BTC'), findsOneWidget);
+      expect(find.text('BIP-84 · 0.0012 tBTC'), findsOneWidget);
       // Traces under the native scheme settle the TON key without asking.
       expect(find.text('v4R2 · 2.5 GRAM'), findsOneWidget);
       expect(

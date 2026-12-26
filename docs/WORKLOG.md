@@ -19,6 +19,9 @@ was planned, what shipped, and what's next.
   прежним. PIN карты правило не затрагивает.
 - Проверено, PIN: `test/phone_pin_test.dart` и `test/phone_pin_ui_test.dart`. Записи хранилища для PIN с буквой и
   из 13 цифр сделаны кодом тега `v1.70.0`. Сценарий на устройстве или эмуляторе ещё не запускался.
+- Сделано, AND-02 и QA-05. Ноль в `TonTransferService` получил существующий код `txAmountNotPositive`; тесты вводят
+  ноль на листе отправки GRAM и Jetton. Обозначения на «Что нашлось» берутся из `nativeSymbol` и
+  `BitcoinChain.symbol`.
 
 ## 2026-12-12 — Проверка Android на тестовых сетях
 

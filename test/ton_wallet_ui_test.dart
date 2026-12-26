@@ -512,6 +512,10 @@ void main() {
       await tester.tap(find.text(l10n.actionSend));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), '0:${'11' * 32}');
+      await tester.enterText(find.byType(TextField).at(1), '0');
+      await tester.tap(find.text(l10n.transferPreviewAction));
+      await tester.pumpAndSettle();
+      expect(find.text('Сумма должна быть больше нуля.'), findsOneWidget);
       await tester.enterText(find.byType(TextField).at(1), '1,25');
       await tester.tap(find.text(l10n.transferPreviewAction));
       await tester.pumpAndSettle();
@@ -541,6 +545,10 @@ void main() {
       await tester.tap(find.textContaining('JET · Jetton').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), '0:${'11' * 32}');
+      await tester.enterText(find.byType(TextField).at(1), '0,0');
+      await tester.tap(find.text(l10n.transferPreviewAction));
+      await tester.pumpAndSettle();
+      expect(find.text('Сумма должна быть больше нуля.'), findsOneWidget);
       await tester.enterText(find.byType(TextField).at(1), '1,250001');
       await tester.tap(find.text(l10n.transferPreviewAction));
       await tester.pumpAndSettle();

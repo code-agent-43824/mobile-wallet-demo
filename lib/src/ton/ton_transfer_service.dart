@@ -591,7 +591,10 @@ class TonTransferService {
         (decimals == 0
             ? BigInt.zero
             : BigInt.parse(fraction.padRight(decimals, '0')));
-    if (amount <= BigInt.zero || amount.bitLength > 120) {
+    if (amount <= BigInt.zero) {
+      throw const TransactionFailure.coded(AppErrorCode.txAmountNotPositive);
+    }
+    if (amount.bitLength > 120) {
       throw const TransactionFailure.coded(AppErrorCode.txAmountFormat);
     }
     return amount;
