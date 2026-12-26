@@ -1,0 +1,95 @@
+name: Update from v1.70.0 (Android)
+
+# The acceptance of AND-01, QA-01 and QA-02 on an emulator: a v1.70.0 wallet
+# under each PIN from the report, the fixed app installed over it with its data
+# kept, the PIN change, a cold start on Sepolia without a network, and the
+# WalletConnect relay lost and back. Both apps are built on one runner, so they
+# share its debug key; see qa_upgrade/README.md for what this does not show.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['qa_upgrade/**', '.github/workflows/upgrade-from-170.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-from-170
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: PIN ${{ matrix.pin }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The report's two cases; test values, not anyone's PIN.
+        pin: ['12a4', '1234567890123']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: 6c32869d496aa55aad775599ae394aab4fbe9dcf # v1.70.0
+          path: build/v170
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: ./.github/actions/setup-flutter
+
+      - name: Build both apps with this runner's key
+        env:
+          PIN: ${{ matrix.pin }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apks" build/v170/qa_upgrade
+          cp qa_upgrade/upgrade_scenario.dart build/v170/qa_upgrade/
+          build() {
+            flutter build apk --debug --target-platform android-x64 \
+              -t qa_upgrade/upgrade_scenario.dart \
+              --dart-define-from-file=dart_defines.json \
+              --dart-define=QA_PHASE="$1" --dart-define=QA_PIN="$PIN"
+            cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/$1.apk"
+          }
+          (cd build/v170 && flutter pub get && build before)
+          build after
+          signer="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          for apk in before after; do
+            "$signer" verify --print-certs "$RUNNER_TEMP/apks/$apk.apk" | grep 'certificate SHA-256' \
+              | tee "$RUNNER_TEMP/$apk.cert"
+          done
+          cmp "$RUNNER_TEMP/before.cert" "$RUNNER_TEMP/after.cert"
+
+      - name: Published APK and the dApp peer
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/apks/published.apk" \
+            https://github.com/code-agent-43824/mobile-wallet-demo/releases/download/v1.70.0/mobile-wallet-demo-1.70.0-android.apk
+          echo "e89a99196e80c05bd84c0aeeafc5fa1e366cf0dbc4a339b1035788683f2b768a  $RUNNER_TEMP/apks/published.apk" | sha256sum -c -
+          npm install --prefix qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Update on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          APKS: ${{ runner.temp }}/apks
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash qa_upgrade/run.sh
