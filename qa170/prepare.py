@@ -2,7 +2,7 @@
 import json, os, re, secrets, subprocess
 from pathlib import Path
 assert os.environ.get('GITHUB_ACTIONS') == 'true'
-assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == '6c32869d496aa55aad775599ae394aab4fbe9dcf'
+assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == '8e224c90301e95a4d8242ce61689678ad039b017'
 root = Path(__file__).resolve().parent
 src = Path('testwallets-sepolia.md').read_text()
 i = int(os.environ['WALLET']) - 1
@@ -18,18 +18,13 @@ selected = {k:v[i] for k,v in data.items()}
 selected.update(peerTon=data['ton'][1-i],peerBtc=data['btc'][1-i],peerEth=data['eth'][1-i],
                 net=os.environ['NET'],pin=str(secrets.randbelow(900000)+100000))
 assert selected['net'] in ('eth','ton','btc','pin','flows')
-if selected['net']=='pin':
-    selected['pin']=selected['pin']+'A' if i==0 else str(secrets.randbelow(9000000000000)+1000000000000)
-# In this tag the first EVM choice is hard-coded. Change only the test build.
-for file,a,b in [
-    ('chain_data_controller.dart','initialNetwork = EvmNetwork.ethereumMainnet','initialNetwork = EvmNetwork.ethereumSepolia'),
-    ('ton/ton_network_preference.dart','defaultNetwork = TonNetwork.mainnet','defaultNetwork = TonNetwork.testnet')]:
-    p=Path('lib/src')/file
-    s=p.read_text()
-    assert s.count(a)==1
-    p.write_text(s.replace(a,b))
+if selected['net'] == 'pin':
+    # Exercise both inclusive boundaries and preserve a leading zero.
+    selected['pin'] = '0' + ''.join(secrets.choice('0123456789') for _ in range(3 if i == 0 else 11))
 # Reuse the tag's PSBT coordinator. A fictional outpoint cannot spend real coins.
 fixture=Path('test/bitcoin_wallet_ui_test.dart').read_text().split('String _coordinatorPsbt(')[1].split('void main()')[0]
 fixture='String _coordinatorPsbt('+fixture.replace('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',selected['peerBtc'])
-target=Path('integration_test/testnet170_test.dart')
+assert selected['peerBtc'] in fixture
+target=Path('integration_test/testnet171_test.dart')
+os.umask(0o077)
 target.write_text((root/'case.dart.in').read_text()+'\n'+fixture+'\nconst q = <String,String>'+json.dumps(selected)+';\n')

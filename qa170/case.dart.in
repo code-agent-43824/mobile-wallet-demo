@@ -3,12 +3,18 @@ import 'dart:typed_data';
 import 'package:bitcoin_base/bitcoin_base.dart' as btc;
 import 'package:blockchain_utils/blockchain_utils.dart' show Bip32KeyIndex, BytesUtils, StringUtils, StringEncoding;
 import 'package:convert/convert.dart' show hex;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
+import 'package:mobile_wallet_demo/src/blockchain/evm_network_preference.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
 import 'package:mobile_wallet_demo/src/airgap/eip4527.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
@@ -20,16 +26,16 @@ import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 
 void main(){
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('Wallet 170 testnets', (t) async {
+  testWidgets('Wallet 171 testnets', (t) async {
     final net=q['net']!, pin=q['pin']!;
     final scanner=FakeQrScanner();
-    debugPrint("QA170_BEGIN_DERIVE");
+    debugPrint("QA171_BEGIN_DERIVE");
     final keys=PhraseKeys.deriveSync(q['words']!);
     final seg=keys.bitcoinAccount(BitcoinPurpose.bip84,BitcoinChain.testnet4)!;
     final legacy=keys.bitcoinAccount(BitcoinPurpose.bip44,BitcoinChain.testnet4)!;
     final ton=keys.tonWallets.firstWhere((w)=>w.scheme==TonKeyScheme.slip10 && w.version==TonWalletVersion.v5r1).account(TonNetwork.testnet);
     var stage='DERIVE';
-    void mark(String status,String id)=>debugPrint('QA170_${status}_$id');
+    void mark(String status,String id)=>debugPrint('QA171_${status}_$id');
     void begin(String id){stage=id;mark('BEGIN',id);}
     void ok()=>mark('PASS',stage);
     void require(bool yes){if(!yes)throw StateError(stage);}
@@ -82,84 +88,110 @@ void main(){
       require(keys.ethereumAddress!.toLowerCase()==q['eth']!.toLowerCase());
       require(ton.address==q['ton'] && seg.address(index:0)==q['btc'] && legacy.address(index:0)==q['legacy']);
       ok();
-      begin('IMPORT');
+      final store = FlutterSecureKeyValueStore();
+      const restartKey = 'qa171.restart';
+      final restart = net == 'pin' && await store.read(restartKey) == 'yes';
+      begin(restart ? 'COLD_START' : 'IMPORT');
       await t.pumpWidget(MobileWalletDemoApp(locale:const Locale('ru'),qrScanner:scanner));
+      if(restart){
+        await wait(txt('Кошелёк заблокирован'));
+        require(txt('Получить').evaluate().isEmpty);
+        require(await EvmNetworkPreference(store).read() == EvmNetwork.ethereumSepolia);
+        require(await TonNetworkPreference(store).read() == TonNetwork.testnet);
+        require(await BitcoinChainPreference(store).read() == BitcoinChain.testnet4);
+        for(final digit in pin.split('')){
+          await tapF(find.byKey(ValueKey<String>('pin-key-$digit')));
+        }
+        await tap('Разблокировать');
+        await wait(txt('Тестовая сеть Sepolia'),420);
+        await tap('Получить');
+        await wait(txt(keys.ethereumAddress!));
+        ok();
+        mark('PASS','DONE');
+        return;
+      }
       await tap('Импортировать seed-фразу');
       begin('ENTER_PHRASE');
       await fill(find.byType(TextField).first,q['words']!);
+      begin('NETWORK_SELECTION');
+      await wait(txt('TON Mainnet'));
+      await wait(txt('Bitcoin testnet4'));
+      await tap('Ethereum Mainnet');
+      await tap('Тестовая сеть Sepolia');
+      await tap('TON Mainnet');
+      await tap('TON Testnet');
+      // Save a non-default Bitcoin choice and explicitly choose testnet4 again.
+      await tap('Bitcoin testnet4');
+      await tap('Bitcoin Mainnet');
+      await tap('Bitcoin Mainnet');
+      await tap('Bitcoin testnet4');
+      require(await EvmNetworkPreference(store).read() == EvmNetwork.ethereumSepolia);
+      require(await TonNetworkPreference(store).read() == TonNetwork.testnet);
+      require(await store.read(BitcoinChainPreference.storageKey) == BitcoinChain.testnet4.name);
+      ok();
       begin('START_SEARCH');
       await tap('Найти средства');
       begin('DISCOVER');
-      if(net=='pin'){
-        await tap('Пропустить поиск');
-      }
-      await wait(txt('Что нашлось'),360);
+      await wait(txt('Что нашлось'),420);
+      ok();
       begin('DISCOVERY_LABELS');
       for(final label in ['Тестовая сеть Sepolia','TON Testnet','Bitcoin testnet4',keys.ethereumAddress!,ton.address]){
         await wait(txt(label),5);
       }
       if(net!='pin'&&find.textContaining('Проверить не удалось').evaluate().isNotEmpty)mark('CHECK','DISCOVERY_PARTIAL');
+      require(find.textContaining(RegExp(r'^[0-9.,]+ ETH$|^BIP-(44|84) · .* BTC$')).evaluate().isEmpty);
       ok();
       if (net!='pin') {
         for(final e in {
-          'BTC_BIP44':r'^BIP-44 · .* BTC$',
-          'BTC_BIP84':r'^BIP-84 · .* BTC$',
+          'BTC_BIP44':r'^BIP-44 · .* tBTC$',
+          'BTC_BIP84':r'^BIP-84 · .* tBTC$',
           'TON_BALANCE':r' · [0-9.,]+ GRAM',
-          'ETH_BALANCE':r'^[0-9.,]+ ETH$',
+          'ETH_BALANCE':r'^[0-9.,]+ SepoliaETH$',
         }.entries){
-          if(find.textContaining(RegExp(e.value)).evaluate().isNotEmpty)mark('PASS','FOUND_'+e.key);
+          if(find.textContaining(RegExp(e.value)).evaluate().isNotEmpty)mark('PASS','FOUND_${e.key}');
         }
       }
       begin('SAVE_PHONE');
       await tap('Сохранить на этом телефоне');
       begin('SET_PIN');
-      if(net=='pin'||net=='flows'){
-        final inputs=find.byType(EditableText);
-        for(int i=0;i<2;i++){await fill(inputs.at(i),pin.substring(0,3));}
-        await tap('Импортировать кошелёк');
-        await wait(txt('PIN должен быть не короче 4 символов.'),5);
-        mark('PASS','REJECT_SHORT_PIN');
-        await fill(inputs.first,pin);
+      // Submit actual text edits to the PIN form without mixing system IME and
+      // test keyboard events when exercising rejected values in the same field.
+      Future<void> putPin(int index, String value) async {
+        final field = find.byType(EditableText).at(index);
+        await t.ensureVisible(field);
+        t.state<EditableTextState>(field).updateEditingValue(
+          TextEditingValue(text:value, selection:TextSelection.collapsed(offset:value.length)),
+        );
+        await pump();
+        require(t.widget<EditableText>(field).controller.text == value);
+      }
+      if(net=='pin'){
+        for(final invalid in {'SHORT':pin.substring(0,3),'LETTER':'${pin.substring(0,3)}A','LONG':'0'*13}.entries){
+          begin('REJECT_${invalid.key}_PIN');
+          for(int i=0;i<2;i++){await putPin(i,invalid.value);}
+          await tap('Импортировать кошелёк');
+          await wait(txt('PIN — от 4 до 12 цифр, без букв, пробелов и других знаков.'),5);
+          ok();
+        }
+        begin('REJECT_MISMATCH');
+        await putPin(0,pin);
         await tap('Импортировать кошелёк');
         await wait(txt('PIN и подтверждение не совпадают.'),5);
-        mark('PASS','REJECT_MISMATCH');
+        ok();
       }
-      for(int i=0;i<2;i++){await fill(find.byType(EditableText).at(i),pin);}
+      for(int i=0;i<2;i++){await putPin(i,pin);}
       await tap('Импортировать кошелёк');
       begin('WAIT_FOR_SAVE');
       await tap('Пока без биометрии',480);
       await wait(txt('Тестовая сеть Sepolia'));
       ok();
       if(net=='pin'){
-        begin('PIN_LOCK');
+        begin('ENABLE_LOCK');
         await tap('Настройки');
-        await tap('Заблокировать снова');
-        await wait(txt('Кошелёк заблокирован'));
+        await tap('Запрашивать PIN при открытии');
+        await store.write(restartKey,'yes');
         ok();
-        if(pin.length>12){
-          begin('PIN_13_SAVED');
-          for(final n in pin.split('')){
-            await tapF(find.byKey(ValueKey<String>('pin-key-$n')));
-          }
-          final dots=t.widget<Row>(find.byKey(const ValueKey<String>('pin-dots')));
-          if(dots.children.length==12){
-            mark('CHECK','PIN_13_TRUNCATED_TO_12');
-          }else{
-            mark('CHECK','PIN_13_OTHER_LENGTH');
-          }
-          await tap('Разблокировать');
-          await wait(txt('Неверный PIN.'),420);
-          mark('CHECK','PIN_13_CANNOT_UNLOCK');
-        }else{
-          begin('PIN_LETTERS_SAVED');
-          for(final n in '0123456789'.split('')){
-            require(find.byKey(ValueKey<String>('pin-key-$n')).evaluate().isNotEmpty);
-          }
-          require(find.byKey(const ValueKey<String>('pin-key-A')).evaluate().isEmpty);
-          require(find.byType(EditableText).evaluate().isEmpty);
-          mark('CHECK','PIN_LETTERS_NO_INPUT');
-        }
-        mark('PASS','DONE');
+        mark('PASS','PIN_SAVED');
         return;
       }
       if(net=='flows'){
@@ -171,7 +203,7 @@ void main(){
         }
         Future<void> checkReceive(String id) async {
           begin('${id}_RECEIVE_COPY');
-          final control='QA170-'+id;
+          final control='QA171-$id';
           await Clipboard.setData(ClipboardData(text:control));
           await pump(500);
           final probe=await Clipboard.getData(Clipboard.kTextPlain);
@@ -185,7 +217,8 @@ void main(){
           final choices=id=='BTC'?[for(int i=0;i<20;i++)seg.address(index:i)]:
               [id=='ETH'?keys.ethereumAddress!:ton.address];
           final expected=choices.firstWhere((a)=>has(find.descendant(of:sheet,matching:txt(a))),orElse:()=>'');
-          mark(expected.isNotEmpty?'PASS':'CHECK','${id}_RECEIVE_ADDRESS');
+          require(expected.isNotEmpty);
+          mark('PASS','${id}_RECEIVE_ADDRESS');
           await tap('Копировать адрес');
           String? pasted;
           for(int i=0;i<6;i++){
@@ -197,10 +230,9 @@ void main(){
             mark('CHECK','${id}_CLIPBOARD_EMPTY');
           }else if(pasted==control){
             mark('CHECK','${id}_CLIPBOARD_UNCHANGED');
-          }else if(expected.isEmpty){
-            mark('CHECK','${id}_ADDRESS_NOT_RESOLVED');
           }else{
-            mark(pasted==expected?'PASS':'CHECK','${id}_CLIPBOARD');
+            require(pasted==expected);
+            mark('PASS','${id}_CLIPBOARD');
           }
           await pump(3500);
           await tap('Закрыть');
@@ -255,14 +287,16 @@ void main(){
           await tap('Проверить перевод');
           final invalid=txt(id=='BTC'?'Это не адрес Bitcoin в выбранной сети.':'Введите корректный адрес получателя.');
           await until(()=>has(invalid)||has(alert)||has(txt('Проверьте перевод')),60);
-          mark(has(invalid)?'PASS':'CHECK','${id}_INVALID_ADDRESS');
+          require(has(invalid));
+          mark('PASS','${id}_INVALID_ADDRESS');
           if(has(fields)){
             await enterField(fields.at(0),recipient);
             await enterField(fields.at(1),id=='BTC'?'0.000000001':'0');
             await tap('Проверить перевод');
-            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt(id=='TON'?'Сумма указана в неверном формате.':'Сумма должна быть больше нуля.');
+            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt('Сумма должна быть больше нуля.');
             await until(()=>has(error)||has(alert)||has(txt('Проверьте перевод')),15);
-            mark(has(error)?'PASS':'CHECK','${id}_INVALID_AMOUNT');
+            require(has(error));
+            mark('PASS','${id}_INVALID_AMOUNT');
           }
           if(has(fields)&&!has(txt('Проверьте перевод'))){
             await enterField(fields.at(1),amount);
@@ -396,6 +430,7 @@ void main(){
           derivationPath:CryptoKeypath.parse("M/44'/60'/0'/0/0"),origin:'metamask'));
         await tap('Загрузить QR из файлов');
         begin('ETH_AIRGAP_REVIEW');
+        await wait(txt('0.00059673589248 SepoliaETH'));
         await tap('Подписать транзакцию');
         begin('ETH_AIRGAP_SIGN');
         await confirm();
@@ -459,6 +494,7 @@ void main(){
       begin('WC_PAIR');
       final pair=await peer('pair');
       await fill(find.byType(TextField).last,pair['uri'] as String);
+      require(t.widget<TextField>(find.byType(TextField).last).controller!.text == pair['uri']);
       begin('WC_PROPOSAL');
       if(net=='eth'){
         await tap('Подключить');
@@ -526,7 +562,7 @@ void main(){
     }catch(error,stack){
       final kind=error.runtimeType.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9_]'),'');
       mark('CHECK','EXCEPTION_$kind');
-      final frame=RegExp(r'testnet170_test\.dart:([0-9]+):').allMatches(stack.toString());
+      final frame=RegExp(r'testnet171_test\.dart:([0-9]+):').allMatches(stack.toString());
       for(final entry in frame.take(4)){mark('CHECK','LINE_${entry.group(1)}');}
       mark('FAIL',stage);
       throw StateError(stage);
