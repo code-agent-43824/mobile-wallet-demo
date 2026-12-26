@@ -1,2 +1,2 @@
-const String appVersion = '1.70.0+84';
-const String appVersionLabel = 'v1.70.0+84';
+const String appVersion = '1.71.0+85';
+const String appVersionLabel = 'v1.71.0+85';
