@@ -6,6 +6,14 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## Предпросмотр транзакций на экране «Связи» и выпуск v1.71.0
+
+- План. Владелец поручил исправить обозначение валюты и выпустить приложение с текущей подписью.
+  Сверка двух карточек в `wallet_flow_screen_connections.dart` уточнила причину. В WalletConnect
+  обозначение уже задаёт сеть запроса. В AirGap обе строки всегда показывают ETH. Использовать
+  сеть из проверенной транзакции, проверить обе карточки на Mainnet и Sepolia и выпустить сборки
+  через штатный процесс. В примечаниях к выпуску предупредить о несовместимости подписей APK.
+
 ## 2026-12-26 — Исправления по отчёту о проверке v1.70.0
 
 - План. Владелец передал пять задач из отчёта (`docs/PLAN.md`, 2026-12-26). Порядок: PIN, затем сети и relay, выбор
