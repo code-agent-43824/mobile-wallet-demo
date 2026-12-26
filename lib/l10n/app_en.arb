@@ -183,7 +183,41 @@
   "passphraseMismatch": "The passphrase and its confirmation do not match.",
   "pinLabel": "PIN",
   "pinConfirmLabel": "Confirm the PIN",
-  "pinTooShort": "The PIN must be at least 4 characters long.",
+  "pinRuleHint": "{min} to {max} digits",
+  "@pinRuleHint": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "pinEarlierLink": "PIN with letters or over {max} digits",
+  "@pinEarlierLink": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "pinEarlierTitle": "Earlier PIN",
+  "pinEarlierBody": "The app used to accept PINs with letters or more than {max} digits. Enter yours, then set a new one.",
+  "@pinEarlierBody": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "pinEarlierLabel": "Earlier PIN",
+  "pinChangeTitle": "New PIN",
+  "pinChangeBody": "The earlier PIN is right. Set a new one that the number keypad can type. The wallet and its addresses stay the same.",
+  "pinChangeAction": "Change the PIN",
+  "pinKeepEarlier": "Go on with the earlier PIN",
+  "pinChangedTitle": "The PIN is changed",
+  "pinChangedBody": "The wallet now opens with the new PIN.",
   "pinMismatch": "The PIN and its confirmation do not match.",
   "importWalletAction": "Import the wallet",
   "biometricsTitle": "Biometrics after the PIN",
@@ -598,6 +632,25 @@
   "errWalletNotInitialized": "The wallet has not been set up yet.",
   "errWalletTonOnly": "This wallet's phrase is for TON only: it has no Ethereum or Bitcoin.",
   "errInvalidPin": "Wrong PIN.",
+  "errPinFormat": "The PIN is {min} to {max} digits, with no letters, spaces or other characters.",
+  "@errPinFormat": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "errPinNotSaved": "The new PIN was not saved; the earlier one still works ({detail}).",
+  "@errPinNotSaved": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
   "errInvalidMnemonic": "The seed phrase did not pass validation. Check the words and their order.",
   "errBiometricUnavailable": "Biometrics are unavailable on this device.",
   "errBiometricNotEnabled": "Biometric unlock is not turned on for this wallet.",

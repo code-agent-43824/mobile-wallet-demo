@@ -517,6 +517,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(l10n.wcAmountLine('1.25', 'GRAM')), findsOneWidget);
       expect(broadcasts, 0);
+      // The phone PIN rule holds here too, with the way in for an earlier PIN.
+      await tester.enterText(find.byType(TextField), '12a4');
+      await tester.tap(find.text(l10n.transferSignAndSend));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.errPinFormat(4, 12)), findsOneWidget);
+      expect(find.text(l10n.pinEarlierLink(12)), findsOneWidget);
       await tester.enterText(find.byType(TextField), '123456');
       await tester.tap(find.text(l10n.transferSignAndSend));
       await _pumpUntil(tester, () async => broadcasts == 1);

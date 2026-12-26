@@ -238,6 +238,7 @@ class _TransferPreparationSectionState
             _SendStep.review => _buildReview(context),
             _SendStep.pin => _PinEntryPanel(
               reason: l10n.transferNeedsKey,
+              phoneVault: widget.controller.activePhoneVault,
               biometricsOffered: widget.canUnlockWithBiometrics,
               onPin: (pin) => _submit(pin, false),
               onBiometrics: () => _submit(null, true),

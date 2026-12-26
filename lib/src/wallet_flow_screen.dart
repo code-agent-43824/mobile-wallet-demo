@@ -18,6 +18,7 @@ import 'airgap/eip4527_message_preview.dart';
 import 'airgap/eip4527_transaction_preview.dart';
 import 'auth/biometric_auth.dart';
 import 'auth/external_digest_signer.dart';
+import 'auth/phone_pin.dart';
 import 'auth/wallet_operation_auth.dart';
 import 'blockchain/blockchain_provider.dart';
 import 'blockchain/network_config.dart';
@@ -96,6 +97,7 @@ part 'wallet_flow_screen_unlocked.dart';
 part 'wallet_flow_screen_tabs.dart';
 part 'wallet_flow_screen_connections.dart';
 part 'wallet_flow_screen_confirm.dart';
+part 'wallet_flow_screen_phone_pin.dart';
 part 'wallet_flow_screen_ton.dart';
 part 'wallet_flow_screen_bitcoin.dart';
 part 'wallet_flow_screen_bitcoin_airgap.dart';
@@ -545,6 +547,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           currentBackendId: _controller.effectiveBackendId,
           biometricsEnabled: _controller.biometricsEnabled,
           biometricsAvailable: _controller.biometricsAvailable,
+          phoneVault: _controller.activePhoneVault,
           isHardwareCustody: _controller.activeBackend is WalletCustodyBackend,
           lockOnOpenEnabled: _controller.lockOnOpenEnabled,
           onBiometricsChanged: _controller.setBiometricsFromSettings,
@@ -581,6 +584,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       context,
       controller: _controller,
       reason: l10n.settingsFundSearchTonReason,
+      phoneVault: _controller.activePhoneVault,
       biometricsOffered: _controller.canUnlockWithBiometrics,
       run: _controller._recoverTonSearchKeys,
       successBody: () => l10n.settingsFundSearchTonReady,
@@ -768,6 +772,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           onUnlockWithBiometrics: controller.canUnlockWithBiometrics
               ? controller.unlockWithBiometrics
               : null,
+          phoneVault: controller.activePhoneVault,
         );
       case WalletFlowStage.unlocked:
         // Reached only through the tab shell, which renders _WalletTab; this

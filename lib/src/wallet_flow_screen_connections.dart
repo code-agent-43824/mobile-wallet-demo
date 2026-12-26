@@ -191,6 +191,7 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
           context,
           controller: widget.controller,
           reason: l10n.wcApproveNeedsKey,
+          phoneVault: widget.controller.activePhoneVault,
           biometricsOffered: _biometricsOffered,
           run: (pin, useBiometrics) => widget.onApproveRequest(
             request: request,
@@ -223,6 +224,7 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
       context,
       controller: widget.controller,
       reason: l10n.wcExportPinReason,
+      phoneVault: widget.controller.activePhoneVault,
       biometricsOffered: _biometricsOffered,
       run: (pin, useBiometrics) => widget.onPrepareAirGapAccountExport(
         pin: pin,
@@ -238,6 +240,7 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
       context,
       controller: widget.controller,
       reason: l10n.wcSignPinReason,
+      phoneVault: widget.controller.activePhoneVault,
       biometricsOffered: _biometricsOffered,
       run: (pin, useBiometrics) =>
           widget.onSignAirGapRequest(pin: pin, useBiometrics: useBiometrics),

@@ -155,6 +155,11 @@ class PhoneSecureVault implements KeyStorageBackend {
   /// of a wallet whose phrase has no Ethereum key.
   Future<void> verifyAccess({String? pin}) => withPhrase(pin: pin, use: (_) {});
 
+  /// Replaces the PIN, keeping the wallet: only the vault's data key is
+  /// sealed anew ([EncryptedMnemonicVault.changePin]).
+  Future<void> changePin({required String current, required String next}) =>
+      _vault.changePin(current: current, next: next);
+
   @override
   Future<WalletMaterial> unlock({required String pin}) async {
     if (isUnlocked) return _cachedMaterial!;

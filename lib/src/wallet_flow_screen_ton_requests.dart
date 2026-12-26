@@ -151,16 +151,17 @@ class _TonAuthorizationSheetState<T> extends State<_TonAuthorizationSheet<T>> {
         ],
         if (!_busy) ...[
           if (widget.needsSignature)
-            _tonPinField(
-              _pin,
-              widget.selection.card == null
-                  ? l10n.pinLabel
-                  : l10n.errorEnterCardPin,
+            _TonPinEntry(
+              controller: _pin,
+              vault: widget.wallet.pinVaultFor(widget.selection),
+              approveLabel: widget.approveLabel,
+              onPin: _approve,
+            )
+          else
+            FilledButton(
+              onPressed: () => _approve(''),
+              child: Text(widget.approveLabel),
             ),
-          FilledButton(
-            onPressed: () => _approve(_pin.text),
-            child: Text(widget.approveLabel),
-          ),
           if (widget.needsSignature &&
               widget.selection.card == null &&
               widget.wallet.biometricsEnabled)

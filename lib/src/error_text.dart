@@ -1,5 +1,6 @@
 import '../l10n/app_localizations.dart';
 import 'auth/biometric_auth.dart';
+import 'auth/phone_pin.dart';
 import 'errors/app_error.dart';
 
 /// Turns any caught failure into text for the user, in the active language.
@@ -30,6 +31,11 @@ String describeAppError(
     AppErrorCode.walletNotInitialized => l10n.errWalletNotInitialized,
     AppErrorCode.walletTonOnly => l10n.errWalletTonOnly,
     AppErrorCode.invalidPin => l10n.errInvalidPin,
+    AppErrorCode.pinFormat => l10n.errPinFormat(
+      PhonePin.minLength,
+      PhonePin.maxLength,
+    ),
+    AppErrorCode.pinNotSaved => l10n.errPinNotSaved(arg('detail')),
     AppErrorCode.invalidMnemonic => l10n.errInvalidMnemonic,
     AppErrorCode.biometricUnavailable => l10n.errBiometricUnavailable,
     AppErrorCode.biometricNotEnabled => l10n.errBiometricNotEnabled,

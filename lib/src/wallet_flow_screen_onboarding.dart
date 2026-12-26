@@ -168,6 +168,7 @@ class _CardActions extends StatelessWidget {
                       context,
                       controller: controller,
                       reason: l10n.cardAdoptPinReason,
+                      phoneVault: null,
                       biometricsOffered: false,
                       run: (pin, _) => adopt(pin: pin ?? ''),
                       successBody: () =>
@@ -186,6 +187,7 @@ class _CardActions extends StatelessWidget {
               context,
               controller: controller,
               reason: l10n.cardCheckPinReason,
+              phoneVault: null,
               biometricsOffered: false,
               run: (pin, _) => diagnostic(pin ?? ''),
               successBody: () => controller.rutokenDiagnosticResult ?? '',
@@ -241,113 +243,6 @@ class _AddCardStage extends StatelessWidget {
           onPressed: controller.closeAddCard,
           icon: const Icon(Icons.arrow_back),
           label: Text(l10n.actionBack),
-        ),
-      ],
-    );
-  }
-}
-
-class _PinSetupStage extends StatefulWidget {
-  const _PinSetupStage({
-    required this.title,
-    required this.description,
-    required this.actionLabel,
-    required this.onSubmit,
-    required this.onBack,
-  });
-
-  final String title;
-  final String description;
-  final String actionLabel;
-  final Future<void> Function({required String pin}) onSubmit;
-  final VoidCallback onBack;
-
-  @override
-  State<_PinSetupStage> createState() => _PinSetupStageState();
-}
-
-class _PinSetupStageState extends State<_PinSetupStage> {
-  final _pinController = TextEditingController();
-  final _confirmPinController = TextEditingController();
-  String? _localError;
-
-  @override
-  void dispose() {
-    _pinController.dispose();
-    _confirmPinController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _handleSubmit() async {
-    final l10n = AppLocalizations.of(context);
-    final pin = _pinController.text.trim();
-    final confirmPin = _confirmPinController.text.trim();
-
-    if (pin.length < 4) {
-      setState(() {
-        _localError = l10n.pinTooShort;
-      });
-      return;
-    }
-
-    if (pin != confirmPin) {
-      setState(() {
-        _localError = l10n.pinMismatch;
-      });
-      return;
-    }
-
-    setState(() {
-      _localError = null;
-    });
-    await widget.onSubmit(pin: pin);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SectionTitle(widget.title),
-        const SizedBox(height: 12),
-        Text(widget.description),
-        const SizedBox(height: 20),
-        TextField(
-          controller: _pinController,
-          obscureText: true,
-          decoration: InputDecoration(
-            labelText: l10n.pinLabel,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _confirmPinController,
-          obscureText: true,
-          decoration: InputDecoration(
-            labelText: l10n.pinConfirmLabel,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        if (_localError case final String message) ...[
-          const SizedBox(height: 12),
-          Text(
-            message,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-        const SizedBox(height: 20),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            FilledButton(
-              onPressed: _handleSubmit,
-              child: Text(widget.actionLabel),
-            ),
-            TextButton(onPressed: widget.onBack, child: Text(l10n.actionBack)),
-          ],
         ),
       ],
     );
@@ -417,6 +312,7 @@ class _LockedStage extends StatelessWidget {
     required this.errorMessage,
     required this.onUnlock,
     required this.onUnlockWithBiometrics,
+    required this.phoneVault,
   });
 
   final StoredWalletSummary? summary;
@@ -426,6 +322,9 @@ class _LockedStage extends StatelessWidget {
   final String? errorMessage;
   final Future<void> Function(String pin) onUnlock;
   final Future<void> Function()? onUnlockWithBiometrics;
+
+  /// The vault the PIN opens; null for a card.
+  final PhoneSecureVault? phoneVault;
 
   /// Lower than this, the prompt and the keypad no longer fit one above the
   /// other, so a window with the width for it puts them side by side.
@@ -549,6 +448,7 @@ class _LockedStage extends StatelessWidget {
                         confirmLabel: isExternalBackend
                             ? l10n.lockedUnlockCard
                             : l10n.lockedUnlockPhone,
+                        phoneVault: phoneVault,
                         biometricsOffered: biometrics != null,
                         onPin: onUnlock,
                         onBiometrics: () => biometrics?.call(),

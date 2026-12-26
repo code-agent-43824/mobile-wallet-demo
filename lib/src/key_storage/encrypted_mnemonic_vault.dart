@@ -8,6 +8,7 @@ import 'package:convert/convert.dart';
 import 'package:cryptography/cryptography.dart';
 
 import '../auth/biometric_auth.dart';
+import '../auth/phone_pin.dart';
 import '../errors/app_error.dart';
 import 'biometric_secret_store.dart';
 import 'key_storage_backend.dart';
@@ -75,7 +76,8 @@ class EncryptedMnemonicVault {
       (await read())?.biometricEnabled ?? false;
 
   /// Stores [mnemonic] and, when not empty, the BIP-39 [passphrase], each
-  /// sealed under the same data key.
+  /// sealed under the same data key. Nothing is written for a [pin] that
+  /// breaks the [PhonePin] rule.
   Future<void> create({
     required String mnemonic,
     String passphrase = '',
@@ -84,6 +86,7 @@ class EncryptedMnemonicVault {
     required String derivationPath,
     String? publicKeyHex,
   }) => _serialize(() async {
+    PhonePin.check(pin);
     if (await hasWallet()) {
       throw const VaultFailure.coded(AppErrorCode.walletAlreadyExists);
     }
@@ -104,22 +107,7 @@ class EncryptedMnemonicVault {
               secretKey: dataKey,
               nonce: _randomBytes(_cipherNonceLength),
             );
-      final salt = _randomBytes(_pinSaltLength);
-      final pinKey = await _deriveEncryptionKey(
-        pin: pin,
-        salt: salt,
-        iterations: _pinIterations,
-      );
-      final SecretBox dekBox;
-      try {
-        dekBox = await _cipher.encrypt(
-          dek,
-          secretKey: pinKey,
-          nonce: _randomBytes(_cipherNonceLength),
-        );
-      } finally {
-        pinKey.destroy();
-      }
+      final wrapped = await _wrapDek(dek: dek, pin: pin);
 
       await _writePayload(
         EncryptedMnemonicRecord(
@@ -129,8 +117,8 @@ class EncryptedMnemonicVault {
           publicKeyHex: publicKeyHex,
           createdAtUtc: DateTime.now().toUtc().toIso8601String(),
           derivationPath: derivationPath,
-          pinSaltHex: hex.encode(salt),
-          pinIterations: _pinIterations,
+          pinSaltHex: wrapped.pinSaltHex,
+          pinIterations: wrapped.pinIterations,
           mnemonicNonceHex: hex.encode(mnemonicBox.nonce),
           mnemonicCipherTextHex: hex.encode(mnemonicBox.cipherText),
           mnemonicMacHex: hex.encode(mnemonicBox.mac.bytes),
@@ -141,9 +129,9 @@ class EncryptedMnemonicVault {
                   hex.encode(passphraseBox.cipherText),
                   hex.encode(passphraseBox.mac.bytes),
                 ],
-          dekNonceHex: hex.encode(dekBox.nonce),
-          dekCipherTextHex: hex.encode(dekBox.cipherText),
-          dekMacHex: hex.encode(dekBox.mac.bytes),
+          dekNonceHex: wrapped.dekNonceHex,
+          dekCipherTextHex: wrapped.dekCipherTextHex,
+          dekMacHex: wrapped.dekMacHex,
           biometricEnabled: false,
         ),
       );
@@ -227,7 +215,7 @@ class EncryptedMnemonicVault {
       try {
         await _biometricSecretStore.store(id: _biometricSecretId, secret: dek);
         await _writePayload(
-          payload.copyWith(
+          payload._copyWith(
             biometricEnabled: true,
             failedUnlockAttempts: 0,
             clearLockout: true,
@@ -238,9 +226,50 @@ class EncryptedMnemonicVault {
       }
     } else {
       await _biometricSecretStore.delete(_biometricSecretId);
-      await _writePayload(payload.copyWith(biometricEnabled: false));
+      await _writePayload(payload._copyWith(biometricEnabled: false));
     }
   });
+
+  /// Seals the data key under [next] instead of [current], which counts
+  /// against the same attempt limit as unlocking. The phrase, the biometric
+  /// secret and the wallet's identity stay as they are.
+  ///
+  /// One write replaces the whole record, so [current] opens the wallet until
+  /// it lands — and still does when it fails.
+  Future<void> changePin({required String current, required String next}) =>
+      _serialize(() async {
+        PhonePin.check(next);
+        final payload = await _requirePayload();
+        _assertNotLockedOut(payload);
+        final List<int> dek;
+        try {
+          dek = await _unwrapDek(payload: payload, pin: current);
+        } on SecretBoxAuthenticationError {
+          await _registerFailedUnlock(payload);
+          throw const InvalidPinFailure();
+        }
+        final EncryptedMnemonicRecord changed;
+        try {
+          changed = payload._copyWith(
+            wrappedKey: await _wrapDek(dek: dek, pin: next),
+            failedUnlockAttempts: 0,
+            clearLockout: true,
+          );
+        } finally {
+          dek.fillRange(0, dek.length, 0);
+        }
+        final before = (await _store.read(storageKey))!;
+        try {
+          await _writePayload(changed);
+        } catch (error) {
+          // A store can report a failure after it has replaced the value.
+          final stored = await _store.read(storageKey);
+          if (stored != before) await _store.write(storageKey, before);
+          throw VaultFailure.coded(AppErrorCode.pinNotSaved, {
+            'detail': '$error',
+          });
+        }
+      });
 
   Future<void> clear() => _serialize(() async {
     await _biometricSecretStore.delete(_biometricSecretId);
@@ -318,13 +347,13 @@ class EncryptedMnemonicVault {
     final attempts = payload.failedUnlockAttempts + 1;
     if (attempts >= _maxUnlockAttempts) {
       await _writePayload(
-        payload.copyWith(
+        payload._copyWith(
           failedUnlockAttempts: 0,
           lockoutUntilUtcIso: _now().add(_unlockLockout).toIso8601String(),
         ),
       );
     } else {
-      await _writePayload(payload.copyWith(failedUnlockAttempts: attempts));
+      await _writePayload(payload._copyWith(failedUnlockAttempts: attempts));
     }
   }
 
@@ -334,8 +363,36 @@ class EncryptedMnemonicVault {
       return;
     }
     await _writePayload(
-      payload.copyWith(failedUnlockAttempts: 0, clearLockout: true),
+      payload._copyWith(failedUnlockAttempts: 0, clearLockout: true),
     );
+  }
+
+  Future<_PinWrappedKey> _wrapDek({
+    required List<int> dek,
+    required String pin,
+  }) async {
+    final salt = _randomBytes(_pinSaltLength);
+    final pinKey = await _deriveEncryptionKey(
+      pin: pin,
+      salt: salt,
+      iterations: _pinIterations,
+    );
+    try {
+      final box = await _cipher.encrypt(
+        dek,
+        secretKey: pinKey,
+        nonce: _randomBytes(_cipherNonceLength),
+      );
+      return (
+        pinSaltHex: hex.encode(salt),
+        pinIterations: _pinIterations,
+        dekNonceHex: hex.encode(box.nonce),
+        dekCipherTextHex: hex.encode(box.cipherText),
+        dekMacHex: hex.encode(box.mac.bytes),
+      );
+    } finally {
+      pinKey.destroy();
+    }
   }
 
   Future<List<int>> _unwrapDek({
@@ -438,6 +495,15 @@ final class UnlockedPhrase {
   final String passphrase;
 }
 
+/// The vault's data key sealed under one PIN.
+typedef _PinWrappedKey = ({
+  String pinSaltHex,
+  int pinIterations,
+  String dekNonceHex,
+  String dekCipherTextHex,
+  String dekMacHex,
+});
+
 class EncryptedMnemonicRecord {
   const EncryptedMnemonicRecord({
     required this.schemaVersion,
@@ -510,7 +576,8 @@ class EncryptedMnemonicRecord {
   final int failedUnlockAttempts;
   final String? lockoutUntilUtcIso;
 
-  EncryptedMnemonicRecord copyWith({
+  EncryptedMnemonicRecord _copyWith({
+    _PinWrappedKey? wrappedKey,
     bool? biometricEnabled,
     int? failedUnlockAttempts,
     String? lockoutUntilUtcIso,
@@ -523,15 +590,15 @@ class EncryptedMnemonicRecord {
       publicKeyHex: publicKeyHex,
       createdAtUtc: createdAtUtc,
       derivationPath: derivationPath,
-      pinSaltHex: pinSaltHex,
-      pinIterations: pinIterations,
+      pinSaltHex: wrappedKey?.pinSaltHex ?? pinSaltHex,
+      pinIterations: wrappedKey?.pinIterations ?? pinIterations,
       mnemonicNonceHex: mnemonicNonceHex,
       mnemonicCipherTextHex: mnemonicCipherTextHex,
       mnemonicMacHex: mnemonicMacHex,
       passphraseBox: passphraseBox,
-      dekNonceHex: dekNonceHex,
-      dekCipherTextHex: dekCipherTextHex,
-      dekMacHex: dekMacHex,
+      dekNonceHex: wrappedKey?.dekNonceHex ?? dekNonceHex,
+      dekCipherTextHex: wrappedKey?.dekCipherTextHex ?? dekCipherTextHex,
+      dekMacHex: wrappedKey?.dekMacHex ?? dekMacHex,
       biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       failedUnlockAttempts: failedUnlockAttempts ?? this.failedUnlockAttempts,
       lockoutUntilUtcIso: clearLockout

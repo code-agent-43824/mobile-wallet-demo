@@ -26,6 +26,9 @@ final class PhoneTonVault {
   static const storageKey = 'wallet.phone.ton.v1';
 
   final PhoneSecureVault _vault;
+
+  /// The vault whose PIN signs with these keys.
+  PhoneSecureVault get wallet => _vault;
   final SecureKeyValueStore _store;
 
   /// The primary TON account, or null when the phone has no TON keys.

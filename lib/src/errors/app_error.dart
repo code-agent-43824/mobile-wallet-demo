@@ -17,6 +17,11 @@ enum AppErrorCode {
   walletNotInitialized,
   walletTonOnly,
   invalidPin,
+  pinFormat,
+
+  /// The new PIN was not stored and the previous one still opens the wallet.
+  /// Args: `detail`.
+  pinNotSaved,
   invalidMnemonic,
   biometricUnavailable,
   biometricNotEnabled,

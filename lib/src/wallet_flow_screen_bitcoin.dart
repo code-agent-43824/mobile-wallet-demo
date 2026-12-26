@@ -656,6 +656,7 @@ Future<T?> _bitcoinConfirm<T>(
     context,
     controller: controller,
     reason: reason,
+    phoneVault: controller.activePhoneVault,
     biometricsOffered: controller.canUnlockWithBiometrics,
     run: (pin, useBiometrics) async {
       result = await controller.runBitcoinOperation(

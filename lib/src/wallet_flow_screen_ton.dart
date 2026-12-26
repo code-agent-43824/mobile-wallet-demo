@@ -496,8 +496,12 @@ class _TonAdoptSheetState extends State<_TonAdoptSheet> {
             child: Text(l10n.busyCancelNfc),
           ),
         ] else ...[
-          _tonPinField(_cardPin, l10n.errorEnterCardPin),
-          FilledButton(onPressed: _submit, child: Text(l10n.authConfirmAction)),
+          _TonPinEntry(
+            controller: _cardPin,
+            vault: null,
+            approveLabel: l10n.authConfirmAction,
+            onPin: (_) => _submit(),
+          ),
         ],
       ],
     );
@@ -667,15 +671,11 @@ class _TonSendSheetState extends State<_TonSendSheet> {
             Text('${l10n.transferNetworkFee} · ${formatGram(quote.fee)} GRAM'),
           ],
           if (!_busy) ...[
-            _tonPinField(
-              _pin,
-              widget.selection.card == null
-                  ? l10n.pinLabel
-                  : l10n.errorEnterCardPin,
-            ),
-            FilledButton(
-              onPressed: () => _submit(_pin.text),
-              child: Text(l10n.transferSignAndSend),
+            _TonPinEntry(
+              controller: _pin,
+              vault: widget.wallet.pinVaultFor(widget.selection),
+              approveLabel: l10n.transferSignAndSend,
+              onPin: _submit,
             ),
             if (widget.selection.card == null &&
                 widget.wallet.biometricsEnabled)
@@ -705,14 +705,63 @@ class _TonSendSheetState extends State<_TonSendSheet> {
   }
 }
 
-Widget _tonPinField(TextEditingController controller, String label) =>
-    TextField(
-      controller: controller,
-      obscureText: true,
-      autocorrect: false,
-      enableSuggestions: false,
-      decoration: InputDecoration(labelText: label),
+/// The PIN of a TON operation and the button that uses it. With the phone's
+/// [vault] the [PhonePin] rule holds, with a way in for an earlier PIN; null
+/// asks for a card's PIN.
+class _TonPinEntry extends StatefulWidget {
+  const _TonPinEntry({
+    required this.controller,
+    required this.vault,
+    required this.approveLabel,
+    required this.onPin,
+  });
+
+  final TextEditingController controller;
+  final PhoneSecureVault? vault;
+  final String approveLabel;
+  final ValueChanged<String> onPin;
+
+  @override
+  State<_TonPinEntry> createState() => _TonPinEntryState();
+}
+
+class _TonPinEntryState extends State<_TonPinEntry> {
+  bool _ruleBroken = false;
+
+  void _submit() {
+    final pin = widget.controller.text;
+    if (widget.vault != null && !PhonePin.isValid(pin)) {
+      setState(() => _ruleBroken = true);
+      return;
+    }
+    widget.onPin(pin);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final vault = widget.vault;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PinTextField(
+          controller: widget.controller,
+          label: vault == null ? l10n.errorEnterCardPin : l10n.pinLabel,
+          error: _ruleBroken
+              ? describeAppError(l10n, AppErrorCode.pinFormat)
+              : null,
+          digits: vault != null,
+          onChanged: vault == null
+              ? null
+              : (pin) => setState(() => _ruleBroken = !PhonePin.canBegin(pin)),
+        ),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: _submit, child: Text(widget.approveLabel)),
+        if (vault != null) _EarlierPinButton(vault: vault, onPin: widget.onPin),
+      ],
     );
+  }
+}
 
 /// The picker's name for [wallet] at [account] (its address on the page's
 /// network): where its key is, the contract version when it is not W5, and

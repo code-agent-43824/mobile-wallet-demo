@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../errors/app_error.dart';
+import '../key_storage/phone_secure_vault.dart';
 import '../key_storage/phone_ton_vault.dart';
 import '../key_storage/rutoken_ton_vault.dart';
 import '../transactions/transaction_service.dart';
@@ -113,6 +114,10 @@ class TonWalletController extends ChangeNotifier {
   int _refreshId = 0;
 
   bool get cardAvailable => _card != null;
+
+  /// The vault the PIN for [wallet] opens; null when it is a card's PIN.
+  PhoneSecureVault? pinVaultFor(TonWalletSelection wallet) =>
+      wallet.card == null ? _phone.wallet : null;
 
   TonAccount accountFor(TonWalletSelection wallet) =>
       wallet.account.onNetwork(network);

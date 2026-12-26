@@ -452,6 +452,13 @@ class WalletFlowController extends ChangeNotifier {
     return _vault;
   }
 
+  /// The phone's vault when the active wallet is kept there, so its PIN is
+  /// the phone's; null for a card.
+  PhoneSecureVault? get activePhoneVault => switch (activeBackend) {
+    final PhoneSecureVault vault => vault,
+    _ => null,
+  };
+
   bool get isExternalBackendSelected => activeBackend is WalletCustodyBackend;
 
   bool get isRutokenSelected => activeBackend is RutokenCustodyBackend;

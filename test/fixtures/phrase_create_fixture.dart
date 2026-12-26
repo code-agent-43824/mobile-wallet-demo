@@ -39,19 +39,11 @@ Future<void> enterCheckedWords(WidgetTester tester, List<String> words) async {
   }
 }
 
-/// «Создать кошелёк» from the welcome screen through the phrase, its check
-/// and the phone PIN, up to the biometric choice. Needs the iteration
-/// override, which keeps the phrase and its keys on the test's isolate.
-Future<void> createWalletInApp(
-  WidgetTester tester, {
-  String pin = '1234',
-}) async {
-  Future<void> tapShown(Finder finder) async {
-    await tester.ensureVisible(finder.last);
-    await tester.pumpAndSettle();
-    await tester.tap(finder.last);
-    await tester.pumpAndSettle();
-  }
+/// «Создать кошелёк» from the welcome screen through the phrase and its
+/// check, up to the form for the phone PIN. Needs the iteration override,
+/// which keeps the phrase and its keys on the test's isolate.
+Future<void> openPinFormInApp(WidgetTester tester) async {
+  Future<void> tapShown(Finder finder) => _tapShown(tester, finder);
 
   await tapShown(find.text('Создать кошелёк'));
   await tapShown(find.text('Создать фразу'));
@@ -62,8 +54,23 @@ Future<void> createWalletInApp(
   // With a card the screen asks where to keep the wallet.
   final onPhone = find.text('Сохранить на этом телефоне');
   if (onPhone.evaluate().isNotEmpty) await tapShown(onPhone);
+}
+
+Future<void> _tapShown(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder.last);
+  await tester.pumpAndSettle();
+  await tester.tap(finder.last);
+  await tester.pumpAndSettle();
+}
+
+/// [openPinFormInApp], then the PIN: up to the biometric choice.
+Future<void> createWalletInApp(
+  WidgetTester tester, {
+  String pin = '1234',
+}) async {
+  await openPinFormInApp(tester);
   final fields = find.byType(TextField);
   await tester.enterText(fields.at(0), pin);
   await tester.enterText(fields.at(1), pin);
-  await tapShown(find.text('Создать кошелёк'));
+  await _tapShown(tester, find.text('Создать кошелёк'));
 }

@@ -8,11 +8,13 @@ part of 'wallet_flow_screen.dart';
 /// failure via [WalletFlowController.errorMessage]; the sheet shows it in its
 /// own result step and clears it, so it is not repeated in the page banner.
 /// [successBody] is read after success, so it can quote what the operation
-/// produced. Returns true when the operation succeeded.
+/// produced. [phoneVault] is the vault the PIN opens, null when the sheet asks
+/// for a card's PIN. Returns true when the operation succeeded.
 Future<bool> _confirmOperation(
   BuildContext context, {
   required WalletFlowController controller,
   required String reason,
+  required PhoneSecureVault? phoneVault,
   required bool biometricsOffered,
   required Future<void> Function(String? pin, bool useBiometrics) run,
   required String Function() successBody,
@@ -30,6 +32,7 @@ Future<bool> _confirmOperation(
       builder: (sheetContext) => _ConfirmationSheet(
         controller: controller,
         reason: reason,
+        phoneVault: phoneVault,
         biometricsOffered: biometricsOffered,
         run: run,
         successBody: successBody,
@@ -47,6 +50,7 @@ class _ConfirmationSheet extends StatefulWidget {
   const _ConfirmationSheet({
     required this.controller,
     required this.reason,
+    required this.phoneVault,
     required this.biometricsOffered,
     required this.run,
     required this.successBody,
@@ -54,6 +58,7 @@ class _ConfirmationSheet extends StatefulWidget {
 
   final WalletFlowController controller;
   final String reason;
+  final PhoneSecureVault? phoneVault;
   final bool biometricsOffered;
   final Future<void> Function(String? pin, bool useBiometrics) run;
   final String Function() successBody;
@@ -104,6 +109,7 @@ class _ConfirmationSheetState extends State<_ConfirmationSheet> {
               _ConfirmStep.pin => _PinEntryPanel(
                 key: const ValueKey<String>('confirm-pin'),
                 reason: widget.reason,
+                phoneVault: widget.phoneVault,
                 biometricsOffered: widget.biometricsOffered,
                 onPin: (pin) => _start(pin, false),
                 onBiometrics: () => _start(null, true),
@@ -147,6 +153,7 @@ class _PinEntryPanel extends StatefulWidget {
   const _PinEntryPanel({
     super.key,
     required this.reason,
+    required this.phoneVault,
     required this.biometricsOffered,
     required this.onPin,
     required this.onBiometrics,
@@ -172,6 +179,10 @@ class _PinEntryPanel extends StatefulWidget {
   static const double _minHalfWidth = 260;
 
   final String reason;
+
+  /// The vault this PIN opens, so the [PhonePin] rule holds and an earlier
+  /// PIN can be typed; null when the PIN is a card's.
+  final PhoneSecureVault? phoneVault;
   final bool biometricsOffered;
   final ValueChanged<String> onPin;
   final VoidCallback onBiometrics;
@@ -206,7 +217,10 @@ class _PinEntryPanel extends StatefulWidget {
 class _PinEntryPanelState extends State<_PinEntryPanel> {
   String _pin = '';
 
-  static const int _maxPinLength = 12;
+  static const int _maxPinLength = PhonePin.maxLength;
+
+  bool get _complete =>
+      widget.phoneVault == null ? _pin.isNotEmpty : PhonePin.isValid(_pin);
 
   void _append(String digit) {
     if (_pin.length >= _maxPinLength) return;
@@ -277,13 +291,15 @@ class _PinEntryPanelState extends State<_PinEntryPanel> {
     );
     final actions = <Widget>[
       OutlinedButton(
-        onPressed: _pin.isEmpty ? null : _submit,
+        onPressed: _complete ? _submit : null,
         child: Text(widget.confirmLabel ?? l10n.authConfirmAction),
       ),
       if (widget.onCancel case final VoidCallback cancel) ...[
         const SizedBox(height: NocturneSpacing.x3),
         TextButton(onPressed: cancel, child: Text(l10n.actionCancel)),
       ],
+      if (widget.phoneVault case final PhoneSecureVault vault)
+        _EarlierPinButton(vault: vault, onPin: widget.onPin),
     ];
 
     final window = MediaQuery.sizeOf(context);

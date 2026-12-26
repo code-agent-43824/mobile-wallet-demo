@@ -136,6 +136,7 @@ class _SettingsTab extends StatelessWidget {
     required this.currentBackendId,
     required this.biometricsEnabled,
     required this.biometricsAvailable,
+    required this.phoneVault,
     required this.isHardwareCustody,
     required this.lockOnOpenEnabled,
     required this.onBiometricsChanged,
@@ -157,6 +158,9 @@ class _SettingsTab extends StatelessWidget {
   final String currentBackendId;
   final bool biometricsEnabled;
   final bool biometricsAvailable;
+
+  /// The vault the wallet PIN opens; null for a card.
+  final PhoneSecureVault? phoneVault;
   final bool isHardwareCustody;
   final bool lockOnOpenEnabled;
 
@@ -316,6 +320,7 @@ class _SettingsTab extends StatelessWidget {
           child: _PinEntryPanel(
             title: l10n.settingsBiometrics,
             reason: l10n.settingsBiometricsEnableReason,
+            phoneVault: phoneVault,
             confirmLabel: l10n.biometricsEnable,
             biometricsOffered: false,
             onPin: (pin) => Navigator.of(sheetContext).pop(pin),

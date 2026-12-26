@@ -144,6 +144,7 @@ class _PhraseCreateStageState extends State<_PhraseCreateStage> {
       context,
       controller: _controller,
       reason: l10n.cardWritePinReason,
+      phoneVault: null,
       biometricsOffered: false,
       run: (pin, _) async {
         final phrase = _phrase;

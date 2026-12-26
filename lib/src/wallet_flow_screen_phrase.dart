@@ -159,6 +159,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       context,
       controller: _controller,
       reason: l10n.cardWritePinReason,
+      phoneVault: null,
       biometricsOffered: false,
       run: (pin, _) => _controller.savePhraseOnCard(
         phrase: _phrase.text,
