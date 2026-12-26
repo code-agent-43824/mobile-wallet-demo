@@ -1349,13 +1349,17 @@ class _PinDots extends StatelessWidget {
         ),
       ),
     );
-    return Row(
-      key: const ValueKey<String>('pin-dots'),
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < length; i++) dot(filled: true),
-        if (length < maxLength) dot(filled: false),
-      ],
+    // A long PIN is wider than the keypad's column: the dots shrink to fit.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        key: const ValueKey<String>('pin-dots'),
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (var i = 0; i < length; i++) dot(filled: true),
+          if (length < maxLength) dot(filled: false),
+        ],
+      ),
     );
   }
 }

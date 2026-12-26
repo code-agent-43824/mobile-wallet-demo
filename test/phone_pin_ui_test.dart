@@ -172,6 +172,10 @@ void main() {
     expect(unlock().onPressed, isNotNull);
     // The thirteenth digit is not taken.
     await keypad(tester, '456789019');
+    // Held sideways, the keypad leaves the dots a narrower column.
+    await tester.binding.setSurfaceSize(const Size(640, 360));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     await tap(tester, 'Разблокировать');
     expect(find.text('Кошелёк заблокирован'), findsNothing);
   });
