@@ -95,8 +95,9 @@ class UpgradeScenario {
       await tap('Импортировать seed-фразу');
       await fill(find.byType(TextField).first, phoneTestPhrase);
       await tap('Найти средства');
-      await tap('Пропустить поиск');
-      await tap('Сохранить на этом телефоне', 360);
+      // Nothing is on this phrase, so the search is over at once online and
+      // «Пропустить поиск» may never be seen.
+      await tap('Сохранить на этом телефоне', 420);
       for (final index in [0, 1]) {
         await fill(find.byType(EditableText).at(index), earlierPin);
       }
