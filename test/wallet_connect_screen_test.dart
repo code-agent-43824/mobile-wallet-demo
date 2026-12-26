@@ -117,6 +117,16 @@ class _FailingPreflight implements WalletConnectTransactionPreflight {
 
 /// 9.4b: the Connections screen end-to-end through the real widget tree, driven
 /// by the injected [FakeWalletConnectService].
+class _RecordingRelay extends FakeWalletConnectService {
+  final received = <String>[];
+
+  @override
+  Future<void> pair({required String uri}) async {
+    received.add(uri);
+    await super.pair(uri: uri);
+  }
+}
+
 class _FakeBlockchainProvider implements BlockchainProvider {
   @override
   Future<WalletChainSnapshot> loadSnapshot({
@@ -226,66 +236,83 @@ void main() {
     expect(find.text('Активных сессий: 0'), findsOneWidget);
   });
 
-  testWidgets('connections screen: follows the relay link and reconnects', (
-    WidgetTester tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 1800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final relay = FakeWalletConnectService()
-      ..relayState = WalletConnectRelayState.connecting;
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        locale: const Locale('ru'),
-        store: InMemorySecureKeyValueStore(),
-        blockchainProvider: _FakeBlockchainProvider(),
-        walletConnectService: relay,
-      ),
+  for (final fromFile in [false, true]) {
+    testWidgets(
+      'reconnect sends only the replacement link from ${fromFile ? "file" : "text"}',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1200, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const newUri = 'wc:second@2';
+        final relay = _RecordingRelay()
+          ..relayState = WalletConnectRelayState.connecting;
+        await tester.pumpWidget(
+          MobileWalletDemoApp(
+            locale: const Locale('ru'),
+            store: InMemorySecureKeyValueStore(),
+            blockchainProvider: _FakeBlockchainProvider(),
+            walletConnectService: relay,
+            qrScanner: FakeQrScanner(nextResult: newUri),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _createUnlock(tester);
+        await _openConnections(tester);
+        final retry = find.text('Подключиться снова');
+
+        expect(find.text('WalletConnect подключается…'), findsOneWidget);
+        expect(retry, findsNothing);
+        relay.simulateRelay(WalletConnectRelayState.ready);
+        await tester.pumpAndSettle();
+        expect(find.text('WalletConnect доступен'), findsOneWidget);
+        expect(retry, findsNothing);
+
+        // The link drops and the relay stays out of reach.
+        relay
+          ..relayReachable = false
+          ..simulateRelay(WalletConnectRelayState.offline);
+        await tester.pumpAndSettle();
+        expect(find.text('WalletConnect доступен'), findsNothing);
+        expect(find.text('WalletConnect без связи'), findsOneWidget);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(find.text('WalletConnect без связи'), findsOneWidget);
+
+        // Pairing says so at once instead of waiting for a proposal.
+        await tester.enterText(find.byType(TextField).first, 'wc:first@2');
+        await tester.ensureVisible(find.text('Подключить'));
+        await tester.tap(find.text('Подключить'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('WalletConnect ещё не подключился к сети'),
+          findsOneWidget,
+        );
+        expect(find.text('Запрос на подключение'), findsNothing);
+
+        relay.relayReachable = true;
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(find.text('WalletConnect доступен'), findsOneWidget);
+        expect(relay.received, ['wc:first@2']);
+        final field = find.widgetWithText(TextField, 'wc: URI');
+        if (fromFile) {
+          final load = find.text('Загрузить wc: из файла');
+          await tester.ensureVisible(load);
+          await tester.tap(load);
+        } else {
+          await tester.enterText(field, newUri);
+          FocusManager.instance.primaryFocus?.unfocus();
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, newUri);
+        await tester.ensureVisible(find.text('Подключить'));
+        await tester.tap(find.text('Подключить'));
+        await tester.pumpAndSettle();
+        expect(relay.received, ['wc:first@2', newUri]);
+        expect(find.text('Запрос на подключение'), findsOneWidget);
+      },
     );
-    await tester.pumpAndSettle();
-    await _createUnlock(tester);
-    await _openConnections(tester);
-    final retry = find.text('Подключиться снова');
-
-    expect(find.text('WalletConnect подключается…'), findsOneWidget);
-    expect(retry, findsNothing);
-    relay.simulateRelay(WalletConnectRelayState.ready);
-    await tester.pumpAndSettle();
-    expect(find.text('WalletConnect доступен'), findsOneWidget);
-    expect(retry, findsNothing);
-
-    // The link drops and the relay stays out of reach.
-    relay
-      ..relayReachable = false
-      ..simulateRelay(WalletConnectRelayState.offline);
-    await tester.pumpAndSettle();
-    expect(find.text('WalletConnect доступен'), findsNothing);
-    expect(find.text('WalletConnect без связи'), findsOneWidget);
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-    expect(find.text('WalletConnect без связи'), findsOneWidget);
-
-    // Pairing says so at once instead of waiting for a proposal.
-    await tester.enterText(find.byType(TextField).first, 'wc:first@2');
-    await tester.ensureVisible(find.text('Подключить'));
-    await tester.tap(find.text('Подключить'));
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('WalletConnect ещё не подключился к сети'),
-      findsOneWidget,
-    );
-    expect(find.text('Запрос на подключение'), findsNothing);
-
-    relay.relayReachable = true;
-    await tester.ensureVisible(retry);
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-    expect(find.text('WalletConnect доступен'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'wc:second@2');
-    await tester.ensureVisible(find.text('Подключить'));
-    await tester.tap(find.text('Подключить'));
-    await tester.pumpAndSettle();
-    expect(find.text('Запрос на подключение'), findsOneWidget);
-  });
+  }
 
   testWidgets('connections screen: back returns to the dashboard', (
     WidgetTester tester,

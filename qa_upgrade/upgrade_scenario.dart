@@ -13,6 +13,7 @@ import 'dart:convert';
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
@@ -195,8 +196,9 @@ class UpgradeScenario {
     await step('RELAY_OFFLINE', () async {
       await tap('Связи');
       await wait(find.text('WalletConnect без связи'), 120);
-      await fill(
-        find.widgetWithText(TextField, 'wc: URI'),
+      await stepInput('TYPE', 'qacheck');
+      await stepInput(
+        'PASTE',
         'wc:${'a' * 64}@2?relay-protocol=irn&symKey=${'b' * 64}',
       );
       await tap('Подключить');
@@ -217,17 +219,7 @@ class UpgradeScenario {
     await step('NEW_URI', () async {
       final uri = (await peer('pair'))['uri'] as String;
       _topic = Uri.parse(uri).path.split('@').first;
-      final field = find.widgetWithText(TextField, 'wc: URI');
-      await fill(field, uri);
-      // The emulator's own keyboard can put back the refused link typed here
-      // before (see WidgetTester.enterText on a real IME connection).
-      final entered = t.widget<TextField>(field).controller!;
-      if (entered.text != uri) {
-        mark('CHECK', 'FIELD_KEPT_THE_OLD_LINK');
-        entered.text = uri;
-        await pump(500);
-      }
-      require(entered.text == uri);
+      await stepInput('PASTE', uri);
       await tap('Подключить');
       await proposal();
       await tap('Одобрить');
@@ -239,6 +231,32 @@ class UpgradeScenario {
       await tap('Продолжить', 420);
       await peer('done');
     });
+  }
+
+  // The actual Android keyboard is connected. Let it edit the field rather
+  // than mixing TestTextInput updates with platform edits. Only the emulator
+  // sees the disposable URI. Neither adb nor a log marker carries it.
+  Future<void> stepInput(String action, String expected) async {
+    final field = find.widgetWithText(TextField, 'wc: URI');
+    await tapOn(field);
+    String current() => t.widget<TextField>(field).controller!.text;
+    require(current() != expected);
+    final paste = action == 'PASTE';
+    try {
+      if (paste) await Clipboard.setData(ClipboardData(text: expected));
+      mark('NEED', action);
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      while (current() != expected) {
+        require(DateTime.now().isBefore(deadline));
+        await pump(200);
+      }
+      FocusManager.instance.primaryFocus?.unfocus();
+      await pump(1000);
+      require(current() == expected);
+      mark('PASS', 'ANDROID_$action');
+    } finally {
+      if (paste) await Clipboard.setData(const ClipboardData(text: ''));
+    }
   }
 
   Future<void> start() async {
