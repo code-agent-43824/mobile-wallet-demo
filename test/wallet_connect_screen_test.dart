@@ -475,6 +475,53 @@ void main() {
     });
   }
 
+  testWidgets('WalletConnect uses Sepolia units with Mainnet selected', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final service = FakeWalletConnectService();
+    await tester.pumpWidget(
+      MobileWalletDemoApp(
+        locale: const Locale('ru'),
+        store: InMemorySecureKeyValueStore(),
+        blockchainProvider: _FakeBlockchainProvider(),
+        walletConnectService: service,
+        walletConnectPreflight:
+            const RequestFieldsWalletConnectTransactionPreflight(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _createUnlock(tester);
+    expect(find.text('Ethereum Mainnet'), findsOneWidget);
+    final address = await _readWalletAddress(tester);
+    await _openConnections(tester);
+
+    service.simulateRequest(
+      topic: 'topic-1',
+      method: 'eth_sendTransaction',
+      chainId: 'eip155:11155111',
+      params: [
+        {
+          'from': address,
+          'to': '0x2222222222222222222222222222222222222222',
+          'value': '0xde0b6b3a7640000',
+          'gas': '0x5208',
+          'maxFeePerGas': '0x77359400',
+          'maxPriorityFeePerGas': '0x3b9aca00',
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Сумма: 1 SepoliaETH'), findsWidgets);
+    expect(find.text('Сумма: 1 ETH'), findsNothing);
+    expect(
+      find.text('Максимальная комиссия: 0.000042 SepoliaETH'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('connections screen: an incoming request can be rejected', (
     WidgetTester tester,
   ) async {
@@ -520,6 +567,8 @@ void main() {
     expect(find.text('Вызов смарт-контракта'), findsOneWidget);
     expect(find.textContaining('функция 0x12345678'), findsOneWidget);
     expect(find.textContaining('Лимит газа: 120000'), findsOneWidget);
+    expect(find.text('Сумма: 0 ETH'), findsWidgets);
+    expect(find.text('Максимальная комиссия: 0.0006 ETH'), findsOneWidget);
     expect(find.text('Проверка в сети: пройдена (fake-rpc)'), findsOneWidget);
 
     final reject = find.text('Отклонить запрос');
@@ -801,6 +850,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Проверьте транзакцию'), findsOneWidget);
+    expect(find.text('0 SepoliaETH'), findsOneWidget);
+    expect(find.text('0.0017049596928 SepoliaETH'), findsOneWidget);
     expect(find.text('Перевод токена ERC-20'), findsOneWidget);
     expect(find.text('Получатель токенов'), findsOneWidget);
     expect(
@@ -1058,6 +1109,7 @@ void main() {
     expect(find.text('Проверьте транзакцию'), findsOneWidget);
     expect(find.text('Ethereum Mainnet'), findsOneWidget);
     expect(find.text('0.000000000000000001 ETH'), findsOneWidget);
+    expect(find.text('0.00059673589248 ETH'), findsOneWidget);
     expect(
       scanner.events,
       contains('camera-ur:MetaMask eth-sign-request:eth-sign-request'),

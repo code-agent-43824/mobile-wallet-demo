@@ -600,6 +600,10 @@ class _AirGapTransactionPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // loadAirGapRequest has already checked the transaction's chain.
+    final symbol = evmNetworkConfigs.values
+        .firstWhere((config) => config.chainId == preview.chainId)
+        .nativeSymbol;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -622,7 +626,7 @@ class _AirGapTransactionPreviewCard extends StatelessWidget {
         ),
         _SummaryTile(
           label: l10n.previewAmount,
-          value: '${preview.valueEth} ETH',
+          value: '${preview.valueEth} $symbol',
         ),
         _SummaryTile(label: l10n.previewNonce, value: preview.nonce.toString()),
         _SummaryTile(
@@ -631,7 +635,7 @@ class _AirGapTransactionPreviewCard extends StatelessWidget {
         ),
         _SummaryTile(
           label: l10n.wcMaxFee,
-          value: '${preview.maximumFeeEth} ETH',
+          value: '${preview.maximumFeeEth} $symbol',
         ),
         _SummaryTile(
           label: l10n.wcContractData,
