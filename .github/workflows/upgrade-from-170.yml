@@ -16,7 +16,8 @@ permissions:
 
 concurrency:
   group: upgrade-from-170
-  cancel-in-progress: true
+  # A new push waits: a run takes half an hour, and its result is still wanted.
+  cancel-in-progress: false
 
 jobs:
   emulator:
