@@ -381,6 +381,35 @@ class WalletFlowController extends ChangeNotifier {
     _ => 0,
   };
 
+  /// The TON wallets with requests waiting, by the account their session was
+  /// approved for, with the dApps that ask; the oldest request comes first.
+  Map<TonWalletAddress, List<WalletConnectPeer>> get tonWalletConnectWallets {
+    final service = _walletConnectService;
+    final wallets = <TonWalletAddress, List<WalletConnectPeer>>{};
+    if (service is! TonWalletConnectService) return wallets;
+    final sessions = service.tonSessions;
+    for (final request in service.tonRequests) {
+      final session = sessions
+          .where((session) => session.topic == request.topic)
+          .firstOrNull;
+      final network = TonNetwork.values
+          .where((network) => network.caipId == request.chainId)
+          .firstOrNull;
+      final prefix = '${request.chainId}:';
+      final account = session?.accounts
+          .where((account) => account.startsWith(prefix))
+          .firstOrNull;
+      if (session == null || network == null || account == null) continue;
+      wallets
+          .putIfAbsent((
+            network: network,
+            address: account.substring(prefix.length),
+          ), () => [])
+          .add(session.peer);
+    }
+    return wallets;
+  }
+
   /// Bitcoin proposals and requests waiting on the Bitcoin page.
   int get bitcoinWalletConnectWaiting => switch (_walletConnectService) {
     final BitcoinWalletConnectService btc =>

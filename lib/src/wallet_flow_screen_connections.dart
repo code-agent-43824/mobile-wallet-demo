@@ -40,6 +40,7 @@ class _ConnectionsStage extends StatefulWidget {
     required this.onClearAirGapRequest,
     required this.onDisconnect,
     required this.tonWaiting,
+    required this.tonWallets,
     required this.bitcoinWaiting,
     required this.onOpenTon,
     required this.onOpenBitcoin,
@@ -100,8 +101,9 @@ class _ConnectionsStage extends StatefulWidget {
   /// TON and Bitcoin requests wait on their own pages; Связи counts them
   /// and opens those pages.
   final int tonWaiting;
+  final Map<TonWalletAddress, List<WalletConnectPeer>> tonWallets;
   final int bitcoinWaiting;
-  final VoidCallback onOpenTon;
+  final void Function(TonWalletAddress? wallet) onOpenTon;
   final VoidCallback onOpenBitcoin;
   final VoidCallback onBack;
 
@@ -351,19 +353,21 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
         if (widget.tonWaiting > 0 || widget.bitcoinWaiting > 0) ...[
           const SizedBox(height: 24),
           _SectionTitle(l10n.wcOtherNetworks),
-          for (final (name, waiting, open) in [
-            ('TON', widget.tonWaiting, widget.onOpenTon),
-            ('Bitcoin', widget.bitcoinWaiting, widget.onOpenBitcoin),
-          ])
-            if (waiting > 0)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.hub_outlined),
-                title: Text(name),
-                subtitle: Text(l10n.wcWaitingCount(waiting)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: open,
-              ),
+          if (widget.tonWaiting > 0)
+            _TonWaitingTiles(
+              total: widget.tonWaiting,
+              wallets: widget.tonWallets,
+              onOpen: widget.onOpenTon,
+            ),
+          if (widget.bitcoinWaiting > 0)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.hub_outlined),
+              title: const Text('Bitcoin'),
+              subtitle: Text(l10n.wcWaitingCount(widget.bitcoinWaiting)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: widget.onOpenBitcoin,
+            ),
         ],
         const SizedBox(height: 24),
         _SectionTitle(l10n.wcActiveSessions),

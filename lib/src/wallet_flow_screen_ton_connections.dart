@@ -134,15 +134,15 @@ class _TonConnectionsSheetState extends State<_TonConnectionsSheet> {
 
   String get _caipAccount => '${_account.network.caipId}:${_account.address}';
 
-  WalletConnectSession? _sessionFor(WalletConnectRequest request) => _wc
-      ?.tonSessions
-      .where(
-        (session) =>
-            request.chainId == _account.network.caipId &&
-            session.topic == request.topic &&
-            session.accounts.contains(_caipAccount),
-      )
-      .firstOrNull;
+  WalletConnectSession? _sessionFor(WalletConnectRequest request) =>
+      switch (_wc) {
+        final TonWalletConnectService wc => _tonSessionFor(
+          wc,
+          request,
+          _account,
+        ),
+        null => null,
+      };
 
   Future<void> _approveWc(WalletConnectSessionProposal proposal) =>
       _run(() async {
@@ -355,6 +355,68 @@ class _TonConnectionsSheetState extends State<_TonConnectionsSheet> {
           ],
         );
       },
+    );
+  }
+}
+
+/// The session [request] came over, when it was approved for [account].
+WalletConnectSession? _tonSessionFor(
+  TonWalletConnectService wc,
+  WalletConnectRequest request,
+  TonAccount account,
+) => wc.tonSessions
+    .where(
+      (session) =>
+          request.chainId == account.network.caipId &&
+          session.topic == request.topic &&
+          session.accounts.contains(
+            '${account.network.caipId}:${account.address}',
+          ),
+    )
+    .firstOrNull;
+
+/// What waits for the user on the TON page, for Связи: a row for every
+/// wallet that was asked, and one for the rest, new connections among them.
+class _TonWaitingTiles extends StatelessWidget {
+  const _TonWaitingTiles({
+    required this.total,
+    required this.wallets,
+    required this.onOpen,
+  });
+
+  final int total;
+  final Map<TonWalletAddress, List<WalletConnectPeer>> wallets;
+
+  /// Opens the TON connections, of the given wallet if there is one.
+  final void Function(TonWalletAddress? wallet) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    Widget tile(String title, int count, String? peers, TonWalletAddress? to) =>
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.hub_outlined),
+          title: Text(title),
+          subtitle: Text([?peers, l10n.wcWaitingCount(count)].join('\n')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => onOpen(to),
+        );
+
+    final rest =
+        total - wallets.values.fold<int>(0, (sum, peers) => sum + peers.length);
+    return Column(
+      children: [
+        for (final MapEntry(key: wallet, value: peers) in wallets.entries)
+          tile(
+            '${_tonNetworkLabel(l10n, wallet.network)} · '
+            '${_tonAddressEnds(wallet.address)}',
+            peers.length,
+            {for (final peer in peers) peer.name}.join(', '),
+            wallet,
+          ),
+        if (rest > 0) tile('TON', rest, null, null),
+      ],
     );
   }
 }

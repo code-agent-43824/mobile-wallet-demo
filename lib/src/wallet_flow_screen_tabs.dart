@@ -634,10 +634,17 @@ class _OfflineCacheBanner extends StatelessWidget {
 /// The wallet, activity and connections tabs of a wallet whose phrase suits
 /// TON only: everything it can do is on the TON page.
 class _TonOnlyPanel extends StatelessWidget {
-  const _TonOnlyPanel({required this.tonWaiting, required this.onOpenTon});
+  const _TonOnlyPanel({
+    required this.tonWaiting,
+    required this.tonWallets,
+    required this.onOpenTon,
+    required this.onOpenTonConnections,
+  });
 
   final int tonWaiting;
+  final Map<TonWalletAddress, List<WalletConnectPeer>> tonWallets;
   final VoidCallback onOpenTon;
+  final void Function(TonWalletAddress? wallet) onOpenTonConnections;
 
   @override
   Widget build(BuildContext context) {
@@ -655,13 +662,10 @@ class _TonOnlyPanel extends StatelessWidget {
           label: Text(l10n.tonOnlyOpen),
         ),
         if (tonWaiting > 0)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.hub_outlined),
-            title: const Text('TON'),
-            subtitle: Text(l10n.wcWaitingCount(tonWaiting)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: onOpenTon,
+          _TonWaitingTiles(
+            total: tonWaiting,
+            wallets: tonWallets,
+            onOpen: onOpenTonConnections,
           ),
       ],
     );

@@ -6,6 +6,7 @@ import '../errors/app_error.dart';
 import '../key_storage/phone_secure_vault.dart';
 import '../key_storage/phone_ton_vault.dart';
 import '../key_storage/rutoken_ton_vault.dart';
+import '../phrase/phrase_keys.dart';
 import '../transactions/transaction_service.dart';
 import 'ton_account.dart';
 import 'ton_assets.dart';
@@ -18,15 +19,20 @@ import 'ton_wallet_versions.dart';
 /// One wallet on the TON page: a key (the phone's or a card's) and one of
 /// its wallet contracts. Equal selections name the same key and version.
 class TonWalletSelection {
-  TonWalletSelection.phone(this.account) : card = null;
+  TonWalletSelection.phone(this.account, {this.scheme}) : card = null;
   TonWalletSelection.card(
     RutokenTonProfile profile, {
     TonWalletVersion version = TonWalletVersion.v5r1,
   }) : card = profile,
+       scheme = null,
        account = profile.key.account.withVersion(version);
 
   final TonAccount account;
   final RutokenTonProfile? card;
+
+  /// How a phone key was derived from the phrase; one phrase can hold a key
+  /// of each scheme.
+  final TonKeyScheme? scheme;
 
   TonWalletVersion get version => account.version;
 
@@ -36,7 +42,10 @@ class TonWalletSelection {
       profile,
       version: target,
     ),
-    null => TonWalletSelection.phone(account.withVersion(target)),
+    null => TonWalletSelection.phone(
+      account.withVersion(target),
+      scheme: scheme,
+    ),
   };
 
   bool sameKey(TonWalletSelection other) =>
@@ -52,6 +61,9 @@ class TonWalletSelection {
   int get hashCode =>
       Object.hash(card?.serial, card?.key.idHex, account.publicKeyHex, version);
 }
+
+/// A TON wallet as a dApp session names it: the address on its network.
+typedef TonWalletAddress = ({TonNetwork network, String address});
 
 class TonWalletController extends ChangeNotifier {
   TonWalletController({
@@ -122,17 +134,21 @@ class TonWalletController extends ChangeNotifier {
   TonAccount accountFor(TonWalletSelection wallet) =>
       wallet.account.onNetwork(network);
 
-  Future<void> load() async {
+  /// Opens the chosen network and the first wallet, or [open] when it is
+  /// one of the wallets here. Its network is shown without being chosen.
+  Future<void> load({TonWalletAddress? open}) async {
     try {
-      _network = await _networkPreference.read();
+      _network = open?.network ?? await _networkPreference.read();
     } catch (_) {
       networkPreferenceUnavailable = true;
     }
     // A failure in one vault must still let the other wallet open.
     try {
-      _phoneWallets = (await _phone.getAccounts())
-          .map(TonWalletSelection.phone)
-          .toList();
+      _phoneWallets = [
+        for (final MapEntry(key: scheme, value: account)
+            in (await _phone.getKeys()).entries)
+          TonWalletSelection.phone(account, scheme: scheme),
+      ];
     } catch (failure) {
       error = failure;
     }
@@ -145,7 +161,11 @@ class TonWalletController extends ChangeNotifier {
     }
     await _readVersions();
     loading = false;
-    selection = _keys.firstOrNull;
+    selection =
+        wallets
+            .where((wallet) => accountFor(wallet).address == open?.address)
+            .firstOrNull ??
+        _keys.firstOrNull;
     _changed();
     await _loadBiometrics();
     unawaited(_scanVersions());

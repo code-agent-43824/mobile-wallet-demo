@@ -201,7 +201,15 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
     }
   }
 
-  Future<void> _openTonWallet() async {
+  void _openTonConnections(TonWalletAddress? wallet) =>
+      unawaited(_openTonWallet(showWalletConnect: true, open: wallet));
+
+  /// Opens the TON page; with [showWalletConnect], straight on its
+  /// connections (from Связи), on the wallet [open] when given.
+  Future<void> _openTonWallet({
+    bool showWalletConnect = false,
+    TonWalletAddress? open,
+  }) async {
     if (!mounted || _tonRouteOpen) return;
     _tonRouteOpen = true;
     final relay = widget.walletConnectService;
@@ -216,6 +224,8 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             client: widget.tonClient,
             scanner: widget.qrScanner,
             walletConnect: relay is TonWalletConnectService ? relay : null,
+            showWalletConnect: showWalletConnect,
+            open: open,
           ),
         ),
       );
@@ -525,7 +535,9 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
     if (!_controller.hasEthereum && tab != AppTab.settings) {
       return _TonOnlyPanel(
         tonWaiting: _controller.tonWalletConnectWaiting,
+        tonWallets: _controller.tonWalletConnectWallets,
         onOpenTon: _openTonWallet,
+        onOpenTonConnections: _openTonConnections,
       );
     }
     switch (tab) {
@@ -823,8 +835,9 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           onDisconnect: (topic) =>
               controller.disconnectWalletConnectSession(topic: topic),
           tonWaiting: controller.tonWalletConnectWaiting,
+          tonWallets: controller.tonWalletConnectWallets,
           bitcoinWaiting: controller.bitcoinWalletConnectWaiting,
-          onOpenTon: _openTonWallet,
+          onOpenTon: _openTonConnections,
           onOpenBitcoin: () => _openBitcoinWallet(
             showWalletConnect: true,
             chain: controller.bitcoinWalletConnectChain,

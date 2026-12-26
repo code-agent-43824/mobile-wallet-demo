@@ -9,6 +9,8 @@ class _TonWalletPage extends StatefulWidget {
     required this.client,
     required this.scanner,
     required this.walletConnect,
+    this.showWalletConnect = false,
+    this.open,
   });
 
   final SecureKeyValueStore store;
@@ -18,6 +20,12 @@ class _TonWalletPage extends StatefulWidget {
   final TonCenterClient? client;
   final QrScanner scanner;
   final TonWalletConnectService? walletConnect;
+
+  /// Goes straight on to the connections, where the requests wait.
+  final bool showWalletConnect;
+
+  /// The wallet to show in place of the one last chosen.
+  final TonWalletAddress? open;
 
   @override
   State<_TonWalletPage> createState() => _TonWalletPageState();
@@ -47,12 +55,55 @@ class _TonWalletPageState extends State<_TonWalletPage> {
       scanner: TonWalletScanner(_client, retryPause: Duration.zero),
       versions: TonWalletVersionStore(widget.store),
     );
-    unawaited(_wallet.load());
+    if (widget.showWalletConnect) _wallet.addListener(_showWalletConnect);
+    unawaited(_wallet.load(open: widget.open));
     _poll = Timer.periodic(const Duration(seconds: 12), (_) {
       if (!_wallet.loading && !_wallet.refreshing && _wallet.awaitingTransfer) {
         unawaited(_wallet.refresh());
       }
     });
+  }
+
+  /// Once the wallets are known: the connections of the one asked for.
+  void _showWalletConnect() {
+    if (_wallet.loading) return;
+    _wallet.removeListener(_showWalletConnect);
+    final selected = _wallet.selection;
+    if (!mounted || selected == null || _openMissing) return;
+    _openConnections(selected);
+  }
+
+  /// The wallet a request was sent to is neither on the phone nor among the
+  /// cards added here.
+  bool get _openMissing => switch (widget.open) {
+    final TonWalletAddress open => !_wallet.wallets.any(
+      (wallet) =>
+          wallet.account.onNetwork(open.network).address == open.address,
+    ),
+    null => false,
+  };
+
+  void _openConnections(TonWalletSelection selected) => _tonShowSheet(
+    context,
+    _TonConnectionsSheet(
+      wallet: _wallet,
+      selection: selected,
+      scanner: widget.scanner,
+      service: _tonConnect,
+      walletConnect: widget.walletConnect,
+    ),
+  );
+
+  /// Proposals and the shown wallet's requests waiting for the user.
+  int _walletConnectWaiting(
+    TonWalletConnectService wc,
+    TonWalletSelection selected,
+  ) {
+    final account = _wallet.accountFor(selected);
+    return wc.tonProposals.length +
+        wc.tonRequests
+            .where((request) => _tonSessionFor(wc, request, account) != null)
+            .length;
   }
 
   @override
@@ -132,6 +183,8 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                       _ErrorBanner(
                         message: l10n.tonNetworkPreferenceUnavailable,
                       ),
+                    if (_openMissing)
+                      _ErrorBanner(message: l10n.tonRequestWalletMissing),
                     if (_wallet.error case final Object failure)
                       _ErrorBanner(message: _tonError(l10n, failure)),
                     if (selected != null) ...[
@@ -194,24 +247,16 @@ class _TonWalletPageState extends State<_TonWalletPage> {
                       Wrap(
                         children: [
                           TextButton.icon(
-                            onPressed: () => _tonShowSheet(
-                              context,
-                              _TonConnectionsSheet(
-                                wallet: _wallet,
-                                selection: selected,
-                                scanner: widget.scanner,
-                                service: _tonConnect,
-                                walletConnect: widget.walletConnect,
-                              ),
-                            ),
+                            onPressed: () => _openConnections(selected),
                             icon: switch (widget.walletConnect) {
                               final TonWalletConnectService wc =>
                                 StreamBuilder<void>(
                                   stream: wc.tonChanges,
                                   builder: (context, _) {
-                                    final waiting =
-                                        wc.tonProposals.length +
-                                        wc.tonRequests.length;
+                                    final waiting = _walletConnectWaiting(
+                                      wc,
+                                      selected,
+                                    );
                                     return Badge.count(
                                       count: waiting,
                                       isLabelVisible: waiting > 0,
@@ -764,17 +809,26 @@ class _TonPinEntryState extends State<_TonPinEntry> {
 }
 
 /// The picker's name for [wallet] at [account] (its address on the page's
-/// network): where its key is, the contract version when it is not W5, and
-/// a card's address.
+/// network): where its key is, how a phone key was derived, the contract
+/// version when it is not W5, and the ends of the address.
 String _tonWalletLabel(
   AppLocalizations l10n,
   TonWalletSelection wallet,
   TonAccount account,
 ) => [
   wallet.card == null ? l10n.tonPhone : l10n.tonCard,
+  ?switch (wallet.scheme) {
+    TonKeyScheme.native => l10n.tonKeyNative,
+    TonKeyScheme.slip10 => 'SLIP-10',
+    null => null,
+  },
   if (wallet.version != TonWalletVersion.v5r1) wallet.version.label,
-  if (wallet.card != null) '${account.address.substring(0, 12)}…',
+  _tonAddressEnds(account.address),
 ].join(' · ');
+
+/// Enough of a TON address to tell the user's wallets apart.
+String _tonAddressEnds(String address) =>
+    '${address.substring(0, 6)}…${address.substring(address.length - 4)}';
 
 String _tonNetworkLabel(AppLocalizations l10n, TonNetwork network) =>
     network.isTestnet ? l10n.tonNetwork : l10n.tonMainnet;

@@ -967,6 +967,8 @@
   "errTonAirGapW5Only": "Tonkeeper AirGap works only with the W5 (v5R1) wallet. Send from older wallet versions in the app.",
   "tonNetwork": "TON Testnet",
   "tonPhone": "On this phone",
+  "tonKeyNative": "TON key",
+  "tonRequestWalletMissing": "The wallet this request was sent to is neither on this phone nor among the added cards.",
   "tonCard": "Rutoken",
   "tonAdoptCard": "Connect TON keys from a card",
   "tonAdoptCardBody": "The app takes every Ed25519 key on the card — the one written with the wallet's phrase and those other apps made; each becomes a TON wallet of its own.",

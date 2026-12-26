@@ -332,8 +332,12 @@ void main() {
 
     await tester.tap(find.byType(DropdownButtonFormField<TonWalletSelection>));
     await tester.pumpAndSettle();
-    expect(find.text(l10n.tonPhone), findsWidgets);
-    await tester.tap(find.text('${l10n.tonPhone} · v4R2').last);
+    final phone = '${l10n.tonPhone} · ${l10n.tonKeyNative} · ';
+    expect(
+      find.textContaining('$phone${_address.substring(0, 6)}…'),
+      findsWidgets,
+    );
+    await tester.tap(find.textContaining('${phone}v4R2 · ').last);
     await tester.pumpAndSettle();
     expect(find.text('5'), findsOneWidget);
 

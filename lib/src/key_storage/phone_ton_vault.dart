@@ -34,13 +34,17 @@ final class PhoneTonVault {
   /// The primary TON account, or null when the phone has no TON keys.
   Future<TonAccount?> getAccount() async => (await _read())?.account;
 
-  Future<List<TonAccount>> getAccounts() async {
-    final record = await _read();
-    return [
-      for (final key in record?.publicKeys.values ?? const <String>[])
-        TonAccount(hex.decode(key)),
-    ];
-  }
+  Future<List<TonAccount>> getAccounts() async =>
+      (await getKeys()).values.toList();
+
+  /// The accounts by the scheme their key was derived with, the chosen
+  /// scheme first.
+  Future<Map<TonKeyScheme, TonAccount>> getKeys() async => {
+    for (final MapEntry(key: scheme, :value)
+        in (await _read())?.publicKeys.entries ??
+            const <MapEntry<TonKeyScheme, String>>[])
+      scheme: TonAccount(hex.decode(value)),
+  };
 
   /// Old records only contain the chosen scheme. The PIN or biometrics can
   /// recover the other public key when the saved phrase supports it.
