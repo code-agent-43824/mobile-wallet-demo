@@ -1020,8 +1020,16 @@ class WalletFlowController extends ChangeNotifier {
     () => PhraseKeys.deriveSync(phrase, passphrase: passphrase),
   );
 
+  Future<void> selectBitcoinNetwork(BitcoinChain chain) =>
+      BitcoinChainPreference(_store).save(chain);
+
+  Future<void> selectTonNetwork(TonNetwork network) =>
+      TonNetworkPreference(_store).save(network);
+
   /// The networks chosen for Bitcoin and TON, where a phrase's funds are
   /// looked for (owner decision, docs/JOURNAL.md 2026-12-09).
+  /// [selectBitcoinNetwork] and [selectTonNetwork] change them; the pages
+  /// of those networks open on the same choice.
   Future<(BitcoinChain, TonNetwork)> phraseSearchNetworks() async => (
     await BitcoinChainPreference(_store).read(),
     await TonNetworkPreference(_store).read(),

@@ -12,6 +12,7 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_chain_preference.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/evm_network_preference.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
@@ -303,6 +304,53 @@ void main() {
     expect(find.text('1 ETH'), findsOneWidget);
     expect(find.textContaining('Средств не найдено.'), findsNothing);
     expect(await store.read(PhoneSecureVault.storageKey), isNull);
+  });
+
+  testWidgets('the networks chosen before the search are searched, named and '
+      'kept for the wallet', (tester) async {
+    final store = InMemorySecureKeyValueStore();
+    final ethereum = _FakeBlockchainProvider(ether: 1);
+    await open(
+      tester,
+      store,
+      explorer: FakeBitcoinExplorer(),
+      tonStates: {},
+      ethereum: ethereum,
+    );
+    await tester.enterText(find.byType(EditableText).first, phoneTestPhrase);
+    await tester.pump();
+
+    // A clean install starts from the app's defaults.
+    expect(find.text('Ethereum Mainnet'), findsOneWidget);
+    expect(find.text('Bitcoin testnet4'), findsOneWidget);
+    expect(find.text('TON Mainnet'), findsOneWidget);
+
+    await _tap(tester, find.text('Ethereum Mainnet'));
+    await _tap(tester, find.text('Тестовая сеть Sepolia'));
+    await _tap(tester, find.text('Bitcoin testnet4'));
+    await _tap(tester, find.text('Bitcoin Mainnet'));
+    await _tap(tester, find.text('TON Mainnet'));
+    await _tap(tester, find.text('TON Testnet'));
+    expect(ethereum.reads, isEmpty);
+    await _search(tester);
+
+    expect(ethereum.reads, [
+      (EvmNetwork.ethereumSepolia, keys.ethereumAddress!),
+    ]);
+    expect(find.text('1 SepoliaETH'), findsOneWidget);
+    expect(
+      await EvmNetworkPreference(store).read(),
+      EvmNetwork.ethereumSepolia,
+    );
+    expect(await BitcoinChainPreference(store).read(), BitcoinChain.mainnet);
+    expect(await TonNetworkPreference(store).read(), TonNetwork.testnet);
+
+    await _saveOnPhone(tester);
+    await _tap(tester, find.text('Пока без биометрии'));
+    expect(find.text('SepoliaETH'), findsWidgets);
+    expect(ethereum.reads.map((read) => read.$1).toSet(), {
+      EvmNetwork.ethereumSepolia,
+    });
   });
 
   testWidgets(

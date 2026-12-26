@@ -3,8 +3,10 @@ import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/evm_network_preference.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/chain_data_controller.dart';
+import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
 /// A provider whose responses are completed by the test, so a reply can be made
 /// to arrive *after* the network has already been switched.
@@ -62,6 +64,19 @@ class _ControllableProvider implements BlockchainProvider {
         .completer
         .completeError(BlockchainFailure(message));
   }
+}
+
+/// Fails reads or writes when told to, as a locked keychain does.
+class _Store extends InMemorySecureKeyValueStore {
+  bool failing = false;
+
+  @override
+  Future<String?> read(String key) =>
+      failing ? Future.error(StateError('locked')) : super.read(key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      failing ? Future.error(StateError('locked')) : super.write(key, value);
 }
 
 void main() {
@@ -183,6 +198,75 @@ void main() {
     expect(controller.snapshot, isNull);
     expect(controller.errorMessage, isNotNull);
     expect(controller.errorMessage, contains('Не удалось загрузить'));
+  });
+
+  group('the network choice', () {
+    late _Store store;
+
+    ChainDataController open() {
+      final opened = ChainDataController(
+        blockchainProvider: provider,
+        networkPreference: EvmNetworkPreference(store),
+      );
+      addTearDown(opened.dispose);
+      return opened;
+    }
+
+    setUp(() => store = _Store());
+
+    test('is Mainnet on a clean install, or for an unknown value', () async {
+      expect(await EvmNetworkPreference(store).read(), EvmNetwork.values.first);
+      expect(EvmNetwork.values.first, EvmNetwork.ethereumMainnet);
+      await store.write(EvmNetworkPreference.storageKey, 'holesky');
+      final opened = open();
+      await opened.restoreNetwork();
+      expect(opened.selectedNetwork, EvmNetwork.ethereumMainnet);
+      expect(opened.networkPreferenceUnavailable, isFalse);
+    });
+
+    test('outlives a restart and takes the first request', () async {
+      final before = open();
+      await before.restoreNetwork();
+      await before.selectNetwork(EvmNetwork.ethereumSepolia);
+
+      final after = open();
+      await after.restoreNetwork();
+      final loading = after.setAddress('0xabc');
+      expect(provider.pending.map((request) => request.network), [
+        EvmNetwork.ethereumSepolia,
+      ]);
+      provider.complete(EvmNetwork.ethereumSepolia, balance: '0.1');
+      await loading;
+      expect(after.snapshot?.nativeBalanceFormatted, '0.1');
+    });
+
+    test('that cannot be saved is not made', () async {
+      final opened = open();
+      await opened.restoreNetwork();
+      store.failing = true;
+      await opened.selectNetwork(EvmNetwork.ethereumSepolia);
+      expect(opened.selectedNetwork, EvmNetwork.ethereumMainnet);
+      expect(opened.networkPreferenceUnavailable, isTrue);
+
+      store.failing = false;
+      await opened.selectNetwork(EvmNetwork.ethereumSepolia);
+      expect(opened.selectedNetwork, EvmNetwork.ethereumSepolia);
+      expect(opened.networkPreferenceUnavailable, isFalse);
+    });
+
+    test('made last wins, whatever is still being saved', () async {
+      final opened = open();
+      await opened.restoreNetwork();
+      await Future.wait([
+        opened.selectNetwork(EvmNetwork.ethereumSepolia),
+        opened.selectNetwork(EvmNetwork.ethereumMainnet),
+      ]);
+      expect(opened.selectedNetwork, EvmNetwork.ethereumMainnet);
+      expect(
+        await EvmNetworkPreference(store).read(),
+        EvmNetwork.ethereumMainnet,
+      );
+    });
   });
 
   test('notifies listeners as loading state changes', () async {

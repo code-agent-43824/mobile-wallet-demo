@@ -22,6 +22,12 @@ was planned, what shipped, and what's next.
 - Сделано, AND-02 и QA-05. Ноль в `TonTransferService` получил существующий код `txAmountNotPositive`; тесты вводят
   ноль на листе отправки GRAM и Jetton. Обозначения на «Что нашлось» берутся из `nativeSymbol` и
   `BitcoinChain.symbol`.
+- Сделано, QA-01. `EvmNetworkPreference` хранит сеть Ethereum. `ChainDataController.restoreNetwork` читает её до
+  загрузки кошелька, поэтому первый запрос уходит в выбранную сеть. Если выбор не удалось сохранить, сеть не
+  меняется, как на странице TON. На экране ввода фразы три списка сетей; выбор общий со страницами кошелька.
+- Проверено, QA-01. `test/network_restore_test.dart` запускает приложение без сети с выбранной Sepolia, с кэшем и
+  без него: все обращения идут к RPC Sepolia, баланс Mainnet не показывается. Поиск по фразе в Sepolia, Bitcoin
+  Mainnet и TON Testnet — в `test/phrase_import_ui_test.dart`.
 
 ## 2026-12-12 — Проверка Android на тестовых сетях
 

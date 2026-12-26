@@ -12,14 +12,16 @@ class _PhraseImportStage extends StatefulWidget {
   const _PhraseImportStage({
     required this.controller,
     required this.ethereum,
-    required this.ethereumNetwork,
+    required this.chainData,
     this.bitcoinClient,
     this.tonClient,
   });
 
   final WalletFlowController controller;
   final BlockchainProvider ethereum;
-  final EvmNetwork ethereumNetwork;
+
+  /// Holds the Ethereum network choice.
+  final ChainDataController chainData;
   final BitcoinExplorerClient? bitcoinClient;
   final TonCenterClient? tonClient;
 
@@ -42,8 +44,12 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   PhraseAnalysis _analysis = WalletPhrase.analyze('');
   _PhraseStep _step = _PhraseStep.enter;
   bool _showPassphrase = false;
-  BitcoinChain? _chain;
-  TonNetwork? _network;
+  BitcoinChain _chain = BitcoinChainPreference.defaultChain;
+  TonNetwork _network = TonNetworkPreference.defaultNetwork;
+
+  /// A network choice being read or saved: a search must not start on
+  /// another one.
+  bool _choosingNetwork = true;
   PhraseKeys? _keys;
   PhraseDiscovery? _discovery;
   TonKeyScheme? _tonScheme;
@@ -53,11 +59,34 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   int _search = 0;
 
   WalletFlowController get _controller => widget.controller;
+  EvmNetwork get _ethereumNetwork => widget.chainData.selectedNetwork;
 
   @override
   void initState() {
     super.initState();
     _phrase.addListener(_analyze);
+    unawaited(
+      _chooseNetwork(() async {
+        final (chain, network) = await _controller.phraseSearchNetworks();
+        _chain = chain;
+        _network = network;
+      }),
+    );
+  }
+
+  /// Runs one read or save of the network choices; what fails is shown and
+  /// leaves the networks as they were.
+  Future<void> _chooseNetwork(Future<void> Function() action) async {
+    setState(() {
+      _choosingNetwork = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (failure) {
+      _error = failure;
+    }
+    if (mounted) setState(() => _choosingNetwork = false);
   }
 
   @override
@@ -86,28 +115,21 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
     setState(() {
       _step = _PhraseStep.searching;
       _error = null;
-      _chain = null;
-      _network = null;
       _keys = null;
       _discovery = null;
     });
     try {
-      final (chain, network) = await _controller.phraseSearchNetworks();
       final keys = await WalletFlowController.derivePhraseKeys(
         _phrase.text,
         _passphrase.text,
       );
       if (!mounted || search != _search) return;
-      setState(() {
-        _chain = chain;
-        _network = network;
-        _keys = keys;
-      });
+      setState(() => _keys = keys);
       final discovery = await _discoverer.discover(
         keys,
-        bitcoinChain: chain,
-        tonNetwork: network,
-        ethereumNetwork: widget.ethereumNetwork,
+        bitcoinChain: _chain,
+        tonNetwork: _network,
+        ethereumNetwork: _ethereumNetwork,
       );
       if (!mounted || search != _search) return;
       _show(discovery);
@@ -244,6 +266,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         ),
       ],
     ),
+    ..._networks(l10n),
     if (_error case final Object failure) ...[
       _ErrorBanner(message: describeError(l10n, failure)),
       const SizedBox(height: 12),
@@ -254,7 +277,9 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       runSpacing: 12,
       children: [
         FilledButton(
-          onPressed: _analysis.bip39 || _analysis.ton == TonPhraseKind.basic
+          onPressed:
+              !_choosingNetwork &&
+                  (_analysis.bip39 || _analysis.ton == TonPhraseKind.basic)
               ? _find
               : null,
           child: Text(l10n.phraseFindFunds),
@@ -266,6 +291,90 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
       ],
     ),
   ];
+
+  /// Where the search looks, and where the wallet opens after it.
+  List<Widget> _networks(AppLocalizations l10n) {
+    Widget choice<T extends Object>({
+      required String label,
+      required T value,
+      required Map<T, String> options,
+      required Future<void> Function(T) onSelected,
+    }) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: DropdownButtonFormField<T>(
+        // Rebuilt around every choice, so the field always shows the network
+        // in use, also when the new one was not saved.
+        key: ValueKey(('phrase-network', label, value, _choosingNetwork)),
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        items: [
+          for (final MapEntry(key: option, value: name) in options.entries)
+            DropdownMenuItem(
+              value: option,
+              child: Text(name, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: _choosingNetwork
+            ? null
+            : (selected) {
+                if (selected == null || selected == value) return;
+                unawaited(_chooseNetwork(() => onSelected(selected)));
+              },
+      ),
+    );
+
+    return [
+      const SizedBox(height: 8),
+      Text(
+        l10n.phraseNetworksTitle,
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 4),
+      Text(l10n.phraseNetworksBody),
+      choice(
+        label: 'Ethereum',
+        value: _ethereumNetwork,
+        options: {
+          for (final network in EvmNetwork.values)
+            network: _networkLabel(l10n, network),
+        },
+        onSelected: widget.chainData.selectNetwork,
+      ),
+      if (widget.chainData.networkPreferenceUnavailable) ...[
+        const SizedBox(height: 8),
+        _ErrorBanner(message: l10n.ethereumNetworkPreferenceUnavailable),
+      ],
+      choice(
+        label: 'Bitcoin',
+        value: _chain,
+        options: {
+          for (final chain in BitcoinChain.values)
+            chain: _btcChainLabel(l10n, chain),
+        },
+        onSelected: (chain) async {
+          await _controller.selectBitcoinNetwork(chain);
+          _chain = chain;
+        },
+      ),
+      choice(
+        label: 'TON',
+        value: _network,
+        options: {
+          for (final network in TonNetwork.values)
+            network: _tonNetworkLabel(l10n, network),
+        },
+        onSelected: (network) async {
+          await _controller.selectTonNetwork(network);
+          _network = network;
+        },
+      ),
+      const SizedBox(height: 12),
+    ];
+  }
 
   /// What the phrase reads as so far: unknown words with the list words they
   /// may be, then which chains it suits or why it does not.
@@ -329,19 +438,17 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
     const SizedBox(height: 16),
     const LinearProgressIndicator(),
     const SizedBox(height: 16),
-    if (_chain case final chain?)
-      if (_network case final network?)
-        Text(
-          l10n.phraseSearching(
-            [
-              if (_keys?.ethereumAddress != null)
-                _networkLabel(l10n, widget.ethereumNetwork),
-              if (_keys?.bitcoinAccounts.isNotEmpty ?? false)
-                _btcChainLabel(l10n, chain),
-              _tonNetworkLabel(l10n, network),
-            ].join(', '),
-          ),
+    if (_keys case final keys?)
+      Text(
+        l10n.phraseSearching(
+          [
+            if (keys.ethereumAddress != null)
+              _networkLabel(l10n, _ethereumNetwork),
+            if (keys.bitcoinAccounts.isNotEmpty) _btcChainLabel(l10n, _chain),
+            _tonNetworkLabel(l10n, _network),
+          ].join(', '),
         ),
+      ),
     const SizedBox(height: 12),
     if (_keys != null)
       TextButton(onPressed: _skip, child: Text(l10n.phraseSkipSearch)),
@@ -350,8 +457,8 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
   List<Widget> _found(AppLocalizations l10n) {
     final keys = _keys!;
     final discovery = _discovery;
-    final chain = _chain!;
-    final network = _network!;
+    final chain = _chain;
+    final network = _network;
     final theme = Theme.of(context);
     Widget heading(String text) => Padding(
       padding: const EdgeInsets.only(top: 16, bottom: 4),
@@ -445,10 +552,7 @@ class _PhraseImportStageState extends State<_PhraseImportStage> {
         Text(l10n.phraseNothingFound),
       if (keys.ethereumAddress case final address?) ...[
         heading(
-          _networkLabel(
-            l10n,
-            discovery?.ethereumNetwork ?? widget.ethereumNetwork,
-          ),
+          _networkLabel(l10n, discovery?.ethereumNetwork ?? _ethereumNetwork),
         ),
         SelectableText(address),
         if (discovery?.ethereum case final snapshot?) ...[

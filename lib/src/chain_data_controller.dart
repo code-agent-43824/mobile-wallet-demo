@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../l10n/app_localizations.dart';
 import 'blockchain/blockchain_provider.dart';
+import 'blockchain/evm_network_preference.dart';
 import 'blockchain/network_config.dart';
 import 'error_text.dart';
 
@@ -18,13 +19,16 @@ import 'error_text.dart';
 class ChainDataController extends ChangeNotifier {
   ChainDataController({
     required BlockchainProvider blockchainProvider,
-    EvmNetwork initialNetwork = EvmNetwork.ethereumMainnet,
+    EvmNetworkPreference? networkPreference,
     AppLocalizations? messages,
   }) : _blockchainProvider = blockchainProvider,
-       _selectedNetwork = initialNetwork,
+       _networkPreference = networkPreference,
        _messages = messages ?? lookupAppLocalizations(const Locale('ru'));
 
   final BlockchainProvider _blockchainProvider;
+
+  /// Where the choice outlives the process; null keeps it in memory only.
+  final EvmNetworkPreference? _networkPreference;
 
   /// Source of the strings this controller produces. Injected like every other
   /// collaborator because a [ChangeNotifier] has no `BuildContext`; the screen
@@ -33,7 +37,12 @@ class ChainDataController extends ChangeNotifier {
 
   set messages(AppLocalizations value) => _messages = value;
 
-  EvmNetwork _selectedNetwork;
+  EvmNetwork _selectedNetwork = EvmNetworkPreference.defaultNetwork;
+
+  /// The latest network asked for; [_selectedNetwork] follows once it is saved.
+  EvmNetwork _requestedNetwork = EvmNetworkPreference.defaultNetwork;
+  bool _networkPreferenceUnavailable = false;
+  bool _disposed = false;
   WalletChainSnapshot? _snapshot;
   String? _errorMessage;
   bool _isLoading = false;
@@ -48,6 +57,9 @@ class ChainDataController extends ChangeNotifier {
   String? _address;
 
   EvmNetwork get selectedNetwork => _selectedNetwork;
+
+  /// The stored choice could not be read, or the last one not saved.
+  bool get networkPreferenceUnavailable => _networkPreferenceUnavailable;
   WalletChainSnapshot? get snapshot => _snapshot;
   String? get errorMessage => _errorMessage;
   bool get isLoading => _isLoading;
@@ -62,6 +74,25 @@ class ChainDataController extends ChangeNotifier {
   /// True when the shown data came from the local cache because every live
   /// endpoint failed; the redesign shows an offline banner for this.
   bool get isFromCache => _snapshot?.loadedFromCache ?? false;
+
+  /// Takes up the network chosen before the restart. Call it before the first
+  /// [setAddress], so that no request goes to another network first.
+  Future<void> restoreNetwork() async {
+    final preference = _networkPreference;
+    if (preference == null) return;
+    try {
+      _selectedNetwork = _requestedNetwork = await preference.read();
+    } catch (_) {
+      _networkPreferenceUnavailable = true;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   /// Points the controller at [address] and loads its snapshot. Safe to call
   /// repeatedly; a changed address discards the previous snapshot so one
@@ -78,10 +109,27 @@ class ChainDataController extends ChangeNotifier {
   }
 
   /// Switches networks and reloads. The previous network's snapshot is dropped
-  /// immediately so no stale balance is shown under the new network's name.
+  /// at the switch, so no stale balance is shown under the new network's name.
+  /// A choice that cannot be saved is not made, as on the TON page: the next
+  /// start would silently go back on it.
   Future<void> selectNetwork(EvmNetwork network) async {
-    if (network == _selectedNetwork) {
+    if (network == _requestedNetwork) {
       return;
+    }
+    _requestedNetwork = network;
+    if (_networkPreference case final EvmNetworkPreference preference) {
+      try {
+        await preference.save(network);
+      } catch (_) {
+        if (_disposed || _requestedNetwork != network) return;
+        _requestedNetwork = _selectedNetwork;
+        _networkPreferenceUnavailable = true;
+        notifyListeners();
+        return;
+      }
+      if (_disposed || _requestedNetwork != network) return;
+      _networkPreferenceUnavailable = false;
+      if (network == _selectedNetwork) return;
     }
     _selectedNetwork = network;
     _snapshot = null;
@@ -134,5 +182,5 @@ class ChainDataController extends ChangeNotifier {
   }
 
   bool _isCurrent(int refreshId, EvmNetwork network) =>
-      refreshId == _refreshId && network == _selectedNetwork;
+      !_disposed && refreshId == _refreshId && network == _selectedNetwork;
 }

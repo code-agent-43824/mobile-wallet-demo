@@ -21,6 +21,7 @@ import 'auth/external_digest_signer.dart';
 import 'auth/phone_pin.dart';
 import 'auth/wallet_operation_auth.dart';
 import 'blockchain/blockchain_provider.dart';
+import 'blockchain/evm_network_preference.dart';
 import 'blockchain/network_config.dart';
 import 'blockchain/snapshot_cache.dart';
 import '../l10n/app_localizations.dart';
@@ -244,9 +245,16 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
     )..addListener(_onControllerChanged);
     _chainData = ChainDataController(
       blockchainProvider: widget.blockchainProvider,
+      networkPreference: EvmNetworkPreference(widget.store),
     )..addListener(_onChainDataChanged);
-    _controller.loadInitialState();
+    unawaited(_open());
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// The stored network first: the wallet's first request goes to it.
+  Future<void> _open() async {
+    await _chainData.restoreNetwork();
+    if (mounted) await _controller.loadInitialState();
   }
 
   /// Feeds lock-on-open: the controller decides whether the time away was long
@@ -746,7 +754,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
         return _PhraseImportStage(
           controller: controller,
           ethereum: widget.blockchainProvider,
-          ethereumNetwork: _chainData.selectedNetwork,
+          chainData: _chainData,
           bitcoinClient: widget.bitcoinClient,
           tonClient: widget.tonClient,
         );

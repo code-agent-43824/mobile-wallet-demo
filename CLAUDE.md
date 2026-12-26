@@ -82,7 +82,8 @@ Bitcoin is an HD wallet from the wallet's phrase (owner decisions, `docs/JOURNAL
 
 `WalletFlowController` owns the state machine, custody/backend instances, dependencies, and domain actions.
 `WalletFlowScreen` listens to it and composes the current stage; it does not own the vault lifecycle.
-`ChainDataController` owns network/snapshot/loading state so several tabs can render it. The
+`ChainDataController` owns network/snapshot/loading state so several tabs can render it; the network choice is
+kept by `EvmNetworkPreference` and restored before the wallet loads, so the first request already goes to it. The
 presentational widgets remain library-private in `wallet_flow_screen_widgets.dart`,
 `wallet_flow_screen_onboarding.dart`, `wallet_flow_screen_unlocked.dart`, `wallet_flow_screen_tabs.dart`, and
 `wallet_flow_screen_connections.dart`. Part files share imports from `wallet_flow_screen.dart`; add UI imports

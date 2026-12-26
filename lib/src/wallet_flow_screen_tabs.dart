@@ -716,6 +716,11 @@ class _WalletTabState extends State<_WalletTab> {
         ),
         const SizedBox(height: NocturneSpacing.x6),
 
+        if (chainData.networkPreferenceUnavailable) ...[
+          _ErrorBanner(message: l10n.ethereumNetworkPreferenceUnavailable),
+          const SizedBox(height: NocturneSpacing.x6),
+        ],
+
         if (chainData.isInitialLoad)
           const _BalanceSkeleton()
         else ...[
