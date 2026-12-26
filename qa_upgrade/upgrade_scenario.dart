@@ -57,6 +57,9 @@ class UpgradeScenario {
   final Widget app;
   var stage = 'START';
 
+  /// The pairing topic of the dApp's link, once there is one.
+  String? _topic;
+
   void mark(String status, String id) => debugPrint('QAUP_${status}_$id');
 
   Future<void> step(String id, Future<void> Function() body) async {
@@ -213,7 +216,18 @@ class UpgradeScenario {
     });
     await step('NEW_URI', () async {
       final uri = (await peer('pair'))['uri'] as String;
-      await fill(find.widgetWithText(TextField, 'wc: URI'), uri);
+      _topic = Uri.parse(uri).path.split('@').first;
+      final field = find.widgetWithText(TextField, 'wc: URI');
+      await fill(field, uri);
+      // The emulator's own keyboard can put back the refused link typed here
+      // before (see WidgetTester.enterText on a real IME connection).
+      final entered = t.widget<TextField>(field).controller!;
+      if (entered.text != uri) {
+        mark('CHECK', 'FIELD_KEPT_THE_OLD_LINK');
+        entered.text = uri;
+        await pump(500);
+      }
+      require(entered.text == uri);
       await tap('Подключить');
       await proposal();
       await tap('Одобрить');
@@ -316,7 +330,12 @@ class UpgradeScenario {
     for (final MapEntry(key: pattern, value: name) in _reownEvents.entries) {
       final match = pattern.firstMatch(text);
       if (match == null) continue;
-      final code = name == 'LINK_CLOSED' ? '_${match.group(1)}' : '';
+      final code = switch (name) {
+        'LINK_CLOSED' => '_${match.group(1)}',
+        'SUBSCRIBE' || 'SUBSCRIBED' || 'RESUBSCRIBE' when _topic != null =>
+          text.contains(_topic!) ? '_DAPP_TOPIC' : '_OTHER_TOPIC',
+        _ => '',
+      };
       final kind = name.endsWith('FAILED')
           ? '_${RegExp(r'\w*(Exception|Error|Bad state)').firstMatch(text)?.group(0)?.replaceAll(' ', '') ?? 'OTHER'}'
           : '';
