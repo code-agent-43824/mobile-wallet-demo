@@ -2,7 +2,8 @@
 # Plays the update from v1.70.0 on the booted emulator; see README.md.
 # Needs before.apk, after.apk and published.apk in $APKS, and the dApp peer's
 # npm package. Prints only the scenario's markers.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "run.sh stopped at line $LINENO."' ERR
 
 pkg=com.example.mobile_wallet_demo
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,10 +28,11 @@ new_markers() {
 # start_until <last marker> <seconds>: starts the app, switches the network
 # when the scenario asks for it, and stops at the marker, a failure or a crash.
 start_until() {
-  local goal="$1" deadline=$((SECONDS + $2)) marker found
+  local goal="$1" begun=$SECONDS deadline=$((SECONDS + $2)) marker found seen=''
   adb logcat -c
   shown=0
-  adb shell am start -W "$pkg/.MainActivity" | grep 'Status: ok' >/dev/null
+  # Not -W: it reports a timeout when a debug build is slow to draw.
+  adb shell am start "$pkg/.MainActivity" >/dev/null
   while ((SECONDS < deadline)); do
     found="$(new_markers)"
     while read -r marker; do
@@ -44,7 +46,9 @@ start_until() {
         "$goal") return 0 ;;
       esac
     done <<<"$found"
-    if ! adb shell -n pidof "$pkg" >/dev/null; then
+    if adb shell -n pidof "$pkg" >/dev/null; then
+      seen=yes
+    elif [[ -n $seen ]] || ((SECONDS - begun > 60)); then
       echo 'The app is not running.'
       adb logcat -d -b crash | grep -oE 'FATAL EXCEPTION|signal [0-9]+ \([A-Z]+\)' | head -3 || true
       return 1
