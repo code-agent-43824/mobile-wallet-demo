@@ -11,22 +11,28 @@ final RegExp _restoredMarker = RegExp(
 );
 
 Future<void> main(List<String> args) async {
-  if (args.length != 1 || args.single.isEmpty) {
+  final checkPin = args.length == 2 && args.last == '--check-pin';
+  if ((!checkPin && args.length != 1) || args.first.isEmpty) {
     stderr.writeln(
       'Usage: dart scripts/smoke/persistence_smoke.dart '
-      '<device-id|linux|macos|windows>',
+      '<device-id|linux|macos|windows> [--check-pin]',
     );
     exitCode = 64;
     return;
   }
 
-  final device = args.single;
+  final device = args.first;
   final create = await _runFlutterTest(device, 'create');
   if (create.exitCode != 0) {
     exitCode = create.exitCode;
     return;
   }
 
+  if (checkPin && !create.output.contains('SMOKE_LOCK_ENABLED')) {
+    stderr.writeln('Lock on open was not enabled.');
+    exitCode = 1;
+    return;
+  }
   final addresses = _addressMarker.allMatches(create.output).toList();
   if (addresses.length != 1) {
     stderr.writeln(
@@ -41,6 +47,13 @@ Future<void> main(List<String> args) async {
   final verify = await _runFlutterTest(device, 'verify');
   if (verify.exitCode != 0) {
     exitCode = verify.exitCode;
+    return;
+  }
+  if (checkPin &&
+      (!verify.output.contains('SMOKE_LOCK_REJECTED_WRONG_PIN') ||
+          !verify.output.contains('SMOKE_LOCK_UNLOCKED'))) {
+    stderr.writeln('The locked start did not check both PIN attempts.');
+    exitCode = 1;
     return;
   }
   final restored = _restoredMarker.allMatches(verify.output).toList();

@@ -22,6 +22,8 @@ const Duration _androidPhraseTimeout = Duration(minutes: 10);
 const Duration _walletSaveTimeout = Duration(minutes: 5);
 final RegExp _addressPattern = RegExp(r'^0x[0-9a-fA-F]{40}$');
 
+const _testPin = '1234';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -72,8 +74,8 @@ void main() {
     if (pinTitle.evaluate().isEmpty) await _tapWhenShown(tester, onPhone);
     await _waitFor(tester, pinTitle);
     final pinFields = find.byType(TextField);
-    await tester.enterText(pinFields.at(0), '1234');
-    await tester.enterText(pinFields.at(1), '1234');
+    await tester.enterText(pinFields.at(0), _testPin);
+    await tester.enterText(pinFields.at(1), _testPin);
     await tester.pump();
     await _tapWhenShown(tester, find.text('Создать кошелёк'));
 
@@ -104,6 +106,9 @@ void main() {
 
     // The address is public. The PIN and the phrase never leave the app.
     final address = await _readAddress(tester);
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await _enableLockOnOpen(tester);
+    }
     // ignore: avoid_print
     print('SMOKE_WALLET_ADDRESS=$address');
   });
@@ -112,6 +117,9 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const MobileWalletDemoApp(locale: Locale('ru')));
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await _checkLockedStart(tester);
+    }
     final restoredAddress = await _readAddress(tester);
     // The host compares this public address with the create phase's output.
     // ignore: avoid_print
@@ -119,9 +127,61 @@ void main() {
   });
 }
 
-/// Reads the address from the «Получить» sheet on the wallet tab, where the
-/// app opens. A test cannot tap UIKit's native tab bar on iOS 26+, so the
-/// smoke stays off the other tabs.
+Future<void> _enableLockOnOpen(WidgetTester tester) async {
+  await _tapWhenShown(tester, find.text('Закрыть'));
+  await tester.pump(const Duration(milliseconds: 600));
+  final nativeBar = find.byType(UIKitTabBar);
+  if (nativeBar.evaluate().isNotEmpty) {
+    // The native button lives outside Flutter. Deliver its selection callback
+    // and exercise the real settings screen and platform store from there.
+    tester.widget<UIKitTabBar>(nativeBar).onSelected('settings');
+    await tester.pump();
+  } else {
+    await _tapWhenShown(tester, find.text('Настройки'));
+  }
+  final label = find.text('Запрашивать PIN при открытии');
+  await _waitFor(tester, label);
+  final tile = find.ancestor(of: label, matching: find.byType(SwitchListTile));
+  expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+  await _tapWhenShown(tester, label);
+  // The switch reflects the controller's value only after storage succeeds.
+  await _waitFor(
+    tester,
+    find.ancestor(
+      of: label,
+      matching: find.byWidgetPredicate((w) => w is SwitchListTile && w.value),
+    ),
+  );
+  debugPrint('SMOKE_LOCK_ENABLED');
+}
+
+Future<void> _checkLockedStart(WidgetTester tester) async {
+  final locked = find.text('Кошелёк заблокирован');
+  await _waitFor(tester, locked);
+  expect(find.text('Получить'), findsNothing);
+  Future<void> unlock(String digits) async {
+    for (final digit in digits.split('')) {
+      await _tapWhenShown(tester, find.byKey(ValueKey('pin-key-$digit')));
+    }
+    await _tapWhenShown(tester, find.text('Разблокировать'));
+  }
+
+  await unlock('0000');
+  await _waitFor(
+    tester,
+    find.text('Неверный PIN.'),
+    timeout: _walletSaveTimeout,
+  );
+  expect(locked, findsOneWidget);
+  expect(find.text('Получить'), findsNothing);
+  debugPrint('SMOKE_LOCK_REJECTED_WRONG_PIN');
+  await unlock(_testPin);
+  await _waitFor(tester, find.text('Получить'), timeout: _walletSaveTimeout);
+  expect(locked, findsNothing);
+  debugPrint('SMOKE_LOCK_UNLOCKED');
+}
+
+/// Reads the public address from the receive sheet on the wallet tab.
 Future<String> _readAddress(WidgetTester tester) async {
   await _tapWhenShown(tester, find.text('Получить'));
   await _waitFor(tester, find.text('Копировать адрес'));

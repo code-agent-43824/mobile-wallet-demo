@@ -77,5 +77,5 @@ echo "UDID: $udid"
 flutter pub get
 flutter build ios --simulator --debug --dart-define-from-file=dart_defines.json
 bash scripts/smoke/ios_simulator_smoke.sh build/ios/iphonesimulator/Runner.app "$udid"
-echo "RESULT: Xcode 27 simulator launch and wallet persistence smoke passed."
+echo "RESULT: Xcode 27 simulator launch, PIN lock and wallet persistence passed."
 echo "Evidence: $OUT_DIR"

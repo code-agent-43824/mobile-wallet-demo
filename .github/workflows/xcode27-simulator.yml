@@ -4,6 +4,14 @@ name: Xcode 27 simulator smoke
 # standard macos-latest image uses Xcode 26, so this preview runner is explicit.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - integration_test/smoke_test.dart
+      - scripts/smoke/persistence_smoke.dart
+      - scripts/smoke/ios_simulator_smoke.sh
+      - scripts/smoke/xcode27_simulator.sh
+      - .github/workflows/xcode27-simulator.yml
 
 permissions:
   contents: read

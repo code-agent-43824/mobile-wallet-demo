@@ -41,4 +41,4 @@ xcrun simctl bootstatus "$udid" -b
 bash scripts/smoke/launch_check_ios_simulator.sh "$app" "$udid"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 xcrun simctl uninstall "$udid" "$bundle_id" || true
-dart scripts/smoke/persistence_smoke.dart "$udid"
+dart scripts/smoke/persistence_smoke.dart "$udid" --check-pin
