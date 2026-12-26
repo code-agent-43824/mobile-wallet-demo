@@ -156,7 +156,7 @@ void main() {
     expect(relay.subscribed, contains(topic));
   }, timeout: const Timeout(Duration(minutes: 1)));
 
-  // What a phone is left with when it moves from mobile data to Wi-Fi.
+  // A socket that stays open and carries nothing.
   test('pairs over a new link when the open one no longer answers', () async {
     final relay = _Relay(0);
     await relay.start();
