@@ -16,6 +16,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
+// The library Reown logs with; it comes with reown_walletkit.
+// ignore: depend_on_referenced_packages
+import 'package:logger/logger.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
@@ -170,6 +173,7 @@ class UpgradeScenario {
   }
 
   Future<void> networks() async {
+    Logger.addLogListener(_reownEvent);
     await start();
     await step('PIN_AFTER_RESTART', () async {
       await wait(find.text('Кошелёк заблокирован'));
@@ -253,7 +257,13 @@ class UpgradeScenario {
     final retry = find.text('Подключиться снова');
     while (find.text('WalletConnect доступен').evaluate().isEmpty) {
       require(DateTime.now().isBefore(deadline));
-      if (retry.evaluate().isNotEmpty) await tapOn(retry);
+      if (retry.evaluate().isNotEmpty) {
+        try {
+          await tapOn(retry);
+        } catch (_) {
+          // The link came back by itself and took the button away.
+        }
+      }
       await pump(3000);
     }
   }
@@ -279,6 +289,43 @@ class UpgradeScenario {
       if (now != seen) mark('CHECK', 'WAITING_$now');
       seen = now;
       await pump(500);
+    }
+  }
+
+  /// What Reown reports about its link and messages. Only these names and the
+  /// kind of an error are printed: the messages carry topics and keys.
+  static final _reownEvents = {
+    RegExp(r': Connected to relay'): 'LINK_OPEN',
+    RegExp(r'Handling relay close, code: (\w+)'): 'LINK_CLOSED',
+    RegExp(r'Disconnecting from relay'): 'DISCONNECT',
+    RegExp(r'_connect (error|timeout)'): 'CONNECT_FAILED',
+    RegExp(r'\] subscribe, '): 'SUBSCRIBE',
+    RegExp(r'_onSubscribe: Topic'): 'SUBSCRIBE_FAILED',
+    RegExp(r'_onSubscribe, topic'): 'SUBSCRIBED',
+    RegExp(r'Resubscribe to pairing'): 'RESUBSCRIBE',
+    RegExp(r'_handleSubscription'): 'MESSAGE',
+    RegExp(r'Ignoring Message'): 'MESSAGE_IGNORED',
+    RegExp(r'_onSessionProposeRequest'): 'PROPOSAL',
+    RegExp(r'Connectivity changed'): 'CONNECTIVITY',
+    RegExp(r'fetching public error'): 'VERIFY_KEY_FAILED',
+    RegExp(r'resolve error'): 'VERIFY_FAILED',
+  };
+
+  void _reownEvent(LogEvent event) {
+    final text = '${event.message}';
+    for (final MapEntry(key: pattern, value: name) in _reownEvents.entries) {
+      final match = pattern.firstMatch(text);
+      if (match == null) continue;
+      final code = name == 'LINK_CLOSED' ? '_${match.group(1)}' : '';
+      final kind = name.endsWith('FAILED')
+          ? '_${RegExp(r'\w*(Exception|Error|Bad state)').firstMatch(text)?.group(0)?.replaceAll(' ', '') ?? 'OTHER'}'
+          : '';
+      mark('CHECK', 'REOWN_$name$code$kind');
+      return;
+    }
+    if (event.level.value >= Level.error.value) {
+      final source = RegExp(r'^\[(\w+)\]').firstMatch(text)?.group(1);
+      mark('CHECK', 'REOWN_ERROR_IN_${source ?? 'OTHER'}');
     }
   }
 
