@@ -8,7 +8,7 @@ part of 'wallet_flow_screen.dart';
 class _ConnectionsStage extends StatefulWidget {
   const _ConnectionsStage({
     required this.controller,
-    required this.isAvailable,
+    required this.walletConnect,
     required this.sessions,
     required this.pendingProposal,
     required this.pendingRequest,
@@ -48,7 +48,7 @@ class _ConnectionsStage extends StatefulWidget {
 
   /// Read by the confirmation sheet for the operation's live progress.
   final WalletFlowController controller;
-  final bool isAvailable;
+  final WalletConnectService walletConnect;
   final List<WalletConnectSession> sessions;
   final WalletConnectSessionProposal? pendingProposal;
   final WalletConnectRequest? pendingRequest;
@@ -281,11 +281,7 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            _StatusChip(
-              label: widget.isAvailable
-                  ? l10n.wcAvailable
-                  : l10n.wcNotConfigured,
-            ),
+            _RelayStatus(service: widget.walletConnect),
             _StatusChip(label: l10n.wcActiveSessionsCount(sessions.length)),
           ],
         ),
@@ -307,7 +303,7 @@ class _ConnectionsStageState extends State<_ConnectionsStage> {
           runSpacing: 8,
           children: [
             FilledButton.icon(
-              onPressed: widget.isAvailable ? _pair : null,
+              onPressed: widget.walletConnect.isAvailable ? _pair : null,
               icon: const Icon(Icons.link),
               label: Text(l10n.wcPair),
             ),
@@ -1485,6 +1481,45 @@ class _AirGapProgress extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Whether WalletConnect can be used right now: the state of its relay link,
+/// with a retry when the link is down.
+class _RelayStatus extends StatelessWidget {
+  const _RelayStatus({required this.service});
+
+  final WalletConnectService service;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    if (!service.isAvailable) return _StatusChip(label: l10n.wcNotConfigured);
+    return StreamBuilder<WalletConnectRelayState>(
+      stream: service.relayStateChanges,
+      builder: (context, _) {
+        final state = service.relayState;
+        return Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _StatusChip(
+              label: switch (state) {
+                WalletConnectRelayState.connecting => l10n.wcConnecting,
+                WalletConnectRelayState.ready => l10n.wcAvailable,
+                WalletConnectRelayState.offline => l10n.wcOffline,
+              },
+            ),
+            if (state == WalletConnectRelayState.offline)
+              TextButton.icon(
+                onPressed: () => unawaited(service.reconnect()),
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.wcReconnect),
+              ),
+          ],
+        );
+      },
     );
   }
 }

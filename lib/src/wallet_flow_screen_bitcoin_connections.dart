@@ -396,6 +396,8 @@ class _BitcoinConnectionsPageState extends State<_BitcoinConnectionsPage> {
         .where((session) => session.accounts.contains(_caipAccount))
         .toList();
     return [
+      _RelayStatus(service: _wc),
+      const SizedBox(height: NocturneSpacing.x3),
       Text(l10n.btcWcIntro),
       const SizedBox(height: NocturneSpacing.x4),
       TextField(

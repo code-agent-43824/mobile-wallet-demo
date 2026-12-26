@@ -853,7 +853,7 @@ packages:
     source: hosted
     version: "1.1.1"
   reown_core:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: reown_core
       sha256: fb1b81e1d1888ca010183ff374bd8a30ff18e443511f1d05069defb90bb6de19

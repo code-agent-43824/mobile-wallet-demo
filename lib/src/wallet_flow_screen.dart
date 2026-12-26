@@ -789,7 +789,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       case WalletFlowStage.connections:
         return _ConnectionsStage(
           controller: controller,
-          isAvailable: controller.isWalletConnectAvailable,
+          walletConnect: widget.walletConnectService,
           sessions: controller.walletConnectSessions,
           pendingProposal: controller.pendingProposal,
           pendingRequest: controller.pendingRequest,

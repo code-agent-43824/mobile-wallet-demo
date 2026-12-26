@@ -28,6 +28,11 @@ was planned, what shipped, and what's next.
 - Проверено, QA-01. `test/network_restore_test.dart` запускает приложение без сети с выбранной Sepolia, с кэшем и
   без него: все обращения идут к RPC Sepolia, баланс Mainnet не показывается. Поиск по фразе в Sepolia, Bitcoin
   Mainnet и TON Testnet — в `test/phrase_import_ui_test.dart`.
+- Сделано, QA-02. `WalletConnectService.relayState` показывает связь с relay, `reconnect` поднимает её заново.
+  `_RelayStatus` стоит на «Связях», в подключениях TON и Bitcoin. Перед `pair` сервис восстанавливает связь.
+- Проверено, QA-02. `test/reown_relay_link_test.dart` запускает настоящий клиент Reown против WebSocket-сервера на
+  этой же машине: старт без связи, повтор, закрытие кодом 4001, новый URI после восстановления. С настоящим relay и
+  на устройстве не проверялось.
 
 ## 2026-12-12 — Проверка Android на тестовых сетях
 

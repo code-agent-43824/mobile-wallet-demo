@@ -4,11 +4,16 @@ import 'dart:async';
 
 import 'package:reown_walletkit/reown_walletkit.dart';
 
+import 'reown_relay_fake.dart';
+
 /// The relay as a Bitcoin dApp drives it: pairing brings its proposal,
 /// approval opens a session, requests arrive and answers are recorded.
 class BitcoinDappKit implements IReownWalletKit {
   static const testnet4 = 'bip122:00000000da84f2bafbbc53dee25a72ae';
   static const mainnet = 'bip122:000000000019d6689c085ae165831e93';
+
+  @override
+  final FakeReownCore core = FakeReownCore();
 
   final _proposal = Event<SessionProposalEvent>();
   final _request = Event<SessionRequestEvent>();

@@ -8,6 +8,8 @@ import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_inbound.dart
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
 import 'package:reown_walletkit/reown_walletkit.dart';
 
+import 'fixtures/reown_relay_fake.dart';
+
 const String _topic = 'session-topic';
 const String _address = '0x1111111111111111111111111111111111111111';
 
@@ -16,6 +18,9 @@ const String _address = '0x1111111111111111111111111111111111111111';
 /// future for it never completes.
 class _SignClientDappKit implements IReownWalletKit {
   _SignClientDappKit(this.session);
+
+  @override
+  final FakeReownCore core = FakeReownCore();
 
   SessionData session;
   final List<Map<String, Namespace>> updates = <Map<String, Namespace>>[];

@@ -196,19 +196,34 @@ abstract final class DappErrorText {
       'is on $requestChain.';
 }
 
+/// The link to the WalletConnect relay, over which everything between the
+/// wallet and a dApp travels.
+enum WalletConnectRelayState { connecting, ready, offline }
+
 /// Wallet-side WalletConnect v2 service: external dApps pair with this wallet,
 /// send signing requests, and the wallet approves and signs with the on-device
 /// vault. This is the injectable seam (Phase 9). The real `reown_walletkit`
 /// implementation arrives in chunk 9.2; [UnavailableWalletConnectService] is the
 /// shippable default until then, and [FakeWalletConnectService] drives tests.
 abstract interface class WalletConnectService {
-  /// Whether a real relay-backed client is configured and usable.
+  /// Whether a real relay-backed client is configured in this build. Whether
+  /// it can be reached right now is [relayState].
   bool get isAvailable;
+
+  /// The relay link as it is now.
+  WalletConnectRelayState get relayState;
+
+  /// Emits every change of [relayState].
+  Stream<WalletConnectRelayState> get relayStateChanges;
+
+  /// Tries the relay again after a failure; [relayState] tells the outcome.
+  Future<void> reconnect();
 
   /// Initializes the underlying client (idempotent).
   Future<void> init();
 
-  /// Pairs with a dApp using a `wc:` URI (from a QR scan or paste).
+  /// Pairs with a dApp using a `wc:` URI (from a QR scan or paste), first
+  /// bringing the relay link back if it is down.
   Future<void> pair({required String uri});
 
   /// Incoming session proposals awaiting approve/reject.
@@ -283,6 +298,16 @@ class UnavailableWalletConnectService implements WalletConnectService {
 
   @override
   bool get isAvailable => false;
+
+  @override
+  WalletConnectRelayState get relayState => WalletConnectRelayState.offline;
+
+  @override
+  Stream<WalletConnectRelayState> get relayStateChanges =>
+      const Stream<WalletConnectRelayState>.empty();
+
+  @override
+  Future<void> reconnect() async {}
 
   @override
   Future<void> init() async {}
@@ -397,8 +422,33 @@ class FakeWalletConnectService implements WalletConnectService {
 
   int _idSeq = 0;
 
+  final StreamController<WalletConnectRelayState> _relay =
+      StreamController<WalletConnectRelayState>.broadcast();
+
+  /// False keeps [reconnect] and [pair] from bringing the relay back.
+  bool relayReachable = true;
+
   @override
   bool get isAvailable => true;
+
+  @override
+  WalletConnectRelayState relayState = WalletConnectRelayState.ready;
+
+  @override
+  Stream<WalletConnectRelayState> get relayStateChanges => _relay.stream;
+
+  /// Test/demo hook: the relay link changes on its own.
+  void simulateRelay(WalletConnectRelayState state) {
+    relayState = state;
+    _relay.add(state);
+  }
+
+  @override
+  Future<void> reconnect() async => simulateRelay(
+    relayReachable
+        ? WalletConnectRelayState.ready
+        : WalletConnectRelayState.offline,
+  );
 
   @override
   Future<void> init() async {}
@@ -408,6 +458,12 @@ class FakeWalletConnectService implements WalletConnectService {
     if (!uri.startsWith('wc:')) {
       throw const WalletConnectServiceException.coded(
         AppErrorCode.wcInvalidUri,
+      );
+    }
+    if (relayState != WalletConnectRelayState.ready) await reconnect();
+    if (relayState != WalletConnectRelayState.ready) {
+      throw const WalletConnectServiceException.coded(
+        AppErrorCode.wcNotInitialized,
       );
     }
     if (!proposeOnPair) {
@@ -540,5 +596,6 @@ class FakeWalletConnectService implements WalletConnectService {
     await _proposals.close();
     await _requests.close();
     await _sessions.close();
+    await _relay.close();
   }
 }

@@ -26,9 +26,13 @@ import 'wc_config.dart';
 /// tests, and this path is validated by on-device dogfooding.
 class ReownWalletConnectService
     implements TonWalletConnectService, BitcoinWalletConnectService {
-  ReownWalletConnectService({String? projectId, PairingMetadata? metadata})
-    : _projectId = projectId ?? wcProjectId,
-      _metadata = metadata ?? _defaultMetadata;
+  ReownWalletConnectService({
+    String? projectId,
+    PairingMetadata? metadata,
+    @visibleForTesting String relayUrl = ReownConstants.DEFAULT_RELAY_URL,
+  }) : _projectId = projectId ?? wcProjectId,
+       _metadata = metadata ?? _defaultMetadata,
+       _relayUrl = relayUrl;
 
   /// Wraps an already created [kit], skipping [init]'s relay connection, so
   /// tests can stand in for the dApp side.
@@ -36,6 +40,7 @@ class ReownWalletConnectService
   ReownWalletConnectService.withKit(IReownWalletKit kit, {bool listen = false})
     : _projectId = 'test',
       _metadata = _defaultMetadata,
+      _relayUrl = ReownConstants.DEFAULT_RELAY_URL,
       _kit = kit {
     if (listen) _subscribe(kit);
   }
@@ -49,9 +54,11 @@ class ReownWalletConnectService
 
   final String _projectId;
   final PairingMetadata _metadata;
+  final String _relayUrl;
 
   IReownWalletKit? _kit;
   Future<void>? _initializing;
+  Future<void>? _reconnecting;
   bool _disposed = false;
   bool _subscribed = false;
 
@@ -61,6 +68,9 @@ class ReownWalletConnectService
       StreamController<WalletConnectRequest>.broadcast();
   final StreamController<List<WalletConnectSession>> _sessions =
       StreamController<List<WalletConnectSession>>.broadcast();
+  final StreamController<WalletConnectRelayState> _relay =
+      StreamController<WalletConnectRelayState>.broadcast();
+  WalletConnectRelayState? _announcedRelay;
   final _ton = _SideChannel('ton');
   final _bitcoin = _SideChannel('bip122');
   late final List<_SideChannel> _sides = [_ton, _bitcoin];
@@ -73,13 +83,60 @@ class ReownWalletConnectService
   bool get isAvailable => _projectId.isNotEmpty;
 
   @override
-  Future<void> init() =>
-      _kit != null ? Future<void>.value() : _initializing ??= _initialize();
+  WalletConnectRelayState get relayState {
+    if (_initializing != null || _reconnecting != null) {
+      return WalletConnectRelayState.connecting;
+    }
+    return _kit?.core.relayClient.isConnected ?? false
+        ? WalletConnectRelayState.ready
+        : WalletConnectRelayState.offline;
+  }
+
+  @override
+  Stream<WalletConnectRelayState> get relayStateChanges => _relay.stream;
+
+  /// Reown announces a connection and a failed attempt, but a socket the
+  /// other side closed only shows in `isConnected`, so its heartbeat, which
+  /// brings such a socket back, is listened to as well.
+  void _relayChanged([Object? _]) {
+    final state = relayState;
+    if (_relay.isClosed || state == _announcedRelay) return;
+    _announcedRelay = state;
+    _relay.add(state);
+  }
+
+  @override
+  Future<void> reconnect() {
+    final kit = _kit;
+    if (kit == null) return init();
+    final running = _reconnecting ??= _connectRelay(kit);
+    _relayChanged();
+    return running;
+  }
+
+  Future<void> _connectRelay(IReownWalletKit kit) async {
+    try {
+      // Reports a failure through its error event, not by throwing.
+      await kit.core.relayClient.connect();
+    } finally {
+      _reconnecting = null;
+      _relayChanged();
+    }
+  }
+
+  @override
+  Future<void> init() {
+    if (_kit != null) return Future<void>.value();
+    final running = _initializing ??= _initialize();
+    _relayChanged();
+    return running;
+  }
 
   Future<void> _initialize() async {
     try {
       final kit = await ReownWalletKit.createInstance(
         projectId: _projectId,
+        relayUrl: _relayUrl,
         metadata: _metadata,
       );
       if (_disposed) return;
@@ -87,11 +144,11 @@ class ReownWalletConnectService
       _kit = kit;
       _emitSessions();
     } catch (_) {
-      // Relay unreachable / init failure: stay constructed but inert. The UI
-      // shows availability from [isAvailable]; pair/respond then surface a clear
-      // error rather than crashing the (unawaited) init.
+      // Init failure: stay constructed but inert, with [relayState] offline;
+      // [reconnect] starts over.
     } finally {
       _initializing = null;
+      _relayChanged();
     }
   }
 
@@ -100,6 +157,11 @@ class ReownWalletConnectService
     kit.onSessionRequest.subscribe(_onRequest);
     kit.onSessionConnect.subscribe(_onSessionConnect);
     kit.onSessionDelete.subscribe(_onSessionDelete);
+    final core = kit.core;
+    core.relayClient.onRelayClientConnect.subscribe(_relayChanged);
+    core.relayClient.onRelayClientDisconnect.subscribe(_relayChanged);
+    core.relayClient.onRelayClientError.subscribe(_relayChanged);
+    core.heartbeat.onPulse.subscribe(_relayChanged);
     _subscribed = true;
   }
 
@@ -123,7 +185,19 @@ class ReownWalletConnectService
         AppErrorCode.wcInvalidUri,
       );
     }
-    await _requireKit().pair(uri: parsed);
+    await (await _connectedKit()).pair(uri: parsed);
+  }
+
+  /// The kit with its relay link up. Reown accepts a pairing without one and
+  /// loses it silently.
+  Future<IReownWalletKit> _connectedKit() async {
+    if (relayState != WalletConnectRelayState.ready) await reconnect();
+    if (relayState != WalletConnectRelayState.ready) {
+      throw const WalletConnectServiceException.coded(
+        AppErrorCode.wcNotInitialized,
+      );
+    }
+    return _requireKit();
   }
 
   @override
@@ -147,10 +221,10 @@ class ReownWalletConnectService
         AppErrorCode.wcInvalidUri,
       );
     }
-    await init();
+    final kit = await _connectedKit();
     side.pairings.add(identity.first);
     try {
-      await _requireKit().pair(uri: parsed);
+      await kit.pair(uri: parsed);
     } catch (_) {
       side.pairings.remove(identity.first);
       rethrow;
@@ -444,10 +518,16 @@ class ReownWalletConnectService
       kit.onSessionRequest.unsubscribe(_onRequest);
       kit.onSessionConnect.unsubscribe(_onSessionConnect);
       kit.onSessionDelete.unsubscribe(_onSessionDelete);
+      final core = kit.core;
+      core.relayClient.onRelayClientConnect.unsubscribe(_relayChanged);
+      core.relayClient.onRelayClientDisconnect.unsubscribe(_relayChanged);
+      core.relayClient.onRelayClientError.unsubscribe(_relayChanged);
+      core.heartbeat.onPulse.unsubscribe(_relayChanged);
     }
     await _proposals.close();
     await _requests.close();
     await _sessions.close();
+    await _relay.close();
     for (final side in _sides) {
       await side.changes.close();
     }

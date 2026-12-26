@@ -246,6 +246,8 @@ class _TonConnectionsSheetState extends State<_TonConnectionsSheet> {
               onPressed: _busy ? null : () => _connect(() async => _link.text),
               child: Text(l10n.tonConnectAction),
             ),
+            if (_wc case final TonWalletConnectService wc when wc.isAvailable)
+              _RelayStatus(service: wc),
             Wrap(
               spacing: 12,
               children: [
