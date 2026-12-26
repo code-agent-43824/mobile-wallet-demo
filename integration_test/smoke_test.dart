@@ -1,5 +1,6 @@
 // Release smoke scenario with real platform storage and network. The create
 // and verify phases run in separate app processes on an isolated CI runner.
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 // Flutter 3.50 deprecates the library in favour of package:material_ui;
 // see docs/PLAN.md for the migration.
 // ignore: deprecated_member_use
@@ -11,6 +12,10 @@ import 'package:uikit_tab_bar/uikit_tab_bar.dart';
 
 /// The first chain read is real, so allow time for a slow emulator or RPC.
 const Duration _stepTimeout = Duration(minutes: 2);
+
+/// Finding a phrase valid for both BIP-39 and TON takes a variable number
+/// of attempts, which can be slow on the Android debug emulator.
+const Duration _androidPhraseTimeout = Duration(minutes: 10);
 
 /// The Android emulator runs the app in debug mode, including the vault's
 /// full 600k PBKDF2 rounds. Saving can exceed the normal UI wait there.
@@ -25,10 +30,18 @@ void main() {
     await tester.pumpWidget(const MobileWalletDemoApp(locale: Locale('ru')));
 
     await _tapWhenShown(tester, find.text('Создать кошелёк'));
+    final generation = Stopwatch()..start();
     await _tapWhenShown(tester, find.text('Создать фразу'));
 
     // The words stay in the app: the check types three of them back.
-    await _waitFor(tester, find.byKey(const ValueKey('phrase-word-23')));
+    await _waitFor(
+      tester,
+      find.byKey(const ValueKey('phrase-word-23')),
+      timeout: defaultTargetPlatform == TargetPlatform.android
+          ? _androidPhraseTimeout
+          : _stepTimeout,
+    );
+    debugPrint('SMOKE_PHRASE_READY_MS=${generation.elapsedMilliseconds}');
     final words = [
       for (var index = 0; index < 24; index++)
         tester.widget<Text>(find.byKey(ValueKey('phrase-word-$index'))).data!,
