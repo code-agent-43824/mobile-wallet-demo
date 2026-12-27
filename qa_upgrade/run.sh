@@ -74,6 +74,15 @@ installed_at() {
 # The scenario's markers must not be pushed out by other output.
 adb logcat -G 16M
 
+if [[ ${CHECK_RELEASE:-false} == true ]]; then
+  # This is the disposable emulator, before either test wallet is created.
+  # Keep the launch check's logcat and screenshot on the runner.
+  APK="$APKS/launch.apk" OUT_DIR="$APKS/launch-logs" \
+    bash "$here/../scripts/android_launch_check.sh" >"$APKS/launch.log" 2>&1
+  adb uninstall "$pkg" >/dev/null
+  echo 'QAUP_PASS_RELEASE_LAUNCH'
+fi
+
 echo '== The published APK does not take the update: another signature'
 adb install "$APKS/published.apk" >/dev/null
 refusal="$(adb install -r "$APKS/after.apk" 2>&1 || true)"

@@ -9,7 +9,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['qa_upgrade/**', '.github/workflows/upgrade-from-170.yml']
+    paths:
+      - qa_upgrade/**
+      - .github/workflows/upgrade-from-170.yml
+      - android/settings.gradle.kts
+      - android/gradle/wrapper/gradle-wrapper.properties
 
 permissions:
   contents: read
@@ -68,13 +72,23 @@ jobs:
           done
           cmp "$RUNNER_TEMP/before.cert" "$RUNNER_TEMP/after.cert"
 
+      # Only one emulator needs to check the normal entry point. The two
+      # instrumented APKs above use a separate entry point and debug mode.
+      - name: Build the release APK for a clean launch
+        if: strategy.job-index == 0
+        run: |
+          set -euo pipefail
+          flutter build apk --release --dart-define-from-file=dart_defines.json
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/apks/launch.apk"
+          python3 scripts/check_apk_alignment.py "$RUNNER_TEMP/apks/launch.apk"
+
       - name: Published APK and the dApp peer
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/apks/published.apk" \
             https://github.com/code-agent-43824/mobile-wallet-demo/releases/download/v1.70.0/mobile-wallet-demo-1.70.0-android.apk
           echo "e89a99196e80c05bd84c0aeeafc5fa1e366cf0dbc4a339b1035788683f2b768a  $RUNNER_TEMP/apks/published.apk" | sha256sum -c -
-          npm install --prefix qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+          npm ci --prefix qa170 --ignore-scripts --no-audit --no-fund
 
       - name: Enable KVM
         run: |
@@ -86,6 +100,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           APKS: ${{ runner.temp }}/apks
+          CHECK_RELEASE: ${{ strategy.job-index == 0 }}
         with:
           api-level: 34
           arch: x86_64
