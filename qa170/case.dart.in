@@ -66,12 +66,30 @@ void main(){
       FocusManager.instance.primaryFocus?.unfocus();
       await pump();
     }
-    Future<void> confirm() async {
+    Future<void> confirm({bool btcMessage=false}) async {
       for(final n in pin.split('')){
         await tapF(find.byKey(ValueKey<String>('pin-key-$n')));
       }
       await tap('Подтвердить');
-      await tap('Продолжить',420);
+      if(!btcMessage){
+        await tap('Продолжить',420);
+        return;
+      }
+      final result=find.byKey(const ValueKey<String>('confirm-done'));
+      await wait(result,420);
+      await wait(find.descendant(of:result,matching:txt('Сообщение подписано.')));
+      ok();
+      // This sheet only hands the result to WalletConnect after it closes.
+      begin('BTC_WC_DISMISS');
+      final next=find.descendant(of:result,matching:txt('Продолжить'));
+      await t.ensureVisible(next);
+      await pump(500);
+      await wait(next.hitTestable());
+      await t.tap(next);
+      final deadline=DateTime.now().add(const Duration(seconds:15));
+      while(result.evaluate().isNotEmpty && DateTime.now().isBefore(deadline)){await pump(200);}
+      require(result.evaluate().isEmpty);
+      ok();
     }
     Future<Map> peer(String step) async {
       final deadline=DateTime.now().add(const Duration(seconds:100));
@@ -79,7 +97,7 @@ void main(){
         final r=await http.get(Uri.parse('http://127.0.0.1:18374/check')).timeout(const Duration(seconds:8));
         final obj=jsonDecode(r.body) as Map;
         require(obj['state']!='failed');
-        if(obj['state']==step)return obj;
+        if(obj['state']==step || (step=='reply' && obj['state']=='done'))return obj;
         await pump(500);
       }
       throw StateError(stage);
@@ -554,9 +572,13 @@ void main(){
         await tap('Подписать данные');
       }else{
         await tap(net=='eth'?'Одобрить и подписать':'Подписать');
-        await confirm();
+        await confirm(btcMessage:net=='btc');
       }
       begin('WC_DAPP_REPLY');
+      final verified=await peer('reply');
+      require(verified['message']==session['message'] && verified['account']==account);
+      ok();
+      begin('WC_DAPP_DISCONNECT');
       await peer('done');
       ok();
       mark('PASS','DONE');

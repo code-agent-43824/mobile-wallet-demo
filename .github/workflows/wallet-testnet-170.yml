@@ -54,7 +54,7 @@ jobs:
           curl -fsSL --retry 3 https://github.com/code-agent-43824/mobile-wallet-demo/releases/download/v1.71.0/mobile-wallet-demo-1.71.0-android.apk -o /tmp/wallet.apk
           echo 'b9f97ba12d60edcb7b0fa48c3755969125b1aaec4b2891125d987506430546e2  /tmp/wallet.apk' | sha256sum -c -
           if [[ $NET != pin && $NET != flows ]]; then
-            npm install --prefix ../qa170 --ignore-scripts --no-audit --no-fund @walletconnect/sign-client@2.26.1
+            npm ci --prefix ../qa170 --ignore-scripts --no-audit --no-fund
           fi
           python3 ../qa170/prepare.py
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

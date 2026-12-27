@@ -4,6 +4,7 @@ const http = require('node:http');
 const {randomBytes} = require('node:crypto');
 const {SignClient} = require('@walletconnect/sign-client');
 const verifyTon = require('./verify_ton.cjs');
+const {verifyEth, verifyBtc} = require('./verify_message.cjs');
 const {WC_PROJECT_ID:projectId} = require(process.cwd()+'/dart_defines.json');
 const table = {
   eth:['eip155:11155111','personal_sign'],
@@ -38,11 +39,14 @@ async function start(){
     net==='ton'?{type:'text',text:message,network:'-3',from:account}:{account,message};
   try {
     const response=await client.request({topic:session.topic,chainId,request:{method,params}});
-    const valid=net==='eth'?/^0x[0-9a-f]{130}$/i.test(response):
+    const valid=net==='eth'?verifyEth(account,message,response):
       net==='ton'?verifyTon(account,publicKey,message,response):
-      response.address===account && /^(27|28|29|2a)[0-9a-f]{128}$/i.test(response.signature);
+      verifyBtc(account,message,response);
     if (!valid) throw Error();
     state='reply';
+  } catch (error) {
+    state='failed';
+    throw error;
   } finally {
     await client.disconnect({topic:session.topic,reason:{code:6000,message:'Test finished'}});
   }
