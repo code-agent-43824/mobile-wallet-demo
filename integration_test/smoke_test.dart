@@ -129,7 +129,8 @@ void main() {
 
 Future<void> _enableLockOnOpen(WidgetTester tester) async {
   await _tapWhenShown(tester, find.text('Закрыть'));
-  await tester.pump(const Duration(milliseconds: 600));
+  // Wait for the modal barrier to leave before switching the native tab.
+  await _waitFor(tester, find.text('Получить').hitTestable());
   final nativeBar = find.byType(UIKitTabBar);
   if (nativeBar.evaluate().isNotEmpty) {
     // The native button lives outside Flutter. Deliver its selection callback
@@ -219,6 +220,10 @@ Future<void> _tapWhenShown(
   final target = finder.last;
   await tester.ensureVisible(target);
   await tester.pump();
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    // The receive sheet builds its buttons while still below the viewport.
+    await _waitFor(tester, target.hitTestable(), timeout: timeout);
+  }
   await tester.tap(target);
   await tester.pump();
 }
