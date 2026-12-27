@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/apks" build/v170/qa_upgrade
-          cp qa_upgrade/upgrade_scenario.dart build/v170/qa_upgrade/
+          cp qa_upgrade/{upgrade_scenario,verified_paste}.dart build/v170/qa_upgrade/
           build() {
             flutter build apk --debug --target-platform android-x64 \
               -t qa_upgrade/upgrade_scenario.dart \

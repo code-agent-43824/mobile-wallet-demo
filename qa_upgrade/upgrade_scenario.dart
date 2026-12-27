@@ -13,7 +13,6 @@ import 'dart:convert';
 // Flutter 3.50 migration is tracked in docs/PLAN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
@@ -25,6 +24,7 @@ import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 
 import '../test/fixtures/phone_wallet_fixture.dart' show phoneTestPhrase;
+import 'verified_paste.dart';
 
 /// Four digits, the shortest allowed, with a leading zero.
 const _newPin = '0123';
@@ -238,34 +238,8 @@ class UpgradeScenario {
   }) async {
     final field = find.widgetWithText(TextField, 'wc: URI');
     await tapOn(field);
-    final state = t.state<EditableTextState>(
-      find.descendant(of: field, matching: find.byType(EditableText)),
-    );
-    state.requestKeyboard();
-    await pump(500);
-    require(state.widget.focusNode.hasFocus);
-    require(state.textEditingValue.text == previous && previous != next);
-    try {
-      await Clipboard.setData(ClipboardData(text: next));
-      require((await Clipboard.getData(Clipboard.kTextPlain))?.text == next);
-      if (previous.isNotEmpty) {
-        state.selectAll(SelectionChangedCause.toolbar);
-        await pump(300);
-        require(
-          state.textEditingValue.selection.textInside(previous) == previous,
-        );
-      }
-      await state.pasteText(SelectionChangedCause.toolbar);
-      await pump(500);
-      require(state.textEditingValue.text == next);
-      state.widget.focusNode.unfocus();
-      await pump(1000);
-      require(t.widget<TextField>(field).controller!.text == next);
-      mark('PASS', previous.isEmpty ? 'PASTED_OFFLINE' : 'REPLACED_URI');
-    } finally {
-      // Only a disposable URI ever reaches this isolated emulator's clipboard.
-      await Clipboard.setData(const ClipboardData(text: ''));
-    }
+    await pasteVerifiedText(t, field, previous: previous, next: next);
+    mark('PASS', previous.isEmpty ? 'PASTED_OFFLINE' : 'REPLACED_URI');
   }
 
   Future<void> start() async {
