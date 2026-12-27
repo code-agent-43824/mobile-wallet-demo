@@ -1,5 +1,13 @@
 # Журнал решений
 
+## Совместимость Java и Android lint
+
+- На том же проекте с JDK 21.0.13.1 и AGP 9.3.1 задача анализа
+  `file_selector_android` прошла. В версии IntelliJ, поставляемой с lint 32.3.1,
+  `javap` показывает обращение к методу Java 21 `List.removeLast`. В патче 32.3.3
+  используется функция Kotlin `CollectionsKt.removeLast`, доступная на JDK 17.
+  Это позволяет проверить исправление без замены среды сборки на GitHub и GitLab.
+
 ## Проверка причины сбоя lint при обновлении Android
 
 - Для [сборки №349](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/47978827081)
