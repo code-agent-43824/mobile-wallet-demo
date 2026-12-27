@@ -581,7 +581,7 @@ Mainnet и подключения. Решения владельца и выбо
   9.5.0 сборка Android предупреждает. Зависимости Dart обновлены в пределах ограничений (`6b3e81e`). Переход
   `0f5115b` отменён: в прогоне 349 сборка APK упала в `lint` (`lintVitalAnalyzeRelease`, `NoSuchMethodError` в
   `JavaDocParser`) — вероятно, конфликт `lint` AGP 9.3 с Kotlin 2.4.20 на classpath. Следующая попытка — AGP 9.3.1
-  с Kotlin 2.4.0. Сначала проверить сборку APK и lint в отдельной копии, затем в CI. Обходы для Reown
+  с исходным объявлением Kotlin. Сравнить JDK 17 и JDK 21 в отдельной копии, проверить APK и CI. Обходы для Reown
   (`package_info_plus`, `connectivity_plus`, `builtInKotlin=false`) остаются: Reown 1.5.2 и `walletconnect_pay`
   1.1.0 ограничения не сняли.
 - [ ] **Переход на `material_ui` / `cupertino_ui`** — решение владельца. Flutter 3.50 пометил

@@ -128,6 +128,16 @@ void main() {
 }
 
 Future<void> _enableLockOnOpen(WidgetTester tester) async {
+  // The receive sheet builds its buttons while still below the viewport.
+  await _waitFor(
+    tester,
+    find.byWidgetPredicate(
+      (widget) =>
+          widget is BottomSheet &&
+          widget.animationController?.isCompleted == true,
+      description: 'the fully opened receive sheet',
+    ),
+  );
   await _tapWhenShown(tester, find.text('Закрыть'));
   // Wait for the modal barrier to leave before switching the native tab.
   await _waitFor(tester, find.text('Получить').hitTestable());
@@ -220,10 +230,6 @@ Future<void> _tapWhenShown(
   final target = finder.last;
   await tester.ensureVisible(target);
   await tester.pump();
-  if (defaultTargetPlatform == TargetPlatform.iOS) {
-    // The receive sheet builds its buttons while still below the viewport.
-    await _waitFor(tester, target.hitTestable(), timeout: timeout);
-  }
   await tester.tap(target);
   await tester.pump();
 }

@@ -1,5 +1,15 @@
 # Журнал решений
 
+## Проверка причины сбоя lint при обновлении Android
+
+- Для [сборки №349](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/47978827081)
+  было подозрение на конфликт с Kotlin 2.4.20. С исходным объявлением 2.4.0
+  и Flutter 3.50.4 фактически загружается плагин 2.4.10 из инструментария Flutter.
+  Даже при этой комбинации с AGP 9.3.1 и Gradle 9.5.0 на JDK 17 задача
+  `:file_selector_android:lintVitalAnalyzeRelease` падает на том же файле.
+  Вызов `java.util.List.removeLast()` в `JavaDocParser` требует Java 21.
+  Проверяем зависимость от JDK, не отключая анализ.
+
 ## Android и iOS после v1.71.0 — итоги повторной проверки
 
 - [Обновление Android №9](https://github.com/code-agent-43824/mobile-wallet-demo/actions/runs/52035930541).
