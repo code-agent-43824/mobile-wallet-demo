@@ -19,6 +19,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_center_client.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
 import 'package:reown_walletkit/reown_walletkit.dart';
 
@@ -50,6 +51,7 @@ class _TonDapps implements IReownWalletKit {
 
   final List<String> accounts;
   final responses = <JsonRpcResponse>[];
+  final responseTopics = <String>[];
 
   @override
   final FakeReownCore core = FakeReownCore();
@@ -114,7 +116,10 @@ class _TonDapps implements IReownWalletKit {
   Future<void> respondSessionRequest({
     required String topic,
     required JsonRpcResponse response,
-  }) async => responses.add(response);
+  }) async {
+    responseTopics.add(topic);
+    responses.add(response);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -262,6 +267,73 @@ void main() {
     await tap(tester, find.byTooltip('Отклонить запрос'));
     expect(kit.responses.map((response) => response.id).toSet(), {7, 9});
     expect(find.text('ton_signData'), findsNothing);
+  });
+
+  testWidgets('two W5 keys on the same chain answer only their own session', (
+    tester,
+  ) async {
+    const network = TonNetwork.testnet;
+    final accounts = [native.onNetwork(network), slip10.onNetwork(network)];
+    final kit = _TonDapps([for (final key in accounts) caip(key, network)]);
+    final store = await open(tester, kit);
+    // A JSON-RPC id is scoped to its session. Deliberately reuse it.
+    kit
+      ..ask(17, 0)
+      ..ask(17, 1);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Связи'));
+    Finder row(TonAccount account) => find.widgetWithText(
+      ListTile,
+      'TON Testnet · ${_ends(account.address)}',
+    );
+    expect(row(accounts.first), findsOneWidget);
+    expect(row(accounts.last), findsOneWidget);
+
+    for (final index in [1, 0]) {
+      final account = accounts[index];
+      await tap(tester, row(account));
+      expect(find.text('ton_signData'), findsOneWidget);
+      // The connections sheet shows progress while the approval sheet is open.
+      await tester.tap(find.text('ton_signData'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Hello 17'), findsOneWidget);
+      final domain = 'dapp$index.example';
+      expect(find.text(domain), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, phoneTestPin);
+      final sign = find.text('Подписать данные');
+      await tester.ensureVisible(sign);
+      await tester.pump();
+      await tester.tap(sign);
+      await tester.pumpAndSettle();
+      expect(kit.responseTopics.last, 'topic-$index');
+      final reply = kit.responses.last;
+      expect(reply.id, 17);
+      final data = reply.result as Map<String, Object?>;
+      expect(data['address'], account.rawAddress);
+      expect(data['domain'], domain);
+      const payload = {'type': 'text', 'text': 'Hello 17'};
+      expect(data['payload'], payload);
+      final signature = base64Decode(data['signature'] as String);
+      // Replay verification against the reviewed request and the session key.
+      final request = TonSignData.parse(
+        account: account,
+        domain: domain,
+        payload: payload,
+      );
+      await request.approve((digest) async {
+        expect(await accounts[1 - index].verify(digest, signature), isFalse);
+        return signature;
+      }, timestamp: data['timestamp'] as int);
+      expect(find.text('ton_signData'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(row(account), findsNothing);
+      expect(await store.read(TonNetworkPreference.storageKey), isNull);
+    }
+    expect(kit.responseTopics, ['topic-1', 'topic-0']);
   });
 
   testWidgets('a request for a wallet that is gone says so', (tester) async {
