@@ -395,101 +395,174 @@ void main() {
     expect(fixture.broadcasts, 0);
   });
 
-  test(
-    'Jetton confirmation requires a successful recipient wallet transaction',
-    () async {
-      final fixture = _Fixture(network: TonNetwork.mainnet);
-      final account = _account.onNetwork(fixture.network);
-      final asset = TonJetton(
-        network: fixture.network,
-        master: _master,
-        symbol: 'JET',
-        decimals: 6,
-      );
-      final quote = await fixture.service.prepare(
-        account: account,
-        recipient: _recipient,
-        amount: '1,250001',
-        jetton: asset,
-      );
-      expect(quote.amount, BigInt.from(1250001));
-      expect(formatGram(quote.nativeAmount), '0.1');
-      expect(quote.jetton?.master, _master);
-      expect(
-        quote.destination,
-        TonNetwork.mainnet.friendly(TonAddress(_recipient)),
-      );
-      expect(await fixture.service.submit(quote, _sign), isTrue);
+  for (final network in TonNetwork.values) {
+    test(
+      '${network.name}: Jetton confirmation follows only the matching transfer after restart',
+      () async {
+        final store = InMemorySecureKeyValueStore();
+        final fixture = _Fixture(network: network, store: store);
+        final account = _account.onNetwork(fixture.network);
+        final asset = TonJetton(
+          network: fixture.network,
+          master: _master,
+          symbol: 'JET',
+          decimals: 6,
+        );
+        final quote = await fixture.service.prepare(
+          account: account,
+          recipient: _recipient,
+          amount: '1,250001',
+          jetton: asset,
+        );
+        expect(quote.amount, BigInt.from(1250001));
+        expect(formatGram(quote.nativeAmount), '0.1');
+        expect(quote.jetton?.master, _master);
+        expect(quote.destination, network.friendly(TonAddress(_recipient)));
+        expect(await fixture.service.submit(quote, _sign), isTrue);
 
-      final request = fixture.envelope!.body.beginParse();
-      expect(request.loadUint32(), WalletV5AuthType.external.tag);
-      request.loadUint32(); // Wallet ID.
-      expect(request.loadUint32(), quote.validUntil);
-      expect(request.loadUint32(), quote.seqno);
-      final action =
-          OutActionsV5.deserialize(request).actions.single as OutActionSendMsg;
-      final info = action.outMessage.info as CommonMessageInfoRelaxedInternal;
-      final transfer = JettonWalletTransfer.deserialize(
-        action.outMessage.body.beginParse(),
-      );
-      expect(info.dest.toRawAddress(), _senderJetton);
-      expect(info.bounce, isTrue);
-      expect(info.value.coins, quote.nativeAmount);
-      expect(transfer.amount, quote.amount);
-      expect(transfer.destination.toRawAddress(), _recipient);
-      expect(transfer.responseDestination?.toRawAddress(), account.rawAddress);
-      expect(transfer.forwardTonAmount, BigInt.one);
+        final request = fixture.envelope!.body.beginParse();
+        expect(request.loadUint32(), WalletV5AuthType.external.tag);
+        request.loadUint32(); // Wallet ID.
+        expect(request.loadUint32(), quote.validUntil);
+        expect(request.loadUint32(), quote.seqno);
+        final action =
+            OutActionsV5.deserialize(request).actions.single
+                as OutActionSendMsg;
+        final info = action.outMessage.info as CommonMessageInfoRelaxedInternal;
+        final transfer = JettonWalletTransfer.deserialize(
+          action.outMessage.body.beginParse(),
+        );
+        expect(info.dest.toRawAddress(), _senderJetton);
+        expect(info.bounce, isTrue);
+        expect(info.value.coins, quote.nativeAmount);
+        expect(transfer.amount, quote.amount);
+        expect(transfer.destination.toRawAddress(), _recipient);
+        expect(
+          transfer.responseDestination?.toRawAddress(),
+          account.rawAddress,
+        );
+        expect(transfer.forwardTonAmount, BigInt.one);
 
-      final firstHop = _internalMessage(
-        account.rawAddress,
-        _senderJetton,
-        action.outMessage.body,
-        quote.nativeAmount,
+        final firstHop = _internalMessage(
+          account.rawAddress,
+          _senderJetton,
+          action.outMessage.body,
+          quote.nativeAmount,
+        );
+        Message delivery({BigInt? queryId, BigInt? amount, TonAddress? from}) =>
+            _internalMessage(
+              _senderJetton,
+              _recipientJetton,
+              beginCell()
+                  .store(
+                    JettonMinterInternalTransfer(
+                      queryId: queryId ?? transfer.queryId,
+                      jettonAmount: amount ?? transfer.amount,
+                      from: from ?? account.wallet.address,
+                      responseAddress: account.wallet.address,
+                      forwardTonAmount: BigInt.one,
+                    ),
+                  )
+                  .endCell(),
+              BigInt.from(50000000),
+            );
+        // A new service has only the local submission record and RPC data.
+        final restored = _Fixture(network: network, store: store);
+        expect(
+          (await restored.service.load(account)).lastSubmission,
+          TonTransferStatus.pending,
+        );
+        await expectLater(
+          restored.service.prepare(
+            account: account,
+            recipient: _recipient,
+            amount: '1',
+            jetton: asset,
+          ),
+          throwsA(
+            isA<TransactionFailure>().having(
+              (failure) => failure.errorCode,
+              'code',
+              AppErrorCode.tonTransferPending,
+            ),
+          ),
+        );
+        restored.transactions = [
+          {
+            'in_msg': {'body_hash': fixture.bodyHash},
+            'out_msgs': [_messageRow(firstHop)],
+          },
+        ];
+        // Even a successful recipient receipt for another payment must not
+        // settle this one. Vary just one TEP-74 field at a time.
+        for (final other in [
+          delivery(queryId: transfer.queryId ^ BigInt.one),
+          delivery(amount: transfer.amount + BigInt.one),
+          delivery(from: TonAddress(_recipient)),
+        ]) {
+          restored.jettonTransactions[_senderJetton] = [
+            _receipt(firstHop, outbound: [other]),
+          ];
+          restored.jettonTransactions[_recipientJetton] = [_receipt(other)];
+          expect(
+            (await restored.service.load(account)).lastSubmission,
+            TonTransferStatus.pending,
+          );
+        }
+        restored.jettonTransactions.remove(_recipientJetton);
+        final secondHop = delivery();
+        restored.jettonTransactions[_senderJetton] = [
+          _receipt(firstHop, outbound: [secondHop]),
+        ];
+        expect(
+          (await restored.service.load(account)).lastSubmission,
+          TonTransferStatus.pending,
+        );
+        restored.jettonTransactions[_recipientJetton] = [
+          _receipt(secondHop, aborted: true),
+        ];
+        expect(
+          (await restored.service.load(account)).lastSubmission,
+          TonTransferStatus.failed,
+        );
+        restored.jettonTransactions[_recipientJetton] = [_receipt(secondHop)];
+        expect(
+          (await restored.service.load(account)).lastSubmission,
+          TonTransferStatus.confirmed,
+        );
+        expect(fixture.broadcasts, 1);
+        expect(restored.broadcasts, 0);
+      },
+    );
+  }
+
+  test('Jetton owner and master are checked again before signing', () async {
+    final fixture = _Fixture();
+    final quote = await fixture.service.prepare(
+      account: _account,
+      recipient: _recipient,
+      amount: '0.000001',
+      jetton: TonJetton(network: fixture.network, master: _master, decimals: 6),
+    );
+    expect(quote.amount, BigInt.one);
+    for (final changed in ['owner', 'master']) {
+      fixture.jettonOwner = changed == 'owner' ? _recipient : null;
+      fixture.jettonMaster = changed == 'master' ? _recipient : _master;
+      await expectLater(
+        fixture.service.submit(quote, (_) async => fail('Unexpected signing')),
+        throwsA(
+          isA<TransactionFailure>().having(
+            (failure) => failure.errorCode,
+            'code',
+            AppErrorCode.tonJettonUnavailable,
+          ),
+        ),
+        reason: changed,
       );
-      final secondHop = _internalMessage(
-        _senderJetton,
-        _recipientJetton,
-        beginCell()
-            .store(
-              JettonMinterInternalTransfer(
-                queryId: transfer.queryId,
-                jettonAmount: transfer.amount,
-                from: account.wallet.address,
-                responseAddress: account.wallet.address,
-                forwardTonAmount: BigInt.one,
-              ),
-            )
-            .endCell(),
-        BigInt.from(50000000),
-      );
-      fixture.transactions = [
-        {
-          'in_msg': {'body_hash': fixture.bodyHash},
-          'out_msgs': [_messageRow(firstHop)],
-        },
-      ];
-      fixture.jettonTransactions[_senderJetton] = [
-        _receipt(firstHop, outbound: [secondHop]),
-      ];
-      expect(
-        (await fixture.service.load(account)).lastSubmission,
-        TonTransferStatus.pending,
-      );
-      fixture.jettonTransactions[_recipientJetton] = [
-        _receipt(secondHop, aborted: true),
-      ];
-      expect(
-        (await fixture.service.load(account)).lastSubmission,
-        TonTransferStatus.failed,
-      );
-      fixture.jettonTransactions[_recipientJetton] = [_receipt(secondHop)];
-      expect(
-        (await fixture.service.load(account)).lastSubmission,
-        TonTransferStatus.confirmed,
-      );
-      expect(fixture.broadcasts, 1);
-    },
-  );
+    }
+    expect(fixture.broadcasts, 0);
+    expect((await fixture.service.load(_account)).lastSubmission, isNull);
+  });
 
   test(
     'Jetton quote checks network, precision, owner and both balances',
@@ -664,13 +737,13 @@ Map<String, Object?> _receipt(
 }
 
 class _Fixture {
-  _Fixture({this.network = TonNetwork.testnet}) {
+  _Fixture({this.network = TonNetwork.testnet, SecureKeyValueStore? store}) {
     service = TonTransferService(
       client: TonCenterClient(
         client: MockClient(_reply),
         requestInterval: Duration.zero,
       ),
-      store: InMemorySecureKeyValueStore(),
+      store: store ?? InMemorySecureKeyValueStore(),
       now: () =>
           DateTime.fromMillisecondsSinceEpoch(1799999820000, isUtc: true),
     );
