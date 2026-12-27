@@ -16,8 +16,12 @@ import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_transfer.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_wallet_reader.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
+import 'package:mobile_wallet_demo/src/qr/file_qr_scanner.dart';
+import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/qr/ur_qr.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
+
+import 'fixtures/qr_png.dart';
 
 // The Ethereum key m/44'/60'/0'/0/0 of "abandon … about" and its testnet4
 // P2WPKH address. Every PSBT below was built and signed with embit
@@ -468,6 +472,71 @@ void main() {
     final spent = segwit.owned(index: 7);
     final change = segwit.owned(change: true, index: 3);
 
+    final phone = PhoneBitcoinAccess(
+      const WalletMaterial(
+        address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
+        mnemonic: _hdMnemonic,
+        privateKeyHex: '00',
+      ),
+    );
+
+    for (final type in [BitcoinPsbtUr.current, BitcoinPsbtUr.legacy]) {
+      test(
+        'BIP-84: review, sign and recover a PSBT from shuffled $type PNGs',
+        () async {
+          Future<BitcoinPsbtQr> scan(String base64) async {
+            final frames = const UrQrEncoder().encode(
+              BitcoinPsbtUr.encode(base64, type: type),
+            );
+            expect(frames.length, greaterThan(1));
+            final pngs = frames.reversed
+                .map((s) => monochromeQrPng(s.toUpperCase()))
+                .toList();
+            // A duplicate must not make an incomplete selection look complete.
+            final incomplete = FileQrScanner(
+              pickManyImageBytes: () async => [
+                pngs.first,
+                ...pngs.take(pngs.length - 1),
+              ],
+            );
+            await expectLater(
+              incomplete.loadUrFromFiles(expectedType: type),
+              throwsA(
+                isA<QrScannerException>().having(
+                  (error) => error.errorCode,
+                  'code',
+                  AppErrorCode.urFramesIncomplete,
+                ),
+              ),
+            );
+            final complete = FileQrScanner(
+              pickManyImageBytes: () async => [pngs.first, ...pngs],
+            );
+            final ur = await complete.loadUrFromFiles(expectedType: type);
+            final decoded = BitcoinPsbtUr.decode(ur!);
+            expect(decoded, (base64: base64, urType: type));
+            return decoded;
+          }
+
+          final request = await scan(_watcherPsbt(spent, change, master));
+          final review = BitcoinPsbt.read(
+            request.base64,
+            wallet,
+            accounts: accounts,
+          );
+          expect(review.inputs.single.owner, spent);
+          expect(review.outputs.last.owner, change);
+          expect(review.fee, BigInt.from(1000));
+          final signed = await BitcoinPsbt.sign(review, phone.inputSigner());
+          final response = await scan(signed);
+          expect(response.urType, request.urType);
+          final tx = BitcoinPsbt.finalize(response.base64);
+          expect(tx.txid, BitcoinPsbt.finalize(signed).txid);
+          expect(tx.rawHex, contains(spent.publicKeyHex));
+        },
+      );
+    }
+
     test('finds the wallet\'s input and change by their derivation', () async {
       final psbt = _watcherPsbt(spent, change, master);
       // Without the account keys the input is no one's.
@@ -485,13 +554,6 @@ void main() {
       expect(review.onlyOurs, isTrue);
 
       // The phone signs it with the key at that path.
-      final phone = PhoneBitcoinAccess(
-        const WalletMaterial(
-          address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
-          mnemonic: _hdMnemonic,
-          privateKeyHex: '00',
-        ),
-      );
       final sign = phone.inputSigner();
       var verified = 0;
       final signed = await BitcoinPsbt.sign(review, (

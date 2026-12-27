@@ -10,6 +10,8 @@ import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/qr/ur_qr.dart';
 import 'package:zxing2/qrcode.dart';
 
+import 'fixtures/qr_png.dart';
+
 class _NullDecoder implements QrImageDecoder {
   const _NullDecoder();
 
@@ -32,35 +34,6 @@ final String _airGapSinglePart = const Eip4527Codec()
     )
     .toUpperCase();
 
-/// Draws a QR code of [text] into [image] ([scale] px modules, 4-module quiet
-/// zone) and returns it as PNG bytes, the way an image tool would save it.
-Uint8List _qrPng(
-  String text,
-  img.Image Function(int size) blank,
-  img.Color Function(img.Image image, bool dark) colour, {
-  ErrorCorrectionLevel? level,
-  int scale = 8,
-}) {
-  final matrix = Encoder.encode(text, level ?? ErrorCorrectionLevel.m).matrix!;
-  const quiet = 4;
-  final size = (matrix.width + quiet * 2) * scale;
-  final image = blank(size);
-  for (var y = 0; y < size; y++) {
-    for (var x = 0; x < size; x++) {
-      final mx = x ~/ scale - quiet;
-      final my = y ~/ scale - quiet;
-      final dark =
-          mx >= 0 &&
-          my >= 0 &&
-          mx < matrix.width &&
-          my < matrix.height &&
-          matrix.get(mx, my) == 1;
-      image.setPixel(x, y, colour(image, dark));
-    }
-  }
-  return img.encodePng(image);
-}
-
 /// PNG header fields: bit depth and colour type (IHDR bytes 24 and 25).
 (int, int) _pngDepthAndColourType(Uint8List png) => (png[24], png[25]);
 
@@ -74,7 +47,7 @@ void main() {
   });
 
   test('ZxingQrImageDecoder reads a 1-bit greyscale PNG', () {
-    final png = _qrPng(
+    final png = qrPng(
       _urText,
       (size) => img.Image(
         width: size,
@@ -91,7 +64,7 @@ void main() {
   });
 
   test('ZxingQrImageDecoder reads an 8-bit greyscale PNG', () {
-    final png = _qrPng(
+    final png = qrPng(
       _urText,
       (size) => img.Image(width: size, height: size, numChannels: 1),
       (image, dark) => image.getColor(dark ? 0 : 255, 0, 0),
@@ -102,7 +75,7 @@ void main() {
   });
 
   test('ZxingQrImageDecoder reads dark modules on a transparent PNG', () {
-    final png = _qrPng(
+    final png = qrPng(
       _urText,
       (size) => img.Image(width: size, height: size, numChannels: 4),
       (image, dark) => image.getColor(0, 0, 0, dark ? 255 : 0),
@@ -126,11 +99,7 @@ void main() {
     );
     final framePngs = <Uint8List>[
       for (final frame in const UrQrEncoder().encode(requestUr))
-        _qrPng(
-          frame.toUpperCase(),
-          (size) => img.Image(width: size, height: size, numChannels: 1),
-          (image, dark) => image.getColor(dark ? 0 : 255, 0, 0),
-        ),
+        monochromeQrPng(frame.toUpperCase()),
     ];
 
     FileQrScanner scanner(List<Uint8List> images) =>
@@ -172,7 +141,7 @@ void main() {
     });
 
     test('a single-part UR needs one image', () async {
-      final png = _qrPng(
+      final png = qrPng(
         _airGapSinglePart,
         (size) => img.Image(width: size, height: size, numChannels: 1),
         (image, dark) => image.getColor(dark ? 0 : 255, 0, 0),
@@ -202,7 +171,7 @@ void main() {
           ..clear(img.ColorRgb8(255, 255, 255));
     img.Color ink(img.Image image, bool dark) =>
         dark ? img.ColorRgb8(0, 0, 0) : img.ColorRgb8(255, 255, 255);
-    final png = _qrPng(
+    final png = qrPng(
       uri,
       white,
       ink,
