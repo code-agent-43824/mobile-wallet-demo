@@ -4,6 +4,12 @@ from pathlib import Path
 assert os.environ.get('GITHUB_ACTIONS') == 'true'
 assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == '8e224c90301e95a4d8242ce61689678ad039b017'
 root = Path(__file__).resolve().parent
+target=Path('integration_test/testnet171_test.dart')
+os.umask(0o077)
+if os.environ['NET'] == 'w5':
+    # The release's BIP-39 + native TON fixture has two independently checked public keys.
+    target.write_text((root/'w5.dart.in').read_text())
+    raise SystemExit(0)
 src = Path('testwallets-sepolia.md').read_text()
 i = int(os.environ['WALLET']) - 1
 assert i in (0,1)
@@ -25,6 +31,4 @@ if selected['net'] == 'pin':
 fixture=Path('test/bitcoin_wallet_ui_test.dart').read_text().split('String _coordinatorPsbt(')[1].split('void main()')[0]
 fixture='String _coordinatorPsbt('+fixture.replace('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',selected['peerBtc'])
 assert selected['peerBtc'] in fixture
-target=Path('integration_test/testnet171_test.dart')
-os.umask(0o077)
 target.write_text((root/'case.dart.in').read_text()+'\n'+fixture+'\nconst q = <String,String>'+json.dumps(selected)+';\n')

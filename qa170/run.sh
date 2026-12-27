@@ -10,17 +10,22 @@ sleep 30
 adb shell pidof "$pkg" | grep -q '[0-9]'
 echo 'PASS release APK process alive 30s'
 adb uninstall "$pkg" >/dev/null
-peer=''
-if [[ $NET != pin && $NET != flows ]]; then
-  adb reverse tcp:18374 tcp:18374
-  node ../qa170/peer.cjs > /tmp/peer-qa.log 2>&1 &
-  peer=$!
-fi
+peers=()
+start_peer() {
+  local index="$1" port=$((18374 + $1))
+  adb reverse "tcp:$port" "tcp:$port"
+  node ../qa170/peer.cjs "$index" > "/tmp/peer-qa-$index.log" 2>&1 &
+  peers+=("$!")
+}
 cleanup_qa() {
-  if [[ -n "$peer" ]]; then kill "$peer" 2>/dev/null || true; fi
-  rm -f /tmp/{wallet-qa,peer-qa}.log /tmp/qa-syntax integration_test/testnet171_test.dart
+  for pid in "${peers[@]}"; do kill "$pid" 2>/dev/null || true; done
+  rm -f /tmp/wallet-qa.log /tmp/peer-qa-{0,1}.log /tmp/qa-syntax integration_test/testnet171_test.dart
 }
 trap cleanup_qa EXIT
+if [[ $NET != pin && $NET != flows ]]; then
+  start_peer 0
+  if [[ $NET == w5 ]]; then start_peer 1; fi
+fi
 status=0
 echo 'BEGIN testnet-only integration build'
 # Safe diagnostics: only static categories, exception types and test line numbers.

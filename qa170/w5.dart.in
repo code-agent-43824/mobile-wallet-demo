@@ -1,0 +1,220 @@
+// Built only in the disposable v1.71.0 checkout on an Android emulator.
+import 'dart:convert';
+import 'package:convert/convert.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:integration_test/integration_test.dart';
+import 'package:mobile_wallet_demo/src/app.dart';
+import 'package:mobile_wallet_demo/src/blockchain/evm_network_preference.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_ton_vault.dart';
+import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
+import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
+import '../test/fixtures/phone_wallet_fixture.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('two W5 keys answer their own WalletConnect peers', (t) async {
+    var stage = 'W5_KEYS';
+    void begin(String id) {
+      stage = id;
+      debugPrint('QA171_BEGIN_$id');
+    }
+
+    void pass() => debugPrint('QA171_PASS_$stage');
+
+    Future<void> waitFor(bool Function() ready) async {
+      final deadline = DateTime.now().add(const Duration(minutes: 2));
+      while (!ready()) {
+        if (DateTime.now().isAfter(deadline)) throw StateError(stage);
+        await t.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    Future<void> tap(Finder target) async {
+      await waitFor(() => target.evaluate().isNotEmpty);
+      await t.ensureVisible(target);
+      await t.pump(const Duration(milliseconds: 300));
+      await waitFor(() => target.hitTestable().evaluate().isNotEmpty);
+      await t.tap(target);
+      await t.pump(const Duration(milliseconds: 500));
+    }
+
+    Future<Map> peer(int index, String state) async {
+      final url = Uri.parse('http://127.0.0.1:${18374 + index}/check');
+      final deadline = DateTime.now().add(const Duration(minutes: 3));
+      while (DateTime.now().isBefore(deadline)) {
+        final response = await http
+            .get(url)
+            .timeout(const Duration(seconds: 8));
+        final data = jsonDecode(response.body) as Map;
+        if (data['state'] == 'failed') throw StateError(stage);
+        if (data['state'] == state) return data;
+        await t.pump(const Duration(milliseconds: 300));
+      }
+      throw StateError(stage);
+    }
+
+    try {
+      begin(stage);
+      final store = FlutterSecureKeyValueStore();
+      final phone = PhoneSecureVault(store: store);
+      await phone.importWallet(mnemonic: phoneTestPhrase, pin: phoneTestPin);
+      phone.lock();
+      final vault = PhoneTonVault(vault: phone, store: store);
+      await vault.remember(
+        scheme: TonKeyScheme.native,
+        publicKey: hex.decode(phoneTonPublicKey),
+      );
+      await vault.recoverPublicKeys(pin: phoneTestPin);
+      final keys = await vault.getKeys();
+      const net = TonNetwork.testnet;
+      final accounts = [
+        keys[TonKeyScheme.native]!.onNetwork(net),
+        keys[TonKeyScheme.slip10]!.onNetwork(net),
+      ];
+      expect(accounts.first.publicKeyHex, phoneTonPublicKey);
+      expect(accounts.last.publicKeyHex, phoneTonSlip10PublicKey);
+      expect(accounts.first.address, isNot(accounts.last.address));
+      await EvmNetworkPreference(store).save(EvmNetwork.ethereumSepolia);
+      expect(await store.read(TonNetworkPreference.storageKey), isNull);
+      pass();
+
+      // Set up real sessions through the service. Approvals of the two text
+      // messages below go through the wallet UI, including its PIN prompt.
+      begin('W5_OPEN');
+      final wc = ReownWalletConnectService();
+      await t.pumpWidget(
+        MobileWalletDemoApp(
+          locale: const Locale('ru'),
+          store: store,
+          walletConnectService: wc,
+        ),
+      );
+      await waitFor(
+        () => find.text('Тестовая сеть Sepolia').evaluate().isNotEmpty,
+      );
+      await wc.init();
+      pass();
+
+      final topics = <String>[];
+      final messages = <String>[];
+      for (final i in [0, 1]) {
+        begin('W5_PAIR_$i');
+        final account = accounts[i];
+        final pair = await peer(i, 'pair');
+        final uri = pair['uri'] as String;
+        await wc.pairTon(uri);
+        await waitFor(() => wc.tonProposals.isNotEmpty);
+        final proposal = wc.tonProposals.single;
+        expect(proposal.pairingTopic, Uri.parse(uri).path.split('@').first);
+        expect(proposal.peer.name, 'W5 QA $i');
+        expect(proposal.requiredChains, [net.caipId]);
+        expect(proposal.requiredMethods, ['ton_signData']);
+        final session = await wc.approveTonSession(
+          proposal: proposal,
+          account: '${net.caipId}:${account.address}',
+          publicKey: account.publicKeyHex,
+          stateInit: account.stateInit.toBase64(),
+        );
+        topics.add(session.topic);
+        final client = await peer(i, 'request');
+        expect(client['account'], account.address);
+        expect(client['publicKey'], account.publicKeyHex);
+        messages.add(client['message'] as String);
+        await waitFor(
+          () => wc.tonRequests.any((r) => r.topic == session.topic),
+        );
+        final request = wc.tonRequests.singleWhere(
+          (r) => r.topic == session.topic,
+        );
+        expect(request.chainId, net.caipId);
+        expect(request.method, 'ton_signData');
+        expect(request.params.single, {
+          'type': 'text',
+          'text': messages[i],
+          'from': account.address,
+          'network': net.globalId,
+        });
+        pass();
+      }
+
+      begin('W5_BOTH_PENDING');
+      expect(topics.toSet(), hasLength(2));
+      expect(messages.toSet(), hasLength(2));
+      expect(wc.tonRequests, hasLength(2));
+      await tap(find.text('Связи').last);
+      Finder row(int i) {
+        final a = accounts[i].address;
+        return find.text(
+          'TON Testnet · ${a.substring(0, 6)}…${a.substring(a.length - 4)}',
+        );
+      }
+
+      for (final i in [0, 1]) {
+        final tile = find.ancestor(of: row(i), matching: find.byType(ListTile));
+        expect(
+          find.descendant(
+            of: tile,
+            matching: find.text('W5 QA $i\nЖдут ответа: 1'),
+          ),
+          findsOneWidget,
+        );
+      }
+      pass();
+
+      for (final i in [1, 0]) {
+        begin('W5_REVIEW_$i');
+        await tap(row(i));
+        final method = find.text('ton_signData');
+        final tile = find.ancestor(of: method, matching: find.byType(ListTile));
+        await waitFor(
+          () => tile.evaluate().length == 1 && t.widget<ListTile>(tile).enabled,
+        );
+        expect(
+          find.descendant(of: tile, matching: find.text('W5 QA $i')),
+          findsOneWidget,
+        );
+        await tap(method);
+        await waitFor(() => find.text(messages[i]).evaluate().isNotEmpty);
+        expect(find.text(messages[1 - i]), findsNothing);
+        expect(find.text('github.com'), findsOneWidget);
+        pass();
+
+        begin('W5_VERIFY_$i');
+        await t.enterText(find.byType(TextField).last, phoneTestPin);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await t.pump(const Duration(milliseconds: 500));
+        await tap(find.text('Подписать данные'));
+        // A peer reaches done only after independent verification in Node.
+        await peer(i, 'done');
+        await waitFor(() => method.evaluate().isEmpty);
+        expect(wc.tonRequests.map((r) => r.topic), topics.take(i));
+        await t.binding.handlePopRoute();
+        await t.pump(const Duration(milliseconds: 600));
+        await t.binding.handlePopRoute();
+        await t.pump(const Duration(milliseconds: 600));
+        expect(row(i), findsNothing);
+        if (i == 1) expect(row(0), findsOneWidget);
+        expect(await store.read(TonNetworkPreference.storageKey), isNull);
+        pass();
+      }
+      debugPrint('QA171_PASS_DONE');
+    } catch (error, stack) {
+      debugPrint('QA171_FAIL_$stage');
+      final frames = RegExp(
+        r'testnet171_test\.dart:([0-9]+):',
+      ).allMatches(stack.toString());
+      for (final frame in frames.take(3)) {
+        debugPrint('QA171_CHECK_LINE_${frame.group(1)}');
+      }
+      throw StateError(stage);
+    }
+  }, timeout: const Timeout(Duration(minutes: 40)));
+}

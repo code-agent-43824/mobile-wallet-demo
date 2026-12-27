@@ -510,6 +510,7 @@ void main(){
       final session=await peer('request');
       final account=session['account'] as String;
       require(net=='eth'?account.toLowerCase()==q[net]!.toLowerCase():account==q[net]);
+      if(net=='ton') require(session['publicKey']==ton.publicKeyHex);
       ok();
       begin('WC_SIGN_MESSAGE');
       if(net=='ton')await tap('ton_signData');

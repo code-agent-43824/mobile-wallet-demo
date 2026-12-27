@@ -5,7 +5,7 @@ name: Wallet testnets 1.71.0
       suite:
         type: choice
         description: Test group
-        options: [protocols, forms, all, eth, btc, ton, pin, flows]
+        options: [protocols, forms, all, eth, btc, ton, w5, pin, flows]
         default: protocols
   push:
     branches: [main]
@@ -21,7 +21,10 @@ jobs:
       max-parallel: 5
       matrix:
         wallet: [1, 2]
-        network: ${{ fromJSON((github.event_name == 'push' || inputs.suite == 'all') && '["eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["eth","ton","btc"]' || inputs.suite == 'forms' && '["pin","flows"]' || format('["{0}"]', inputs.suite)) }}
+        network: ${{ fromJSON((github.event_name == 'push' || inputs.suite == 'all') && '["w5","eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["w5","eth","ton","btc"]' || inputs.suite == 'forms' && '["pin","flows"]' || format('["{0}"]', inputs.suite)) }}
+        # A single dual-scheme fixture for the two concurrent W5 sessions.
+        exclude:
+          - {wallet: 2, network: w5}
     env:
       WALLET: ${{ matrix.wallet }}
       NET: ${{ matrix.network }}
