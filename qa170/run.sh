@@ -3,6 +3,10 @@ set -euo pipefail
 cd release
 umask 077
 adb get-serialno | grep -Eq '^emulator-[0-9]+$'
+# Android limits clipboard reads to the foreground app. Keep this disposable
+# emulator awake through the debug build and the full UI sequence.
+adb shell settings put system screen_off_timeout 7200000
+adb shell input keyevent KEYCODE_WAKEUP
 pkg=com.example.mobile_wallet_demo
 adb install /tmp/wallet.apk >/dev/null
 adb shell am start -W "$pkg/.MainActivity" | grep 'Status: ok'
@@ -19,7 +23,7 @@ start_peer() {
 }
 cleanup_qa() {
   for pid in "${peers[@]}"; do kill "$pid" 2>/dev/null || true; done
-  rm -f /tmp/wallet-qa.log /tmp/peer-qa-{0,1}.log /tmp/qa-syntax integration_test/testnet171_test.dart
+  rm -f /tmp/wallet-qa.log /tmp/peer-qa-{0,1}.log /tmp/qa-syntax integration_test/{testnet171_test,verified_paste}.dart
 }
 trap cleanup_qa EXIT
 if [[ $NET != pin && $NET != flows ]]; then
@@ -65,6 +69,10 @@ flutter test integration_test/testnet171_test.dart -d emulator-5554 --timeout 40
 grep -oE 'QA171_(BEGIN|PASS|FAIL|CHECK)_[A-Z0-9_]+' /tmp/wallet-qa.log | uniq || true
 if ! grep -q QA171_PASS_DONE /tmp/wallet-qa.log; then
   echo 'Missing completion marker. Check last stage, build and runner.'
+  # Only the fixed category may leave the emulator.
+  if adb logcat -d -s ClipboardService | grep -F "Denying clipboard access to $pkg" >/dev/null; then
+    echo 'QA171_CHECK_ANDROID_DENIED_CLIPBOARD'
+  fi
   grep -oE 'testnet171_test.dart:[0-9]+:[0-9]+: Error: [a-zA-Z ]{1,32}|Error: (Type |Undefined name |The method |Method not found|Could not resolve)|BUILD FAILED|Gradle task assembleDebug failed|TimeoutException|SocketException' /tmp/wallet-qa.log | sort -u || true
   exit 1
 fi

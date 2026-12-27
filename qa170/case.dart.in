@@ -23,6 +23,7 @@ import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
+import 'verified_paste.dart';
 
 void main(){
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -219,39 +220,38 @@ void main(){
           while(!ready() && DateTime.now().isBefore(end)){await pump(250);}
           return ready();
         }
+        Future<void> checkClipboard(String expected) async {
+          for(int i=0;i<12;i++){
+            await pump(300);
+            if((await Clipboard.getData(Clipboard.kTextPlain))?.text==expected)return;
+          }
+          throw StateError(stage);
+        }
         Future<void> checkReceive(String id) async {
-          begin('${id}_RECEIVE_COPY');
+          begin('${id}_CLIPBOARD_CONTROL');
           final control='QA171-$id';
-          await Clipboard.setData(ClipboardData(text:control));
-          await pump(500);
-          final probe=await Clipboard.getData(Clipboard.kTextPlain);
-          mark(probe?.text==control?'PASS':'CHECK','${id}_CLIPBOARD_CONTROL');
-          await tap('Получить');
-          if(!await until(()=>has(txt('Ваш адрес')) && has(txt('Копировать адрес')),10)){
-            mark('CHECK','${id}_RECEIVE_NOT_OPEN');
-            return;
+          try{
+            await Clipboard.setData(ClipboardData(text:control));
+            await checkClipboard(control);
+            ok();
+            begin('${id}_RECEIVE_ADDRESS');
+            await tap('Получить');
+            await wait(txt('Ваш адрес'),10);
+            await wait(txt('Копировать адрес'),10);
+            final sheet=find.ancestor(of:txt('Копировать адрес').last,matching:find.byType(SingleChildScrollView));
+            final choices=id=='BTC'?[for(int i=0;i<20;i++)seg.address(index:i)]:
+                [id=='ETH'?keys.ethereumAddress!:ton.address];
+            final expected=choices.firstWhere((a)=>has(find.descendant(of:sheet,matching:txt(a))),orElse:()=>'');
+            require(expected.isNotEmpty);
+            ok();
+            begin('${id}_CLIPBOARD');
+            await tap('Копировать адрес');
+            await checkClipboard(expected);
+            ok();
+          }finally{
+            await Clipboard.setData(const ClipboardData(text:''));
           }
-          final sheet=find.ancestor(of:txt('Копировать адрес').last,matching:find.byType(SingleChildScrollView));
-          final choices=id=='BTC'?[for(int i=0;i<20;i++)seg.address(index:i)]:
-              [id=='ETH'?keys.ethereumAddress!:ton.address];
-          final expected=choices.firstWhere((a)=>has(find.descendant(of:sheet,matching:txt(a))),orElse:()=>'');
-          require(expected.isNotEmpty);
-          mark('PASS','${id}_RECEIVE_ADDRESS');
-          await tap('Копировать адрес');
-          String? pasted;
-          for(int i=0;i<6;i++){
-            await pump(700);
-            pasted=(await Clipboard.getData(Clipboard.kTextPlain))?.text;
-            if(pasted!=null && pasted!=control)break;
-          }
-          if(pasted==null||pasted.isEmpty){
-            mark('CHECK','${id}_CLIPBOARD_EMPTY');
-          }else if(pasted==control){
-            mark('CHECK','${id}_CLIPBOARD_UNCHANGED');
-          }else{
-            require(pasted==expected);
-            mark('PASS','${id}_CLIPBOARD');
-          }
+          begin('${id}_RECEIVE_COPY');
           await pump(3500);
           await tap('Закрыть');
           await pump(500);
@@ -493,14 +493,44 @@ void main(){
         await wait(find.textContaining('дескриптор получения'));
         await tap('Данные для координатора');
         ok();
-        begin('BTC_AIRGAP_PSBT');
+        // The keyboard and long base64 can push controls outside the
+        // ListView's built children. Find each control before tapping it.
+        final list=find.descendant(of:find.byType(ListView).last,matching:find.byType(Scrollable)).first;
+        Future<void> reveal(Finder target,{double delta=160}) async {
+          await t.scrollUntilVisible(target,delta,scrollable:list,maxScrolls:12,
+              duration:const Duration(milliseconds:200));
+          await pump(300);
+        }
+        Future<void> press(String label) async {
+          final button=txt(label);
+          await reveal(button);
+          await wait(button.hitTestable(),10);
+          await t.tap(button);
+          await pump();
+        }
+        begin('BTC_PSBT_PASTE');
         final psbt=_coordinatorPsbt(seg.owned(index:9),master:seg.masterFingerprint);
-        await fill(find.byType(TextField).last,psbt);
-        await tap('Проверить перевод');
-        await wait(txt('0.000198 tBTC · сдача на ваш адрес'));
-        await tap('Подписать');
+        final field=find.widgetWithText(TextField,'PSBT: base64 или ur:psbt');
+        await reveal(field);
+        await tapF(field);
+        await pasteVerifiedText(t,field,previous:'',next:psbt);
+        ok();
+        begin('BTC_PSBT_PREVIEW');
+        await press('Проверить перевод');
+        await reveal(txt('Проверьте перевод'),delta:-160);
+        await reveal(txt('С ваших адресов: 0.0005 tBTC'));
+        ok();
+        begin('BTC_PSBT_OUTPUTS');
+        await reveal(txt('0.0003 tBTC'));
+        await reveal(txt(q['peerBtc']!));
+        await reveal(txt('0.000198 tBTC · сдача на ваш адрес'));
+        await reveal(txt(seg.address(index:9)));
+        await reveal(txt('Комиссия: 0.000002 tBTC'));
+        ok();
+        begin('BTC_AIRGAP_PSBT');
+        await press('Подписать');
         await confirm();
-        await wait(txt('Покажите этот QR координатору.'));
+        await reveal(txt('Покажите этот QR координатору.'),delta:-160);
         ok();
         begin('BTC_CONNECTIONS');
         await t.binding.handlePopRoute();

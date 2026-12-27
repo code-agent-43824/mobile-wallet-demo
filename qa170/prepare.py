@@ -1,5 +1,5 @@
 """Run in the disposable pinned checkout. Do not copy fixture output into CI logs."""
-import json, os, re, secrets, subprocess
+import json, os, re, secrets, shutil, subprocess
 from pathlib import Path
 assert os.environ.get('GITHUB_ACTIONS') == 'true'
 assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == '8e224c90301e95a4d8242ce61689678ad039b017'
@@ -10,6 +10,7 @@ if os.environ['NET'] == 'w5':
     # The release's BIP-39 + native TON fixture has two independently checked public keys.
     target.write_text((root/'w5.dart.in').read_text())
     raise SystemExit(0)
+shutil.copyfile(root.parent/'qa_upgrade'/'verified_paste.dart',target.with_name('verified_paste.dart'))
 src = Path('testwallets-sepolia.md').read_text()
 i = int(os.environ['WALLET']) - 1
 assert i in (0,1)

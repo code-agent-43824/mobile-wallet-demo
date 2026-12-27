@@ -13,7 +13,32 @@ name: Wallet testnets 1.71.0
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      networks: ${{ steps.suite.outputs.networks }}
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: qa170
+      - id: suite
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SUITE" ]]; then read -r SUITE < qa170/launch-171.txt; fi
+          case "$SUITE" in
+            all) networks='["w5","eth","ton","btc","pin","flows"]' ;;
+            protocols) networks='["w5","eth","ton","btc"]' ;;
+            forms) networks='["pin","flows"]' ;;
+            eth|btc|ton|w5|pin|flows) networks="[\"$SUITE\"]" ;;
+            *) echo 'Unknown test suite' >&2; exit 1 ;;
+          esac
+          echo "networks=$networks" >> "$GITHUB_OUTPUT"
   android:
+    needs: plan
     timeout-minutes: 65
     runs-on: ubuntu-latest
     strategy:
@@ -21,7 +46,7 @@ jobs:
       max-parallel: 5
       matrix:
         wallet: [1, 2]
-        network: ${{ fromJSON((github.event_name == 'push' || inputs.suite == 'all') && '["w5","eth","ton","btc","pin","flows"]' || inputs.suite == 'protocols' && '["w5","eth","ton","btc"]' || inputs.suite == 'forms' && '["pin","flows"]' || format('["{0}"]', inputs.suite)) }}
+        network: ${{ fromJSON(needs.plan.outputs.networks) }}
         # A single dual-scheme fixture for the two concurrent W5 sessions.
         exclude:
           - {wallet: 2, network: w5}
@@ -32,7 +57,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          sparse-checkout: qa170
+          sparse-checkout: |
+            qa170
+            qa_upgrade
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: code-agent-43824/mobile-wallet-demo
