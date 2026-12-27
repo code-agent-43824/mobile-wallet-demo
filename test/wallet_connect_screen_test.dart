@@ -11,6 +11,7 @@ import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/airgap/airgap_signed_requests.dart';
 import 'package:mobile_wallet_demo/src/airgap/eip4527.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/evm_network_preference.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
@@ -502,52 +503,122 @@ void main() {
     });
   }
 
-  testWidgets('WalletConnect uses Sepolia units with Mainnet selected', (
-    WidgetTester tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 1800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final service = FakeWalletConnectService();
-    await tester.pumpWidget(
-      MobileWalletDemoApp(
-        locale: const Locale('ru'),
-        store: InMemorySecureKeyValueStore(),
-        blockchainProvider: _FakeBlockchainProvider(),
-        walletConnectService: service,
-        walletConnectPreflight:
-            const RequestFieldsWalletConnectTransactionPreflight(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await _createUnlock(tester);
-    expect(find.text('Ethereum Mainnet'), findsOneWidget);
-    final address = await _readWalletAddress(tester);
-    await _openConnections(tester);
+  for (final (selected, dashboard, chain, unit, other) in [
+    (
+      EvmNetwork.ethereumMainnet,
+      'Ethereum Mainnet',
+      11155111,
+      'SepoliaETH',
+      'ETH',
+    ),
+    (
+      EvmNetwork.ethereumSepolia,
+      'Тестовая сеть Sepolia',
+      1,
+      'ETH',
+      'SepoliaETH',
+    ),
+  ]) {
+    testWidgets('WalletConnect uses $unit with $dashboard selected', (
+      WidgetTester tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = InMemorySecureKeyValueStore();
+      await EvmNetworkPreference(store).save(selected);
+      final service = FakeWalletConnectService();
+      await tester.pumpWidget(
+        MobileWalletDemoApp(
+          locale: const Locale('ru'),
+          store: store,
+          blockchainProvider: _FakeBlockchainProvider(),
+          walletConnectService: service,
+          walletConnectPreflight:
+              const RequestFieldsWalletConnectTransactionPreflight(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _createUnlock(tester);
+      expect(find.text(dashboard), findsOneWidget);
+      final address = await _readWalletAddress(tester);
+      await _openConnections(tester);
 
-    service.simulateRequest(
-      topic: 'topic-1',
-      method: 'eth_sendTransaction',
-      chainId: 'eip155:11155111',
-      params: [
-        {
-          'from': address,
-          'to': '0x2222222222222222222222222222222222222222',
-          'value': '0xde0b6b3a7640000',
-          'gas': '0x5208',
-          'maxFeePerGas': '0x77359400',
-          'maxPriorityFeePerGas': '0x3b9aca00',
-        },
-      ],
-    );
-    await tester.pumpAndSettle();
+      service.simulateRequest(
+        topic: 'topic-1',
+        method: 'eth_sendTransaction',
+        chainId: 'eip155:$chain',
+        params: [
+          {
+            'from': address,
+            'to': '0x2222222222222222222222222222222222222222',
+            'value': '0xde0b6b3a7640000',
+            'gas': '0x5208',
+            'maxFeePerGas': '0x77359400',
+            'maxPriorityFeePerGas': '0x3b9aca00',
+          },
+        ],
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Сумма: 1 SepoliaETH'), findsWidgets);
-    expect(find.text('Сумма: 1 ETH'), findsNothing);
-    expect(
-      find.text('Максимальная комиссия: 0.000042 SepoliaETH'),
-      findsOneWidget,
-    );
-  });
+      expect(find.text('Сумма: 1 $unit'), findsWidgets);
+      expect(find.text('Сумма: 1 $other'), findsNothing);
+      expect(
+        find.text('Максимальная комиссия: 0.000042 $unit'),
+        findsOneWidget,
+      );
+      expect(await EvmNetworkPreference(store).read(), selected);
+    });
+
+    testWidgets('AirGap uses $unit with $dashboard selected', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = InMemorySecureKeyValueStore();
+      await EvmNetworkPreference(store).save(selected);
+      final request = const Eip4527Codec().encodeSignRequest(
+        EthSignRequest(
+          requestId: '2b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+          signData: Uint8List.fromList(<int>[
+            2,
+            ...encode(<Object>[
+              chain,
+              2,
+              1000000000,
+              2000000000,
+              21000,
+              hexToBytes('2222222222222222222222222222222222222222'),
+              1000000000000000000,
+              Uint8List(0),
+              <Object>[],
+            ]),
+          ]),
+          dataType: EthSignDataType.typedTransaction,
+          chainId: chain,
+          derivationPath: CryptoKeypath.parse("M/44'/60'/0'/0/0"),
+        ),
+      );
+      await tester.pumpWidget(
+        MobileWalletDemoApp(
+          locale: const Locale('ru'),
+          store: store,
+          blockchainProvider: _FakeBlockchainProvider(),
+          walletConnectService: FakeWalletConnectService(),
+          qrScanner: FakeQrScanner(nextResult: request),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _createUnlock(tester);
+      expect(find.text(dashboard), findsOneWidget);
+      await _openConnections(tester);
+      final scan = find.text('Сканировать запрос');
+      await tester.ensureVisible(scan);
+      await tester.tap(scan);
+      await tester.pumpAndSettle();
+      expect(find.text('1 $unit'), findsOneWidget);
+      expect(find.text('0.000042 $unit'), findsOneWidget);
+      expect(find.text('1 $other'), findsNothing);
+      expect(await EvmNetworkPreference(store).read(), selected);
+    });
+  }
 
   testWidgets('connections screen: an incoming request can be rejected', (
     WidgetTester tester,
