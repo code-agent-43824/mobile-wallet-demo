@@ -39,13 +39,18 @@ for runtime in sorted(runtimes, key=lambda r: tuple(map(int, r["version"].split(
 device_types="$(xcrun simctl list devicetypes -j | python3 -c '
 import json, sys
 import re
-phones = [(int(m.group(1)) if (m := re.match(r"iPhone (\d+)", d["name"])) else -1,
-           d["name"], d["identifier"])
-          for d in json.load(sys.stdin)["devicetypes"]
-          if d["name"].startswith("iPhone ")]
+# Match the release smoke. Older runtimes can reject the Duo device
+# type, so leave all the numbered iPhones as fallbacks for simctl create.
+phones = []
+for device in json.load(sys.stdin)["devicetypes"]:
+    name = device["name"]
+    match = re.match(r"iPhone (\d+)", name)
+    if name == "iPhone Duo" or match:
+        phones.append((name == "iPhone Duo", int(match[1]) if match else 0,
+                       name, device["identifier"]))
 if not phones:
     sys.exit("no iPhone simulator device type")
-for _, _, identifier in sorted(phones, reverse=True):
+for _, _, _, identifier in sorted(phones, reverse=True):
     print(identifier)
 ')"
 
