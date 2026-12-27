@@ -193,14 +193,11 @@ class UpgradeScenario {
       await wait(find.text('Данные из локального кэша — сеть недоступна'), 240);
       require(find.text('Ethereum Mainnet').evaluate().isEmpty);
     });
+    final rejected = 'wc:${'a' * 64}@2?relay-protocol=irn&symKey=${'b' * 64}';
     await step('RELAY_OFFLINE', () async {
       await tap('Связи');
       await wait(find.text('WalletConnect без связи'), 120);
-      await stepInput('TYPE', 'qacheck');
-      await stepInput(
-        'PASTE',
-        'wc:${'a' * 64}@2?relay-protocol=irn&symKey=${'b' * 64}',
-      );
+      await pasteUri(previous: '', next: rejected);
       await tap('Подключить');
       await wait(find.textContaining('ещё не подключился к сети'), 60);
     });
@@ -219,7 +216,7 @@ class UpgradeScenario {
     await step('NEW_URI', () async {
       final uri = (await peer('pair'))['uri'] as String;
       _topic = Uri.parse(uri).path.split('@').first;
-      await stepInput('PASTE', uri);
+      await pasteUri(previous: rejected, next: uri);
       await tap('Подключить');
       await proposal();
       await tap('Одобрить');
@@ -233,29 +230,41 @@ class UpgradeScenario {
     });
   }
 
-  // The actual Android keyboard is connected. Let it edit the field rather
-  // than mixing TestTextInput updates with platform edits. Only the emulator
-  // sees the disposable URI. Neither adb nor a log marker carries it.
-  Future<void> stepInput(String action, String expected) async {
+  // Invoke the same actions as the field's context menu. TestTextInput and
+  // a connected Android IME must not compete to replace the previous link.
+  Future<void> pasteUri({
+    required String previous,
+    required String next,
+  }) async {
     final field = find.widgetWithText(TextField, 'wc: URI');
     await tapOn(field);
-    String current() => t.widget<TextField>(field).controller!.text;
-    require(current() != expected);
-    final paste = action == 'PASTE';
+    final state = t.state<EditableTextState>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    state.requestKeyboard();
+    await pump(500);
+    require(state.widget.focusNode.hasFocus);
+    require(state.textEditingValue.text == previous && previous != next);
     try {
-      if (paste) await Clipboard.setData(ClipboardData(text: expected));
-      mark('NEED', action);
-      final deadline = DateTime.now().add(const Duration(seconds: 30));
-      while (current() != expected) {
-        require(DateTime.now().isBefore(deadline));
-        await pump(200);
+      await Clipboard.setData(ClipboardData(text: next));
+      require((await Clipboard.getData(Clipboard.kTextPlain))?.text == next);
+      if (previous.isNotEmpty) {
+        state.selectAll(SelectionChangedCause.toolbar);
+        await pump(300);
+        require(
+          state.textEditingValue.selection.textInside(previous) == previous,
+        );
       }
-      FocusManager.instance.primaryFocus?.unfocus();
+      await state.pasteText(SelectionChangedCause.toolbar);
+      await pump(500);
+      require(state.textEditingValue.text == next);
+      state.widget.focusNode.unfocus();
       await pump(1000);
-      require(current() == expected);
-      mark('PASS', 'ANDROID_$action');
+      require(t.widget<TextField>(field).controller!.text == next);
+      mark('PASS', previous.isEmpty ? 'PASTED_OFFLINE' : 'REPLACED_URI');
     } finally {
-      if (paste) await Clipboard.setData(const ClipboardData(text: ''));
+      // Only a disposable URI ever reaches this isolated emulator's clipboard.
+      await Clipboard.setData(const ClipboardData(text: ''));
     }
   }
 

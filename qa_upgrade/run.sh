@@ -50,12 +50,6 @@ start_until() {
       case "$marker" in
         QAUP_NEED_ONLINE_*) online ;;
         QAUP_NEED_OFFLINE) offline ;;
-        QAUP_NEED_TYPE) adb shell -n input text qacheck ;;
-        QAUP_NEED_PASTE)
-          adb shell -n input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
-          sleep 0.3
-          adb shell -n input keycombination KEYCODE_CTRL_LEFT KEYCODE_V
-          ;;
         QAUP_FAIL_*) return 1 ;;
         "$goal") return 0 ;;
       esac
