@@ -39,6 +39,59 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Matcher failure(String code) =>
+      throwsA(isA<ClipboardCheckError>().having((e) => e.code, 'code', code));
+
+  testWidgets('waits for Android to return before writing the clipboard', (
+    tester,
+  ) async {
+    await start(tester, () => clipboard);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    String? beforeResume;
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      beforeResume = clipboard;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    await pasteVerifiedText(tester, field, previous: '', next: 'expected');
+    expect(beforeResume, isEmpty);
+    expect(controller.text, 'expected');
+    expect(clipboard, isEmpty);
+  });
+
+  testWidgets('a background app never writes or clears the clipboard', (
+    tester,
+  ) async {
+    await start(tester, () => clipboard);
+    clipboard = 'existing';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    await expectLater(
+      () => pasteVerifiedText(tester, field, previous: '', next: 'expected'),
+      failure('APP_NOT_RESUMED'),
+    );
+    expect(clipboard, 'existing');
+    expect(controller.text, isEmpty);
+  });
+
+  testWidgets('distinguishes unavailable data from other text', (tester) async {
+    await start(tester, () => null);
+    await expectLater(
+      () => pasteVerifiedText(tester, field, previous: '', next: 'expected'),
+      failure('EMPTY'),
+    );
+    expect(controller.text, isEmpty);
+    expect(clipboard, isEmpty);
+  });
+
   testWidgets('waits for the clipboard and replaces the entire previous text', (
     tester,
   ) async {
@@ -65,7 +118,7 @@ void main() {
     await start(tester, () => 'stale');
     await expectLater(
       () => pasteVerifiedText(tester, field, previous: '', next: 'expected'),
-      throwsStateError,
+      failure('MISMATCH'),
     );
     expect(controller.text, isEmpty);
     expect(clipboard, isEmpty);
@@ -78,7 +131,7 @@ void main() {
     await start(tester, () => reads++ == 0 ? clipboard : 'changed');
     await expectLater(
       () => pasteVerifiedText(tester, field, previous: '', next: 'expected'),
-      throwsStateError,
+      failure('PASTE_MISMATCH'),
     );
     expect(controller.text, 'changed');
     expect(clipboard, isEmpty);

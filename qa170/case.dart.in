@@ -220,19 +220,13 @@ void main(){
           while(!ready() && DateTime.now().isBefore(end)){await pump(250);}
           return ready();
         }
-        Future<void> checkClipboard(String expected) async {
-          for(int i=0;i<12;i++){
-            await pump(300);
-            if((await Clipboard.getData(Clipboard.kTextPlain))?.text==expected)return;
-          }
-          throw StateError(stage);
-        }
         Future<void> checkReceive(String id) async {
           begin('${id}_CLIPBOARD_CONTROL');
           final control='QA171-$id';
+          await waitForClipboardFocus(t);
           try{
             await Clipboard.setData(ClipboardData(text:control));
-            await checkClipboard(control);
+            await verifyClipboard(t,control);
             ok();
             begin('${id}_RECEIVE_ADDRESS');
             await tap('Получить');
@@ -246,7 +240,7 @@ void main(){
             ok();
             begin('${id}_CLIPBOARD');
             await tap('Копировать адрес');
-            await checkClipboard(expected);
+            await verifyClipboard(t,expected);
             ok();
           }finally{
             await Clipboard.setData(const ClipboardData(text:''));
@@ -613,6 +607,7 @@ void main(){
       ok();
       mark('PASS','DONE');
     }catch(error,stack){
+      if(error is ClipboardCheckError)mark('CHECK','CLIPBOARD_${error.code}');
       final kind=error.runtimeType.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9_]'),'');
       mark('CHECK','EXCEPTION_$kind');
       final frame=RegExp(r'testnet171_test\.dart:([0-9]+):').allMatches(stack.toString());

@@ -88,6 +88,9 @@ class UpgradeScenario {
       if (hidden != null) mark('CHECK', 'UI_EXCEPTION_${hidden.runtimeType}');
       mark('PASS', done);
     } catch (error, stack) {
+      if (error is ClipboardCheckError) {
+        mark('CHECK', 'CLIPBOARD_${error.code}');
+      }
       final line = RegExp(
         r'upgrade_scenario\.dart:(\d+)',
       ).allMatches('$stack').map((match) => match.group(1)).take(4).join('_');
