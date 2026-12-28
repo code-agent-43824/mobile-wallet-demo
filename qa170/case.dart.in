@@ -556,8 +556,25 @@ void main(){
       }
       begin('WC_PAIR');
       final pair=await peer('pair');
-      await fill(find.byType(TextField).last,pair['uri'] as String);
-      require(t.widget<TextField>(find.byType(TextField).last).controller!.text == pair['uri']);
+      final link=pair['uri'] as String;
+      if(net=='btc'){
+        require(link.startsWith('wc:') && link.contains('@2?'));
+        ok();
+        begin('WC_LINK_FIELD');
+        final input=find.byType(TextField);
+        await wait(input);
+        require(input.evaluate().length==1 && t.widget<TextField>(input).enabled!=false);
+        await tapF(input);
+        ok();
+        begin('WC_LINK_PASTE');
+        // An unregistered TestTextInput can be ignored in profile builds.
+        await pasteVerifiedText(t,input,previous:'',next:link);
+        require(t.widget<TextField>(input).controller!.text==link);
+        ok();
+      }else{
+        await fill(find.byType(TextField).last,link);
+        require(t.widget<TextField>(find.byType(TextField).last).controller!.text==link);
+      }
       begin('WC_PROPOSAL');
       if(net=='eth'){
         await tap('Подключить');
@@ -566,8 +583,10 @@ void main(){
         await tap('Одобрить');
       }else{
         await tap('Подключить dApp');
+        if(net=='btc')begin('WC_PAIR_APPROVE');
         await tap('QA170');
         await tap('Подключить dApp');
+        if(net=='btc')ok();
       }
       begin('WC_ACCOUNT');
       final session=await peer('request');
