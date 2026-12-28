@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/app.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
+import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_psbt.dart';
 import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
@@ -201,7 +202,9 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   final proposal = service.bitcoinProposals.single;
   _require(
     proposal.requiredChains.single == BitcoinDappKit.testnet4 &&
-        proposal.requiredMethods.single == 'signMessage',
+        proposal.requiredMethods.length == 2 &&
+        proposal.requiredMethods.contains('signMessage') &&
+        proposal.requiredMethods.contains('signPsbt'),
   );
   await press('QA170');
   await press('Подключить dApp');
@@ -221,22 +224,86 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   await press('Подпись сообщения');
   await waitFor(() => find.text(message).evaluate().isNotEmpty);
   _require(service.bitcoinRequests.single.id == request.id);
-  debugPrint('LOCAL_BTC_SIGN');
-  await press('Подписать');
-  for (final digit in pin.split('')) {
-    await tap(find.byKey(ValueKey<String>('pin-key-$digit')));
+  Future<void> confirm(String label) async {
+    await press('Подписать');
+    for (final digit in pin.split('')) {
+      await tap(find.byKey(ValueKey<String>('pin-key-$digit')));
+    }
+    await press('Подтвердить');
+    final done = find.byKey(const ValueKey<String>('confirm-done'));
+    await waitFor(
+      () => find
+          .descendant(of: done, matching: find.text(label))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tap(find.descendant(of: done, matching: find.text('Продолжить')));
+    await waitFor(() => done.evaluate().isEmpty);
   }
-  await press('Подтвердить');
-  final done = find.byKey(const ValueKey<String>('confirm-done'));
-  await waitFor(
-    () => find
-        .descendant(of: done, matching: find.text('Сообщение подписано.'))
-        .evaluate()
-        .isNotEmpty,
-  );
-  await tap(find.descendant(of: done, matching: find.text('Продолжить')));
-  await waitFor(() => done.evaluate().isEmpty);
+
+  debugPrint('LOCAL_BTC_SIGN');
+  await confirm('Сообщение подписано.');
   debugPrint('LOCAL_BTC_REPLY');
+  // The peer requests a PSBT only after verifying the BIP-137 signature.
+  final next = await _peer(t, 'psbt');
+  _require(next['message'] == message && next['account'] == address);
+  await waitFor(
+    () =>
+        service.bitcoinRequests.length == 1 &&
+        service.bitcoinRequests.single.id != request.id,
+  );
+  debugPrint('LOCAL_BTC_PSBT_REVIEW');
+  final second = service.bitcoinRequests.single;
+  _require(
+    second.chainId == BitcoinDappKit.testnet4 &&
+        second.method == 'signPsbt' &&
+        second.topic == request.topic,
+  );
+  final fields = second.params.single as Map;
+  final signing = (fields['signInputs'] as List).single as Map;
+  _require(
+    fields['account'] == address &&
+        fields['broadcast'] == false &&
+        signing['index'] == 0 &&
+        signing['address'] == address &&
+        (signing['sighashTypes'] as List).single == 1,
+  );
+  // Never approve arbitrary relay input, even in this test-only wallet.
+  const payee = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
+  final state = await FakeBitcoinExplorer.reader(client).read([seg]);
+  final review = BitcoinPsbt.read(fields['psbt'] as String, state);
+  final input = review.inputs.single;
+  _require(
+    input.txid == 'd' * 64 &&
+        input.vout == 0 &&
+        input.owner?.address == address &&
+        input.amount == BigInt.from(50000) &&
+        review.outputs.length == 2 &&
+        review.outputs.first.address == payee &&
+        !review.outputs.first.ours &&
+        review.outputs.first.amount == BigInt.from(30000) &&
+        review.outputs.last.owner?.address == address &&
+        review.change == BigInt.from(19800) &&
+        review.fee == BigInt.from(200),
+  );
+  await press('Подпись PSBT');
+  for (final label in [
+    'С ваших адресов: 0.0005 tBTC',
+    '0.0003 tBTC',
+    payee,
+    '0.000198 tBTC · сдача на ваш адрес',
+    address,
+    'Комиссия: 0.000002 tBTC',
+  ]) {
+    await waitFor(() => find.text(label).evaluate().isNotEmpty);
+  }
+  _require(
+    service.bitcoinRequests.single.id == second.id &&
+        find.text('Подписать и отправить').evaluate().isEmpty,
+  );
+  debugPrint('LOCAL_BTC_PSBT_SIGN');
+  await confirm('PSBT подписан.');
+  debugPrint('LOCAL_BTC_PSBT_REPLY');
   final verified = await _peer(t, 'reply');
   _require(verified['message'] == message && verified['account'] == address);
   debugPrint('LOCAL_BTC_DISCONNECT');
@@ -249,7 +316,9 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
 }
 
 void main() {
-  testWidgets('testnet4 signMessage via the public relay', (t) async {
+  testWidgets('testnet4 signMessage and signPsbt via the public relay', (
+    t,
+  ) async {
     _plugins(t);
     await t.binding.setSurfaceSize(const Size(410, 850));
     addTearDown(() => t.binding.setSurfaceSize(null));

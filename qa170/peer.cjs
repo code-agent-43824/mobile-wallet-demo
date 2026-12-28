@@ -1,4 +1,4 @@
-// Ephemeral dApp on the runner. No transactions or token approvals.
+// Ephemeral dApp. No broadcasts or token approvals.
 'use strict';
 const http = require('node:http');
 const {randomBytes} = require('node:crypto');
@@ -17,6 +17,8 @@ const index = dual ? Number(process.argv[2]) : 0;
 const name = dual ? 'W5 QA ' + index : 'QA170';
 const [chainId, method] = table[net];
 const ns=chainId.split(':')[0];
+// Only the explicit local Bitcoin run requests a synthetic, sign-only PSBT.
+const withPsbt=net==='btc' && process.env.LOCAL_BTC_PSBT==='1';
 let state='idle', account='', uri='', publicKey='';
 const message='Wallet QA 170 '+randomBytes(12).toString('hex');
 async function start(){
@@ -25,7 +27,7 @@ async function start(){
     name,description:'Wallet testnet sign-only check',
     url:'https://github.com/code-agent-43824/mobile-wallet-demo',icons:[]
   }});
-  const requiredNamespaces={[ns]:{chains:[chainId],methods:[method],events:net==='btc'?['bip122_addressesChanged']:[]}};
+  const requiredNamespaces={[ns]:{chains:[chainId],methods:withPsbt?[method,'signPsbt']:[method],events:net==='btc'?['bip122_addressesChanged']:[]}};
   const pair=await client.connect({requiredNamespaces});
   if (!pair.uri) throw Error();
   uri=pair.uri; state='pair';
@@ -43,6 +45,14 @@ async function start(){
       net==='ton'?verifyTon(account,publicKey,message,response):
       verifyBtc(account,message,response);
     if (!valid) throw Error();
+    if (withPsbt) {
+      const fixture=require('./bitcoin_psbt.cjs')(account);
+      state='psbt';
+      const signed=await client.request({
+        topic:session.topic,chainId,request:{method:'signPsbt',params:fixture.params}
+      });
+      if (!fixture.verify(signed)) throw Error('Invalid PSBT reply');
+    }
     state='reply';
   } catch (error) {
     state='failed';
