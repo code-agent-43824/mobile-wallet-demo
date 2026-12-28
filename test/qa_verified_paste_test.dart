@@ -82,6 +82,32 @@ void main() {
     expect(controller.text, isEmpty);
   });
 
+  testWidgets('a missing or ambiguous field leaves the clipboard intact', (
+    tester,
+  ) async {
+    await start(tester, () => clipboard);
+    clipboard = 'existing';
+    await expectLater(
+      () => pasteVerifiedText(
+        tester,
+        find.byKey(const ValueKey('absent')),
+        previous: '',
+        next: 'expected',
+      ),
+      failure('FIELD_NOT_FOUND'),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: Column(children: [TextField(), TextField()])),
+      ),
+    );
+    await expectLater(
+      () => pasteVerifiedText(tester, field, previous: '', next: 'expected'),
+      failure('FIELD_NOT_UNIQUE'),
+    );
+    expect(clipboard, 'existing');
+  });
+
   testWidgets('distinguishes unavailable data from other text', (tester) async {
     await start(tester, () => null);
     await expectLater(

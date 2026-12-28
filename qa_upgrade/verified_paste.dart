@@ -48,9 +48,17 @@ Future<void> pasteVerifiedText(
   required String next,
 }) async {
   await waitForClipboardFocus(tester);
-  final state = tester.state<EditableTextState>(
-    find.descendant(of: field, matching: find.byType(EditableText)),
+  final editor = find.descendant(
+    of: field,
+    matching: find.byType(EditableText),
   );
+  final count = editor.evaluate().length;
+  if (count != 1) {
+    throw ClipboardCheckError._(
+      count == 0 ? 'FIELD_NOT_FOUND' : 'FIELD_NOT_UNIQUE',
+    );
+  }
+  final state = tester.state<EditableTextState>(editor);
   state.requestKeyboard();
   await tester.pump(const Duration(milliseconds: 500));
   await waitForClipboardFocus(tester);

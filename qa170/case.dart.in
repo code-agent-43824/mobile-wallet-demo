@@ -484,8 +484,16 @@ void main(){
         await wait(txt('Bitcoin testnet4'));
         await tap('AirGap: подпись PSBT');
         await tap('Данные для координатора');
-        await wait(find.textContaining('дескриптор получения'));
+        final descriptors=find.textContaining('дескриптор получения');
+        await wait(descriptors);
+        ok();
+        begin('BTC_EXPORT_CLOSE');
         await tap('Данные для координатора');
+        final closedBy=DateTime.now().add(const Duration(seconds:30));
+        while(descriptors.evaluate().isNotEmpty){
+          if(DateTime.now().isAfter(closedBy))throw StateError(stage);
+          await pump(200);
+        }
         ok();
         // The keyboard and long base64 can push controls outside the
         // ListView's built children. Find each control before tapping it.
@@ -502,11 +510,24 @@ void main(){
           await t.tap(button);
           await pump();
         }
-        begin('BTC_PSBT_PASTE');
+        begin('BTC_PSBT_BUILD');
         final psbt=_coordinatorPsbt(seg.owned(index:9),master:seg.masterFingerprint);
-        final field=find.widgetWithText(TextField,'PSBT: base64 или ur:psbt');
+        ok();
+        begin('BTC_PSBT_FIELD');
+        // Keep matching the field while Android moves the animated label.
+        final field=find.byWidgetPredicate((w)=>w is TextField &&
+            w.decoration?.labelText=='PSBT: base64 или ur:psbt' && w.enabled!=false);
         await reveal(field);
-        await tapF(field);
+        await wait(field.hitTestable(),30);
+        require(field.evaluate().length==1);
+        ok();
+        begin('BTC_PSBT_FOCUS');
+        await t.tap(field);
+        await pump();
+        await wait(find.descendant(of:field,matching:find.byWidgetPredicate(
+            (w)=>w is EditableText && w.focusNode.hasFocus)),30);
+        ok();
+        begin('BTC_PSBT_PASTE');
         await pasteVerifiedText(t,field,previous:'',next:psbt);
         ok();
         begin('BTC_PSBT_PREVIEW');
