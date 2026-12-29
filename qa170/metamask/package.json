@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "@ethereumjs/common": "10.2.0",
+    "@ethereumjs/tx": "10.2.0",
+    "@metamask/eth-qr-keyring": "4.0.1",
+    "@metamask/eth-sig-util": "11.0.0"
+  },
+  "name": "wallet-metamask-test",
+  "private": true
+}
