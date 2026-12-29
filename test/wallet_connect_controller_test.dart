@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:mobile_wallet_demo/src/auth/biometric_auth.dart';
 import 'package:mobile_wallet_demo/src/airgap/eip4527.dart';
 import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/qr/qr_scanner.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
@@ -59,6 +60,11 @@ Map<String, Object?> _txObject({required String from}) => <String, Object?>{
 /// proposal → approve/reject → sessions, plus incoming request → sign/respond,
 /// driven on the in-memory fake.
 void main() {
+  // Use the same in-memory wallet setup as the WalletConnect screen tests.
+  // PIN verification and signing still run for each approval.
+  setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
+  tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
+
   Future<WalletFlowController> buildUnlocked(
     WalletConnectService service, {
     SecureKeyValueStore? store,
