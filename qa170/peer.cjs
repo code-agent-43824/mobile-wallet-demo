@@ -14,7 +14,9 @@ const table = {
 };
 const dual = process.env.NET === 'w5';
 const net = dual ? 'ton' : process.env.NET;
-const index = dual ? Number(process.argv[2]) : 0;
+const index = dual || (net==='btc' && process.env.LOCAL_BTC_PSBT==='1')
+  ? Number(process.argv[2] ?? 0) : 0;
+if (index!==0 && index!==1) throw Error('Expected peer index 0 or 1');
 const name = dual ? 'W5 QA ' + index : 'QA170';
 const [chainId, method] = table[net];
 const ns=chainId.split(':')[0];

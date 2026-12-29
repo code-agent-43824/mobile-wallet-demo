@@ -16,14 +16,23 @@ import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
 
+import '../../qa_upgrade/verified_paste.dart';
 import '../fixtures/bitcoin_dapp_kit.dart' show BitcoinDappKit;
 import '../fixtures/bitcoin_explorer_fake.dart' show FakeBitcoinExplorer;
 import 'relay_support.dart';
 
-Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
+Future<void> checkBitcoinRelay(
+  WidgetTester t,
+  ReownWalletConnectService service, {
+  required ({String words, String address}) walletFixture,
+  int port = 18374,
+}) async {
+  Future<Map> peer(String step) => relayPeer(t, step, port: port);
+  final live = t.binding is LiveTestWidgetsFlutterBinding;
+  debugPrint('LOCAL_BTC_FIXTURE');
   final ui = RelayUi(t);
   final waitFor = ui.waitFor, tap = ui.tap, press = ui.press;
-  final (:words, :address) = relayFixture(RegExp(r'`(tb1q[a-z0-9]{38})`'));
+  final (:words, :address) = walletFixture;
   final pin = (100000 + Random.secure().nextInt(900000)).toString();
   final keys = PhraseKeys.deriveSync(words);
   final seg = keys.bitcoinAccount(BitcoinPurpose.bip84, BitcoinChain.testnet4)!;
@@ -54,11 +63,19 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   await press('Bitcoin');
   await press('Подключения WalletConnect');
   debugPrint('LOCAL_BTC_PAIR');
-  final pair = await relayPeer(t, 'pair');
-  final field = find.byType(TextField).last;
-  await t.enterText(field, pair['uri'] as String);
-  FocusManager.instance.primaryFocus?.unfocus();
-  await pumpRelay(t);
+  final pair = await peer('pair');
+  final field = find.byType(TextField);
+  await waitFor(() => field.evaluate().isNotEmpty);
+  checkRelay(field.evaluate().length == 1);
+  final link = pair['uri'] as String;
+  if (live) {
+    await tap(field);
+    await pasteVerifiedText(t, field, previous: '', next: link);
+  } else {
+    await t.enterText(field, link);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await pumpRelay(t);
+  }
   checkRelay(t.widget<TextField>(field).controller!.text == pair['uri']);
   await press('Подключить dApp');
   await waitFor(() => service.bitcoinProposals.isNotEmpty);
@@ -72,11 +89,16 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   await press('QA170');
   await press('Подключить dApp');
   debugPrint('LOCAL_BTC_ACCOUNT');
-  final pending = await relayPeer(t, 'request');
+  final pending = await peer('request');
   final message = pending['message'] as String;
   checkRelay(pending['account'] == address && message == pair['message']);
+  await waitFor(() => service.bitcoinSessions.isNotEmpty);
+  final session = service.bitcoinSessions.single;
+  checkRelay(session.accounts.single == '${BitcoinDappKit.testnet4}:$address');
+  debugPrint('LOCAL_BTC_REQUEST');
   await waitFor(() => service.bitcoinRequests.isNotEmpty);
   final request = service.bitcoinRequests.single;
+  checkRelay(request.topic == session.topic);
   checkRelay(
     request.chainId == BitcoinDappKit.testnet4 &&
         request.method == 'signMessage',
@@ -84,7 +106,19 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   final params = request.params.single as Map;
   checkRelay(params['account'] == address && params['message'] == message);
   debugPrint('LOCAL_BTC_REVIEW');
-  await press('Подпись сообщения');
+  Future<void> openRequest(String label) async {
+    await tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is ListTile &&
+            w.enabled &&
+            w.title is Text &&
+            (w.title as Text).data == label,
+      ),
+    );
+  }
+
+  await openRequest('Подпись сообщения');
   await waitFor(() => find.text(message).evaluate().isNotEmpty);
   checkRelay(service.bitcoinRequests.single.id == request.id);
   Future<void> confirm(String label) async {
@@ -108,7 +142,7 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   await confirm('Сообщение подписано.');
   debugPrint('LOCAL_BTC_REPLY');
   // The peer requests a PSBT only after verifying the BIP-137 signature.
-  final next = await relayPeer(t, 'psbt');
+  final next = await peer('psbt');
   checkRelay(next['message'] == message && next['account'] == address);
   await waitFor(
     () =>
@@ -149,7 +183,7 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
         review.change == BigInt.from(19800) &&
         review.fee == BigInt.from(200),
   );
-  await press('Подпись PSBT');
+  await openRequest('Подпись PSBT');
   for (final label in [
     'С ваших адресов: 0.0005 tBTC',
     '0.0003 tBTC',
@@ -158,7 +192,10 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
     address,
     'Комиссия: 0.000002 tBTC',
   ]) {
-    await waitFor(() => find.text(label).evaluate().isNotEmpty);
+    final text = find.text(label);
+    await waitFor(() => text.evaluate().isNotEmpty);
+    await t.ensureVisible(text.first);
+    await pumpRelay(t);
   }
   checkRelay(
     service.bitcoinRequests.single.id == second.id &&
@@ -167,10 +204,10 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
   debugPrint('LOCAL_BTC_PSBT_SIGN');
   await confirm('PSBT подписан.');
   debugPrint('LOCAL_BTC_PSBT_REPLY');
-  final verified = await relayPeer(t, 'reply');
+  final verified = await peer('reply');
   checkRelay(verified['message'] == message && verified['account'] == address);
   debugPrint('LOCAL_BTC_DISCONNECT');
-  await relayPeer(t, 'done');
+  await peer('done');
   await waitFor(
     () => service.bitcoinSessions.isEmpty && service.bitcoinRequests.isEmpty,
   );
@@ -181,5 +218,9 @@ Future<void> _check(WidgetTester t, ReownWalletConnectService service) async {
 void main() => runRelayTest(
   'testnet4 signMessage and signPsbt via the public relay',
   'BTC',
-  _check,
+  (t, service) => checkBitcoinRelay(
+    t,
+    service,
+    walletFixture: relayFixture(RegExp(r'`(tb1q[a-z0-9]{38})`')),
+  ),
 );

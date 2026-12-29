@@ -34,7 +34,7 @@ for wallet in 1 2; do
   kill -0 "$peer" || { echo 'Local dApp exited. Check Node.js and port 18374.' >&2; exit 1; }
   rc=0
   WALLET="$wallet" flutter test --no-pub -r expanded "test/manual/$script.dart" >"$work/ui.log" 2>&1 || rc=$?
-  grep -Eo "LOCAL_${label}_(RELAY|PAIR|ACCOUNT|REVIEW|SIGN|REPLY|PSBT_REVIEW|PSBT_SIGN|PSBT_REPLY|DISCONNECT|DONE)$" "$work/ui.log" || true
+  grep -Eo "LOCAL_${label}_(RELAY|PAIR|ACCOUNT|REQUEST|REVIEW|SIGN|REPLY|PSBT_REVIEW|PSBT_SIGN|PSBT_REPLY|DISCONNECT|DONE)$" "$work/ui.log" || true
   if ((rc != 0)) || ! grep -q "^LOCAL_${label}_DONE$" "$work/ui.log" || ! kill -0 "$peer"; then
     echo 'Local relay check failed. The last marker shows the step reached.' >&2
     exit 1

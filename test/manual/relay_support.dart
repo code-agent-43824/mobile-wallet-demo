@@ -94,19 +94,23 @@ void checkRelay(bool ok) {
 
 // The UI uses a fake clock. Give the live relay time to deliver events too.
 Future<void> pumpRelay(WidgetTester t) async {
+  if (t.binding is LiveTestWidgetsFlutterBinding) {
+    await t.pump(const Duration(milliseconds: 300));
+    return;
+  }
   await t.runAsync(() async {
     await Future<void>.delayed(const Duration(milliseconds: 150));
   });
   await t.pump(const Duration(milliseconds: 150));
 }
 
-Future<Map> relayPeer(WidgetTester t, String stage) async {
+Future<Map> relayPeer(WidgetTester t, String stage, {int port = 18374}) async {
   for (int i = 0; i < 240; i++) {
     final data = await t.runAsync(() async {
       final client = _RelayHttp().createHttpClient(null);
       try {
         final request = await client.getUrl(
-          Uri.parse('http://127.0.0.1:18374/check'),
+          Uri.parse('http://127.0.0.1:$port/check'),
         );
         final response = await request.close();
         return jsonDecode(await utf8.decodeStream(response)) as Map;
@@ -131,7 +135,8 @@ class RelayUi {
   final WidgetTester t;
 
   Future<void> waitFor(bool Function() ready) async {
-    for (int i = 0; i < 240; i++) {
+    final attempts = t.binding is LiveTestWidgetsFlutterBinding ? 1500 : 240;
+    for (int i = 0; i < attempts; i++) {
       if (ready()) return;
       await pumpRelay(t);
     }

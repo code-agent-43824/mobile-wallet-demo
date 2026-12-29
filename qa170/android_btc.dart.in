@@ -1,0 +1,41 @@
+// Manual test for a disposable Android emulator. Generate the list locally.
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
+import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
+import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart';
+
+import '../test/manual/bitcoin_relay.dart' show checkBitcoinRelay;
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('Two Android Bitcoin wallets sign PSBT via relay', (t) async {
+    PhoneSecureVault.debugIterationsOverride = 2;
+    addTearDown(() => PhoneSecureVault.debugIterationsOverride = null);
+    // One WalletKit owns the Android relay connection throughout the run.
+    // Each dApp must disconnect before the next wallet can be loaded.
+    final service = ReownWalletConnectService();
+    addTearDown(service.dispose);
+    for (final (index, wallet) in wallets.indexed) {
+      try {
+        debugPrint('LOCAL_BTC_RELAY');
+        await service.init().timeout(const Duration(seconds: 90));
+        if (service.relayState != WalletConnectRelayState.ready) {
+          await service.reconnect().timeout(const Duration(seconds: 90));
+        }
+        if (service.relayState != WalletConnectRelayState.ready) {
+          throw StateError('Relay unavailable');
+        }
+        await checkBitcoinRelay(
+          t, service, walletFixture: wallet, port: 18374 + index,
+        );
+        debugPrint('LOCAL_BTC_DONE');
+      } catch (error) {
+        debugPrint('LOCAL_BTC_FAILED_${error.runtimeType}');
+        throw StateError('Android Bitcoin check failed');
+      }
+    }
+    debugPrint('LOCAL_BTC_BOTH_DONE');
+  }, timeout: const Timeout(Duration(minutes: 100)));
+}
