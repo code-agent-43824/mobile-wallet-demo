@@ -6,6 +6,15 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## Локальные проверки совместимости после v1.71.0
+
+- План. Проверить шесть оставшихся сценариев из раздела программных проверок.
+  Начать с Permit через настоящий relay и подписи вымышленного PSBT на Android.
+  Сверить обмен с реализациями Sparrow и MetaMask. Устранить зависимость ввода
+  от режима сборки и проверить ответы TON Connect. Внешним клиентам передавать
+  только тестовые данные протоколов. Ключи и PIN остаются локально. Обойтись
+  без карт, отправок транзакций, выпуска и GitHub Actions.
+
 ## Проверки после v1.71.0 без устройств и переводов
 
 - План согласован с владельцем. Сначала исключить подстановку ссылки в тесте Android.
