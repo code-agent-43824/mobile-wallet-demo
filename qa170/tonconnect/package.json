@@ -1,0 +1,1 @@
+{"name":"wallet-ton-connect-qa","private":true,"dependencies":{"@tonconnect/sdk":"5.1.2"}}

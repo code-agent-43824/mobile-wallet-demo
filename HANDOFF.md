@@ -1,8 +1,8 @@
 # Передача работы
 
-**В работе — локальные проверки совместимости.** Permit, модули Sparrow
-и MetaMask проверены. На эмуляторе идёт Bitcoin. Дальше ввод ETH и TON
-в profile и сценарии TON Connect. Без отправок и GitHub Actions.
+**В работе — локальные проверки Android.** Permit, модули Sparrow
+и MetaMask и официальный SDK TON Connect проверены. На эмуляторе остались
+Bitcoin и ввод ETH и TON в profile. Без отправок и GitHub Actions.
 
 **Локальные проверки после v1.71.0 завершены.** Оба кошелька прошли Bitcoin
 AirGap и WalletConnect в одной интеграционной сборке на AOSP. Подробности
