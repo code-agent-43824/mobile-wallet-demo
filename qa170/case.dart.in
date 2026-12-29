@@ -24,6 +24,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_requests.dart';
 import 'verified_paste.dart';
+import 'transfer_checks.dart';
 
 void main(){
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -254,12 +255,28 @@ void main(){
           await wait(f,10);
           await enterVerifiedText(t,f,value);
         }
-        final alert=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_ErrorBanner');
         Future<void> checkForm(String id,String recipient,String amount) async{
-          begin('${id}_FORM');
           final send=txt('Отправить');
+          final sheet=find.byType(BottomSheet);
+          Finder inside(Finder f)=>find.descendant(of:sheet,matching:f);
+          final fields=inside(find.byType(TextField));
+          final preview=inside(txt('Проверьте перевод'));
+          bool form()=>fields.evaluate().length==2 && !has(preview);
+          String? blocked({required bool onForm}){
+            final texts=find.byType(Text);
+            return transferBlocker(
+              t.widgetList<Text>(onForm?inside(texts):texts).map((w)=>w.data).whereType<String>(),
+              onForm:onForm,
+            );
+          }
+          void incompleteOrFail(String reason,{required bool onForm}){
+            final blocker=blocked(onForm:onForm);
+            if(blocker==null)throw TransferCheckError(reason);
+            mark('INCOMPLETE','${id}_$blocker');
+          }
+          begin('${id}_FORM');
           if(!await until(()=>has(send))){
-            mark('CHECK','${id}_SEND_NOT_FOUND');
+            incompleteOrFail('SEND_NOT_FOUND',onForm:false);
             return;
           }
           bool enabled(){
@@ -268,15 +285,11 @@ void main(){
             return has(ancestors);
           }
           if(!await until(enabled,id=='BTC'?350:120)){
-            mark('CHECK','${id}_SEND_DISABLED');
+            incompleteOrFail('SEND_DISABLED',onForm:false);
             return;
           }
           await tap('Отправить');
-          final fields=find.byType(TextField);
-          if(!await until(()=>fields.evaluate().length>=2,10)){
-            mark('CHECK','${id}_NO_FORM');
-            return;
-          }
+          if(!await until(form,10))throw const TransferCheckError('NO_FORM');
           ok();
           if(id=='BTC'){
             begin('BTC_SPEED');
@@ -286,70 +299,55 @@ void main(){
             await tap('Отправить всё');
             require(t.widget<TextField>(fields.at(1)).enabled==false);
             await tap('Отправить всё');
+            require(t.widget<TextField>(fields.at(1)).enabled!=false);
             mark('PASS','BTC_SPEED_AND_MAX');
           }
+          Future<void> expectRejection(String message) async{
+            await tapF(inside(txt('Проверить перевод')));
+            final error=inside(txt(message));
+            await until(()=>has(error)||has(preview),15);
+            require(form() && has(error));
+            ok();
+          }
+          begin('${id}_INVALID_ADDRESS');
           await enterField(fields.at(0),'invalid');
           await enterField(fields.at(1),amount);
-          await tap('Проверить перевод');
-          final invalid=txt(id=='BTC'?'Это не адрес Bitcoin в выбранной сети.':'Введите корректный адрес получателя.');
-          await until(()=>has(invalid)||has(alert)||has(txt('Проверьте перевод')),60);
-          require(has(invalid));
-          mark('PASS','${id}_INVALID_ADDRESS');
-          if(has(fields)){
-            await enterField(fields.at(0),recipient);
-            await enterField(fields.at(1),id=='BTC'?'0.000000001':'0');
-            await tap('Проверить перевод');
-            final error=id=='BTC'?find.textContaining('Введите сумму в'):txt('Сумма должна быть больше нуля.');
-            await until(()=>has(error)||has(alert)||has(txt('Проверьте перевод')),15);
-            require(has(error));
-            mark('PASS','${id}_INVALID_AMOUNT');
-          }
-          if(has(fields)&&!has(txt('Проверьте перевод'))){
-            await enterField(fields.at(1),amount);
-            await tap('Проверить перевод');
-            await until(()=>has(txt('Проверьте перевод'))||has(alert)&&!has(find.byType(LinearProgressIndicator)),110);
-            await pump(650);
-            for (final m in {
-              'INVALID_VALUE':'Сумма указана в неверном формате',
-              'NON_POSITIVE':'Сумма должна быть больше нуля',
-              'NO_AMOUNT':'Введите сумму перевода',
-              'BAD_ADDRESS':'Введите корректный адрес',
-              'UNAVAILABLE_ACCOUNT':'Аккаунт TON не может',
-              'NETWORK':'Укажите адрес для выбранной сети',
-              'OVERFLOW':'Слишком много знаков',
-              'FEE':'Не хватает средств на',
-              'REVIEW_ACTION':'Подписать и отправить',
-            }.entries){
-              if(has(find.textContaining(m.value)))mark('PASS','${id}_OBSERVED_${m.key}');
-            }
-            if(has(txt('Проверьте перевод'))){
-              mark('PASS','${id}_PREVIEW');
-              mark(has(find.textContaining(RegExp(RegExp.escape(recipient),caseSensitive:false)))?'PASS':'CHECK','${id}_PAYEE');
-              if(id=='ETH'){
-                await tap('Подписать и отправить');
-                await wait(txt('Отмена'),10);
-                await tap('Отмена');
-                await wait(txt('Проверьте перевод'),10);
-                mark('PASS','ETH_CANCEL_PIN');
-              }
-              if(id!='BTC'){
-                await tap('Изменить');
-                await wait(fields,10);
-                mark('PASS','${id}_EDIT');
-              }
-            }else if(has(find.textContaining('Не хватает'))||has(find.textContaining('Недостаточно'))){
-              mark('CHECK','${id}_LOW_FUNDS');
-            }else if(has(find.textContaining('временно недоступна'))){
-              mark('CHECK','${id}_RPC_UNAVAILABLE');
-            }else{
-              mark('CHECK','${id}_NO_PREVIEW');
-            }
-          }
-          if(id=='ETH'){
-            await tapF(find.byTooltip('Закрыть'),10);
+          await expectRejection(id=='BTC'?'Это не адрес Bitcoin в выбранной сети.':'Введите корректный адрес получателя.');
+          begin('${id}_INVALID_AMOUNT');
+          await enterField(fields.at(0),recipient);
+          await enterField(fields.at(1),id=='BTC'?'0.000000001':'0');
+          await expectRejection(id=='BTC'?'Введите сумму в tBTC, например 0.0001.':'Сумма должна быть больше нуля.');
+
+          begin('${id}_PREVIEW');
+          await enterField(fields.at(1),amount);
+          await tapF(inside(txt('Проверить перевод')));
+          await until(()=>has(preview)||blocked(onForm:true)!=null,110);
+          await pump(650);
+          if(!has(preview)){
+            require(form());
+            incompleteOrFail('NO_PREVIEW',onForm:true);
           }else{
-            await tap('Закрыть',100);
+            verifyTransferPreview(t,id:id,recipient:recipient,amount:amount);
+            ok();
+            for(final check in ['PAYEE','AMOUNT','FEE',if(id=='ETH')'TOTAL',if(id=='BTC')'RATE']){
+              mark('PASS','${id}_$check');
+            }
+            if(id=='ETH'){
+              begin('ETH_CANCEL_PIN');
+              await tapF(inside(txt('Подписать и отправить')));
+              await tapF(inside(txt('Отмена')),10);
+              await wait(preview,10);
+              ok();
+            }
+            if(id!='BTC'){
+              begin('${id}_EDIT');
+              await tapF(inside(txt('Изменить')));
+              require(await until(form,10));
+              ok();
+            }
           }
+          await tapF(inside(id=='ETH'?find.byTooltip('Закрыть'):txt('Закрыть')),10);
+          require(await until(()=>!has(sheet),10));
         }
         begin('ETH_DETAILS');
         await tap('Настройки');
@@ -630,6 +628,7 @@ void main(){
       ok();
       mark('PASS','DONE');
     }catch(error,stack){
+      if(error is TransferCheckError)mark('FAIL','${stage}_${error.code}');
       if(error is FieldInputError)mark('CHECK','FIELD_${error.code}');
       if(error is ClipboardCheckError)mark('CHECK','CLIPBOARD_${error.code}');
       final kind=error.runtimeType.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9_]'),'');

@@ -17,6 +17,7 @@ import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
+import '../qa170/transfer_checks.dart';
 import 'fixtures/phrase_create_fixture.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
@@ -546,6 +547,12 @@ void main() {
 
     expect(find.textContaining('Недостаточно'), findsNothing);
     expect(find.text('Проверьте перевод'), findsOneWidget);
+    verifyTransferPreview(
+      tester,
+      id: 'ETH',
+      recipient: '0x1111111111111111111111111111111111111111',
+      amount: '0.05',
+    );
   });
 
   testWidgets('a long token balance wraps instead of overflowing its row', (

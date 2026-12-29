@@ -7,6 +7,7 @@ root = Path(__file__).resolve().parent
 target=Path('integration_test/testnet171_test.dart')
 os.umask(0o077)
 shutil.copyfile(root.parent/'qa_upgrade'/'verified_paste.dart',target.with_name('verified_paste.dart'))
+shutil.copyfile(root/'transfer_checks.dart',target.with_name('transfer_checks.dart'))
 if os.environ['NET'] == 'w5':
     # The release's BIP-39 + native TON fixture has two independently checked public keys.
     target.write_text((root/'w5.dart.in').read_text())

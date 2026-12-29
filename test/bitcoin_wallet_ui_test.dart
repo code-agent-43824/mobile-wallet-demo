@@ -21,6 +21,7 @@ import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 
+import '../qa170/transfer_checks.dart';
 import 'fixtures/bitcoin_explorer_fake.dart';
 
 class _FakeBlockchainProvider implements BlockchainProvider {
@@ -242,6 +243,12 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), '0.0004');
       await _tap(tester, find.text('Проверить перевод'));
       // The larger coin alone pays: one P2WPKH input, as before.
+      verifyTransferPreview(
+        tester,
+        id: 'BTC',
+        recipient: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+        amount: '0.0004',
+      );
       expect(
         find.text('Комиссия: 0.00000282 tBTC (2.0 сат/vB)'),
         findsOneWidget,

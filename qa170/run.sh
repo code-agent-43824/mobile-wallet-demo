@@ -23,7 +23,7 @@ start_peer() {
 }
 cleanup_qa() {
   for pid in "${peers[@]}"; do kill "$pid" 2>/dev/null || true; done
-  rm -f /tmp/wallet-qa.log /tmp/peer-qa-{0,1}.log /tmp/qa-syntax integration_test/{testnet171_test,verified_paste}.dart
+  rm -f /tmp/wallet-qa.log /tmp/peer-qa-{0,1}.log /tmp/qa-syntax integration_test/{testnet171_test,verified_paste,transfer_checks}.dart
 }
 trap cleanup_qa EXIT
 if [[ $NET != pin && $NET != flows ]]; then
@@ -52,7 +52,7 @@ if [[ $NET == pin ]]; then
     adb logcat -c
     adb shell am start "$pkg/.MainActivity" >/dev/null
     while ((SECONDS < deadline)); do
-      current="$(adb logcat -d -s flutter:I | grep -oE 'QA171_(BEGIN|PASS|FAIL|CHECK)_[A-Z0-9_]+' || true)"
+      current="$(adb logcat -d -s flutter:I | grep -oE 'QA171_(BEGIN|PASS|FAIL|CHECK|INCOMPLETE)_[A-Z0-9_]+' || true)"
       if [[ "$current" == *QA171_FAIL_* || "$current" == *"$goal"* ]]; then break; fi
       sleep 3
     done
@@ -66,7 +66,7 @@ if [[ $NET == pin ]]; then
 fi
 flutter test integration_test/testnet171_test.dart -d emulator-5554 --timeout 40m --dart-define-from-file=dart_defines.json --reporter expanded > /tmp/wallet-qa.log 2>&1 || status=$?
 # Only short pre-defined stage names may leave the disposable runner.
-grep -oE 'QA171_(BEGIN|PASS|FAIL|CHECK)_[A-Z0-9_]+' /tmp/wallet-qa.log | uniq || true
+grep -oE 'QA171_(BEGIN|PASS|FAIL|CHECK|INCOMPLETE)_[A-Z0-9_]+' /tmp/wallet-qa.log | uniq || true
 if ! grep -q QA171_PASS_DONE /tmp/wallet-qa.log; then
   echo 'Missing completion marker. Check last stage, build and runner.'
   # Only the fixed category may leave the emulator.
@@ -75,5 +75,9 @@ if ! grep -q QA171_PASS_DONE /tmp/wallet-qa.log; then
   fi
   grep -oE 'testnet171_test.dart:[0-9]+:[0-9]+: Error: [a-zA-Z ]{1,32}|Error: (Type |Undefined name |The method |Method not found|Could not resolve)|BUILD FAILED|Gradle task assembleDebug failed|TimeoutException|SocketException' /tmp/wallet-qa.log | sort -u || true
   exit 1
+fi
+if [[ "$status" == 0 ]] && grep -q 'QA171_INCOMPLETE_' /tmp/wallet-qa.log; then
+  echo 'Transfer review incomplete. See the network or balance marker above.'
+  exit 2
 fi
 exit "$status"

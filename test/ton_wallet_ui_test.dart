@@ -26,6 +26,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
 import 'package:ton_dart/ton_dart.dart'
     show beginCell, Cell, CommonMessageInfoExternalIn, Message, TonAddress;
 
+import '../qa170/transfer_checks.dart';
 import '../qa_upgrade/verified_paste.dart';
 import 'fixtures/phone_wallet_fixture.dart';
 import 'fixtures/qa_link_paste.dart';
@@ -526,6 +527,12 @@ void main() {
       await tester.tap(find.text(l10n.transferPreviewAction));
       await tester.pumpAndSettle();
       expect(find.text(l10n.wcAmountLine('1.25', 'GRAM')), findsOneWidget);
+      verifyTransferPreview(
+        tester,
+        id: 'TON',
+        recipient: TonNetwork.testnet.friendly(TonAddress('0:${'11' * 32}')),
+        amount: '1.25',
+      );
       expect(broadcasts, 0);
       // The phone PIN rule holds here too, with the way in for an earlier PIN.
       await tester.enterText(find.byType(TextField), '12a4');
