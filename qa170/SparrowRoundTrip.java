@@ -28,7 +28,7 @@ public final class SparrowRoundTrip {
         }
     }
 
-    static void run(Path dir, boolean verify) throws Exception {
+    static void run(Path dir, boolean verify, int version) throws Exception {
         var wallet = read(dir, "receive");
         var key = wallet.getKeystores().get(0);
         var account = (CryptoAccount) URDecoder.decode(Files.readString(dir.resolve("account"))).decodeFromRegistry();
@@ -61,14 +61,18 @@ public final class SparrowRoundTrip {
         input.getDerivedPublicKeys().put(key.getPubKey(from), key.getDerivation(KeyPurpose.RECEIVE, 7));
         request.getPsbtOutputs().get(1).getDerivedPublicKeys()
             .put(key.getPubKey(change), key.getDerivation(KeyPurpose.CHANGE, 3));
+        // File > Save PSBT in Sparrow 2.5.7 emits v0 even for a v2 input.
+        request.convertVersion(version);
         require(request.getFee() == 200);
+        String suffix = "-v" + version;
         if (!verify) {
             var ur = new CryptoPSBT(request.serialize()).toUR();
-            Files.writeString(dir.resolve("request"), UREncoder.encode(ur));
+            Files.writeString(dir.resolve("request" + suffix), UREncoder.encode(ur));
             return;
         }
-        var response = (CryptoPSBT) URDecoder.decode(Files.readString(dir.resolve("response"))).decodeFromRegistry();
+        var response = (CryptoPSBT) URDecoder.decode(Files.readString(dir.resolve("response" + suffix))).decodeFromRegistry();
         var signed = new PSBT(response.getPsbt());
+        require((signed.getVersion() == null ? 0 : signed.getVersion()) == version);
         require(signed.getTransaction().getTxId().equals(tx.getTxId()));
         require(signed.getFee() == 200 && signed.isSigned());
         require(signed.getPsbtInputs().get(0).getPartialSignature(key.getPubKey(from)) != null);
@@ -77,14 +81,16 @@ public final class SparrowRoundTrip {
         request.verifySignatures();
         wallet.finalise(request);
         require(request.isFinalized());
-        require(request.extractTransaction().getTxId().toString().equals(Files.readString(dir.resolve("txid"))));
+        require(request.extractTransaction().getTxId().toString().equals(Files.readString(dir.resolve("txid" + suffix))));
     }
 
     public static void main(String[] args) throws Exception {
         Network.set(Network.TESTNET4);
         for (int i = 0; i < 4; i++) {
-            run(Path.of(args[0], Integer.toString(i)), args[1].equals("verify"));
-            System.out.println("SPARROW_OK");
+            for (int version : new int[]{0, 2}) {
+                run(Path.of(args[0], Integer.toString(i)), args[1].equals("verify"), version);
+                System.out.println("SPARROW_OK");
+            }
         }
     }
 }
