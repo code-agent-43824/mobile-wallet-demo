@@ -7,6 +7,7 @@ const verifyTon = require('./verify_ton.cjs');
 const {verifyEth, verifyBtc} = require('./verify_message.cjs');
 const {WC_PROJECT_ID:projectId} = require(process.cwd()+'/dart_defines.json');
 const table = {
+  permit:['eip155:11155111','eth_signTypedData_v4'],
   eth:['eip155:11155111','personal_sign'],
   ton:['ton:-3','ton_signData'],
   btc:['bip122:00000000da84f2bafbbc53dee25a72ae','signMessage']
@@ -37,11 +38,13 @@ async function start(){
   account=accounts[0].slice(chainId.length+1);
   if(net==='ton') publicKey=session.sessionProperties?.ton_getPublicKey;
   state='request';
-  const params=net==='eth'?['0x'+Buffer.from(message).toString('hex'),account]:
+  const permit=net==='permit'?require('./permit.cjs').buildPermit(account,message):null;
+  const params=permit?[account,JSON.stringify(permit)]:net==='eth'?['0x'+Buffer.from(message).toString('hex'),account]:
     net==='ton'?{type:'text',text:message,network:'-3',from:account}:{account,message};
   try {
     const response=await client.request({topic:session.topic,chainId,request:{method,params}});
-    const valid=net==='eth'?verifyEth(account,message,response):
+    const valid=permit?require('./permit.cjs').verifyPermit(account,permit,response):
+      net==='eth'?verifyEth(account,message,response):
       net==='ton'?verifyTon(account,publicKey,message,response):
       verifyBtc(account,message,response);
     if (!valid) throw Error();
