@@ -20,6 +20,7 @@ import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_service.dart
 import 'package:mobile_wallet_demo/src/walletconnect/wallet_connect_preflight.dart';
 
 import 'fixtures/phrase_create_fixture.dart';
+import 'fixtures/qa_link_paste.dart';
 import 'package:web3dart/web3dart.dart' show encode, hexToBytes;
 
 String _airGapRequestUr() => const Eip4527Codec().encodeSignRequest(
@@ -237,9 +238,9 @@ void main() {
     expect(find.text('Активных сессий: 0'), findsOneWidget);
   });
 
-  for (final fromFile in [false, true]) {
+  for (final source in ['text', 'file', 'clipboard']) {
     testWidgets(
-      'reconnect sends only the replacement link from ${fromFile ? "file" : "text"}',
+      'reconnect sends only the replacement link from $source after an offline failure',
       (WidgetTester tester) async {
         await tester.binding.setSurfaceSize(const Size(1200, 1800));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -296,7 +297,9 @@ void main() {
         expect(find.text('WalletConnect доступен'), findsOneWidget);
         expect(relay.received, ['wc:first@2']);
         final field = find.widgetWithText(TextField, 'wc: URI');
-        if (fromFile) {
+        if (source == 'clipboard') {
+          await pasteTestLink(tester, newUri, previous: 'wc:first@2');
+        } else if (source == 'file') {
           final load = find.text('Загрузить wc: из файла');
           await tester.ensureVisible(load);
           await tester.tap(load);

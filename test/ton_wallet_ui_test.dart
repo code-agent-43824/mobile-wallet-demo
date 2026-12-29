@@ -26,7 +26,9 @@ import 'package:mobile_wallet_demo/src/ton/ton_wallet_versions.dart';
 import 'package:ton_dart/ton_dart.dart'
     show beginCell, Cell, CommonMessageInfoExternalIn, Message, TonAddress;
 
+import '../qa_upgrade/verified_paste.dart';
 import 'fixtures/phone_wallet_fixture.dart';
+import 'fixtures/qa_link_paste.dart';
 import 'package:convert/convert.dart';
 
 // The phone key's W5 wallet ([phoneTonPublicKey]) on each network.
@@ -603,8 +605,14 @@ void main() {
           'body': offlineRequest.body.toHex(),
         },
       ).toString();
-      await tester.enterText(
-        find.widgetWithText(TextField, l10n.tonKeeperLink),
+      await pasteTestLink(tester, link);
+      expect(
+        tester
+            .widget<TextField>(
+              find.widgetWithText(TextField, l10n.tonKeeperLink),
+            )
+            .controller!
+            .text,
         link,
       );
       await tester.tap(find.text(l10n.transferPreviewAction));
@@ -614,7 +622,8 @@ void main() {
         find.text(l10n.wcAmountLine('0.000012345', 'GRAM')),
         findsOneWidget,
       );
-      await tester.enterText(
+      await enterVerifiedText(
+        tester,
         find.widgetWithText(TextField, l10n.pinLabel),
         '123456',
       );

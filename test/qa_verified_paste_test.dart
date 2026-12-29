@@ -42,6 +42,100 @@ void main() {
   Matcher failure(String code) =>
       throwsA(isA<ClipboardCheckError>().having((e) => e.code, 'code', code));
 
+  Matcher fieldError(String code) =>
+      throwsA(isA<FieldInputError>().having((e) => e.code, 'code', code));
+
+  testWidgets('private input never reads or writes clipboard contents', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final clipboardCalls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method.startsWith('Clipboard.')) {
+          clipboardCalls.add(call.method);
+        }
+        // Flutter may ask whether to enable the Paste action on focus.
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        return null;
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TextField(obscureText: true, onChanged: writes.add),
+        ),
+      ),
+    );
+    await enterVerifiedText(tester, field, 'first');
+    await enterVerifiedText(tester, find.byType(EditableText), 'second');
+    expect(writes, ['first', 'second']);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isFalse,
+    );
+    expect(clipboardCalls, everyElement('Clipboard.hasStrings'));
+  });
+
+  testWidgets(
+    'private input respects formatters and fails without repairing or disclosing the value',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextField(
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            ),
+          ),
+        ),
+      );
+      await expectLater(
+        () => enterVerifiedText(tester, field, 'synthetic'),
+        throwsA(
+          isA<FieldInputError>()
+              .having((e) => e.code, 'code', 'EDIT_MISMATCH')
+              .having(
+                (e) => e.toString(),
+                'description',
+                isNot(contains('synthetic')),
+              ),
+        ),
+      );
+      expect(
+        tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .textEditingValue
+            .text,
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets('private input needs a single editable field', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [TextField(readOnly: true), TextField(enabled: false)],
+          ),
+        ),
+      ),
+    );
+    await expectLater(
+      () => enterVerifiedText(tester, field, 'sample'),
+      fieldError('EXPECTED_ONE_EDITOR'),
+    );
+    await expectLater(
+      () => enterVerifiedText(tester, field.first, 'sample'),
+      fieldError('NOT_EDITABLE'),
+    );
+    await expectLater(
+      () => enterVerifiedText(tester, field.last, 'sample'),
+      fieldError('NOT_EDITABLE'),
+    );
+  });
+
   testWidgets('waits for Android to return before writing the clipboard', (
     tester,
   ) async {

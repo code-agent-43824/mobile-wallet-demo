@@ -17,6 +17,7 @@ import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network_preference.dart';
 import 'package:mobile_wallet_demo/src/walletconnect/reown_wallet_connect_service.dart';
 import '../test/fixtures/phone_wallet_fixture.dart';
+import 'verified_paste.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -188,9 +189,7 @@ void main() {
         pass();
 
         begin('W5_VERIFY_$i');
-        await t.enterText(find.byType(TextField).last, phoneTestPin);
-        FocusManager.instance.primaryFocus?.unfocus();
-        await t.pump(const Duration(milliseconds: 500));
+        await enterVerifiedText(t, find.byType(TextField).last, phoneTestPin);
         await tap(find.text('Подписать данные'));
         // A peer reaches done only after independent verification in Node.
         await peer(i, 'done');
@@ -207,6 +206,9 @@ void main() {
       }
       debugPrint('QA171_PASS_DONE');
     } catch (error, stack) {
+      if (error is FieldInputError) {
+        debugPrint('QA171_CHECK_FIELD_${error.code}');
+      }
       debugPrint('QA171_FAIL_$stage');
       final frames = RegExp(
         r'testnet171_test\.dart:([0-9]+):',

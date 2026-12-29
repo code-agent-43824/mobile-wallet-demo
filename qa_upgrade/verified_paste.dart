@@ -39,6 +39,58 @@ Future<void> verifyClipboard(WidgetTester tester, String expected) async {
   throw ClipboardCheckError._(sawText ? 'MISMATCH' : 'EMPTY');
 }
 
+/// Like clipboard failures, only report a category, never an input value.
+class FieldInputError extends StateError {
+  FieldInputError._(this.code) : super(code);
+
+  final String code;
+}
+
+/// Deliver an editing event to Flutter's focused input client. Unlike
+/// WidgetTester.enterText this also works with a real IME in profile mode.
+/// A phrase or PIN must never go through the platform clipboard.
+Future<void> enterVerifiedText(
+  WidgetTester tester,
+  Finder field,
+  String value,
+) async {
+  final editor = find.descendant(
+    of: field,
+    matching: find.byType(EditableText),
+    matchRoot: true,
+  );
+  if (editor.evaluate().length != 1) {
+    throw FieldInputError._('EXPECTED_ONE_EDITOR');
+  }
+  final state = tester.state<EditableTextState>(editor);
+  if (state.widget.readOnly || !state.widget.focusNode.canRequestFocus) {
+    throw FieldInputError._('NOT_EDITABLE');
+  }
+  await tester.ensureVisible(editor);
+  state.requestKeyboard();
+  await tester.pump(const Duration(milliseconds: 500));
+  if (!state.mounted || !state.widget.focusNode.hasFocus) {
+    throw FieldInputError._('NOT_FOCUSED');
+  }
+  state.updateEditingValue(
+    TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    ),
+  );
+  await tester.pump(const Duration(milliseconds: 350));
+  if (!state.mounted || state.textEditingValue.text != value) {
+    throw FieldInputError._('EDIT_MISMATCH');
+  }
+  state.widget.focusNode.unfocus();
+  await tester.pump(const Duration(milliseconds: 500));
+  if (!state.mounted ||
+      state.widget.focusNode.hasFocus ||
+      state.textEditingValue.text != value) {
+    throw FieldInputError._('AFTER_UNFOCUS');
+  }
+}
+
 /// For disposable Android emulators only. The caller has tapped [field].
 /// Never write to the controller or retry the paste itself.
 Future<void> pasteVerifiedText(

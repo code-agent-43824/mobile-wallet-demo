@@ -88,6 +88,9 @@ class UpgradeScenario {
       if (hidden != null) mark('CHECK', 'UI_EXCEPTION_${hidden.runtimeType}');
       mark('PASS', done);
     } catch (error, stack) {
+      if (error is FieldInputError) {
+        mark('CHECK', 'FIELD_${error.code}');
+      }
       if (error is ClipboardCheckError) {
         mark('CHECK', 'CLIPBOARD_${error.code}');
       }
@@ -386,11 +389,7 @@ class UpgradeScenario {
 
   Future<void> fill(Finder finder, String text) async {
     await wait(finder);
-    await t.ensureVisible(finder);
-    await t.enterText(finder, text);
-    // IntegrationTestWidgetsFlutterBinding does not register TestTextInput.
-    FocusManager.instance.primaryFocus?.unfocus();
-    await pump(500);
+    await enterVerifiedText(t, finder, text);
   }
 
   Future<void> wait(Finder finder, [int seconds = 90]) async {

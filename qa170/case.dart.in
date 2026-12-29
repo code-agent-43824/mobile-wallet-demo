@@ -61,11 +61,19 @@ void main(){
     Future<void> tap(String s,[int seconds=90])=>tapF(txt(s),seconds);
     Future<void> fill(Finder f,String v) async{
       await wait(f);
-      await t.ensureVisible(f);
-      await t.enterText(f,v);
-      // IntegrationTestWidgetsFlutterBinding does not register TestTextInput.
-      FocusManager.instance.primaryFocus?.unfocus();
-      await pump();
+      await enterVerifiedText(t,f,v);
+    }
+    Future<void> pasteLink(String prefix,String link) async {
+      begin('${prefix}_FIELD');
+      final input=find.byType(TextField);
+      await wait(input);
+      require(input.evaluate().length==1 && t.widget<TextField>(input).enabled!=false);
+      await tapF(input);
+      ok();
+      begin('${prefix}_PASTE');
+      await pasteVerifiedText(t,input,previous:'',next:link);
+      require(t.widget<TextField>(input).controller!.text==link);
+      ok();
     }
     Future<void> confirm({bool btcMessage=false}) async {
       for(final n in pin.split('')){
@@ -173,17 +181,8 @@ void main(){
       begin('SAVE_PHONE');
       await tap('Сохранить на этом телефоне');
       begin('SET_PIN');
-      // Submit actual text edits to the PIN form without mixing system IME and
-      // test keyboard events when exercising rejected values in the same field.
-      Future<void> putPin(int index, String value) async {
-        final field = find.byType(EditableText).at(index);
-        await t.ensureVisible(field);
-        t.state<EditableTextState>(field).updateEditingValue(
-          TextEditingValue(text:value, selection:TextSelection.collapsed(offset:value.length)),
-        );
-        await pump();
-        require(t.widget<EditableText>(field).controller.text == value);
-      }
+      Future<void> putPin(int index, String value) =>
+          fill(find.byType(EditableText).at(index),value);
       if(net=='pin'){
         for(final invalid in {'SHORT':pin.substring(0,3),'LETTER':'${pin.substring(0,3)}A','LONG':'0'*13}.entries){
           begin('REJECT_${invalid.key}_PIN');
@@ -253,12 +252,7 @@ void main(){
         }
         Future<void> enterField(Finder f,String value) async {
           await wait(f,10);
-          await t.ensureVisible(f);
-          final input=find.descendant(of:f, matching:find.byType(EditableText));
-          final state=t.state<EditableTextState>(input);
-          state.updateEditingValue(TextEditingValue(text:value, selection:TextSelection.collapsed(offset:value.length)));
-          await pump();
-          require(t.widget<TextField>(f).controller!.text==value);
+          await enterVerifiedText(t,f,value);
         }
         final alert=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_ErrorBanner');
         Future<void> checkForm(String id,String recipient,String amount) async{
@@ -468,14 +462,18 @@ void main(){
           validUntil:DateTime.now().millisecondsSinceEpoch~/1000+1200,messages:req.messages);
         final link=Uri(scheme:'tonsign',host:'v1',path:'/',queryParameters:{
           'network':'ton','tn':'-3','v':'v5r1','pk':ton.publicKeyHex,'body':body.body.toHex()});
-        await fill(find.byType(TextField).last,link.toString());
+        await pasteLink('TON_AIRGAP',link.toString());
+        begin('TON_AIRGAP_REVIEW');
         await tap('Проверить перевод');
         await wait(txt('Проверка запроса офлайн-подписи'));
+        ok();
+        begin('TON_AIRGAP_PIN');
         await fill(find.byType(TextField).last,pin);
         await tap('Подписать офлайн');
         await wait(txt('Отсканируйте подпись в Tonkeeper'),300);
         await tap('Закрыть');
         ok();
+        mark('PASS','TON_AIRGAP_W5');
         await tap('Подключения TON');
       }else{
         begin('BTC_EXPORT');
@@ -557,24 +555,9 @@ void main(){
       begin('WC_PAIR');
       final pair=await peer('pair');
       final link=pair['uri'] as String;
-      if(net=='btc'){
-        require(link.startsWith('wc:') && link.contains('@2?'));
-        ok();
-        begin('WC_LINK_FIELD');
-        final input=find.byType(TextField);
-        await wait(input);
-        require(input.evaluate().length==1 && t.widget<TextField>(input).enabled!=false);
-        await tapF(input);
-        ok();
-        begin('WC_LINK_PASTE');
-        // An unregistered TestTextInput can be ignored in profile builds.
-        await pasteVerifiedText(t,input,previous:'',next:link);
-        require(t.widget<TextField>(input).controller!.text==link);
-        ok();
-      }else{
-        await fill(find.byType(TextField).last,link);
-        require(t.widget<TextField>(find.byType(TextField).last).controller!.text==link);
-      }
+      require(link.startsWith('wc:') && link.contains('@2?'));
+      ok();
+      await pasteLink('WC_LINK',link);
       begin('WC_PROPOSAL');
       if(net=='eth'){
         await tap('Подключить');
@@ -647,6 +630,7 @@ void main(){
       ok();
       mark('PASS','DONE');
     }catch(error,stack){
+      if(error is FieldInputError)mark('CHECK','FIELD_${error.code}');
       if(error is ClipboardCheckError)mark('CHECK','CLIPBOARD_${error.code}');
       final kind=error.runtimeType.toString().toUpperCase().replaceAll(RegExp('[^A-Z0-9_]'),'');
       mark('CHECK','EXCEPTION_$kind');
