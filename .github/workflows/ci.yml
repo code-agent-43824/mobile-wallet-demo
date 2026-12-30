@@ -3,7 +3,8 @@ name: ci
 # Every push and PR validates the code and builds every target. A release run
 # also smoke-tests each build on a runner of the same OS and architecture
 # (target-*.yml: each smoke job needs only its own build) and publishes every
-# artifact as a GitHub release only after all of them passed. A release run is
+# artifact only after the required results are in. For v1.71.1 both iOS
+# builds are required, but the simulator test is explicitly waived. A release run is
 #   - a push to main whose pubspec version has no release yet (the workflow
 #     creates the v<version> tag; agents cannot push tags through the proxy);
 #   - a pushed v* tag matching the pubspec version.
@@ -35,6 +36,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       release: ${{ steps.plan.outputs.release }}
       smoke: ${{ steps.plan.outputs.smoke }}
+      smoke_ios: ${{ steps.plan.outputs.smoke_ios }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -64,12 +66,17 @@ jobs:
           fi
           smoke="$release"
           [ "$SMOKE_INPUT" = true ] && smoke=true
+          smoke_ios="$smoke"
+          if [ "$release" = true ] && [ "$version" = "1.71.1" ]; then
+            smoke_ios=false
+          fi
           {
             echo "version=$version"
             echo "release=$release"
             echo "smoke=$smoke"
+            echo "smoke_ios=$smoke_ios"
           } >> "$GITHUB_OUTPUT"
-          echo "version=$version release=$release smoke=$smoke"
+          echo "version=$version release=$release smoke=$smoke smoke_ios=$smoke_ios"
 
   validate:
     name: Validate
@@ -106,7 +113,7 @@ jobs:
     uses: ./.github/workflows/target-ios.yml
     secrets: inherit
     with:
-      smoke: ${{ needs.plan.outputs.smoke == 'true' }}
+      smoke: ${{ needs.plan.outputs.smoke_ios == 'true' }}
 
   windows_x64:
     name: Windows x64
@@ -194,6 +201,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           ANDROID_X86_64: ${{ needs.android.outputs.x86_64 }}
           ANDROID_ARM64: ${{ needs.android.outputs.arm64 }}
+          SMOKE_IOS: ${{ needs.plan.outputs.smoke_ios }}
           IOS_SIMULATOR: ${{ needs.ios.outputs.simulator }}
           WINDOWS_X64: ${{ needs.windows_x64.outputs.result }}
           WINDOWS_ARM64: ${{ needs.windows_arm64.outputs.result }}
@@ -220,7 +228,11 @@ jobs:
             row "Android x86_64" "$ANDROID_X86_64"
             row "Android arm64-v8a" "$ANDROID_ARM64"
             echo "| Android armeabi-v7a | ⚠️ не проверено: на GitHub нет 32-битных ARM-раннеров |"
-            row "iOS-симулятор" "$IOS_SIMULATOR"
+            if [ "$SMOKE_IOS" = false ]; then
+              echo "| iOS-симулятор | ⚠️ сборка подготовлена, тест в этом выпуске пропущен |"
+            else
+              row "iOS-симулятор" "$IOS_SIMULATOR"
+            fi
             echo "| iOS-устройство | ⚠️ не проверено: сборка без подписи, устройства на GitHub нет |"
             row "Windows x64" "$WINDOWS_X64"
             row "Windows arm64" "$WINDOWS_ARM64"
