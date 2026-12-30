@@ -14,6 +14,7 @@ class SwitchableWallet {
     this.isTonOnly = false,
     this.cardProfileId,
     this.serial,
+    this.serials = const [],
   });
 
   final String backendId;
@@ -36,6 +37,17 @@ class SwitchableWallet {
 
   /// The card's own serial, when it was reported when the card was registered.
   final String? serial;
+  final List<String> serials;
+
+  SwitchableWallet withCard(String selected) => SwitchableWallet(
+    backendId: backendId,
+    label: label,
+    address: address,
+    isCardStorage: isCardStorage,
+    cardProfileId: cardProfileId,
+    serials: serials,
+    serial: selected,
+  );
 
   bool get isCard => cardProfileId != null;
   bool get isEmptySlot => address == null && !isTonOnly;
@@ -121,6 +133,14 @@ class WalletFlowController extends ChangeNotifier {
             publicAccountLoader: _rutokenProvisioning.loadPublicAccount,
             accountLoader: _rutokenProvisioning.loadAccountDescriptor,
             biometricPinStore: _rutokenBiometricPinStore,
+            biometricCardLoader: () async {
+              final profile = await _rutokenProvisioning.loadSelectedProfile();
+              final serial = profile?.serial;
+              if (profile == null || serial == null || serial.isEmpty) {
+                return null;
+              }
+              return (address: profile.id, serial: serial);
+            },
           );
     // The catalogue's label/description are technical identifiers for
     // diagnostics, not product copy — the UI derives what it shows from
@@ -305,7 +325,7 @@ class WalletFlowController extends ChangeNotifier {
   bool _disposed = false;
   String? _rutokenDiagnosticResult;
   String? _rutokenProvisioningResult;
-  String? _pendingRutokenBiometricPin;
+  ({RutokenPinBinding card, String pin})? _pendingRutokenBiometricPin;
 
   static const String _rutokenRegistrationStorageKey =
       'wallet.rutoken_backend_registered.v1';
@@ -672,6 +692,7 @@ class WalletFlowController extends ChangeNotifier {
               isCardStorage: true,
               cardProfileId: profile.id,
               serial: profile.serial,
+              serials: [for (final card in profile.cards) card.serial],
             ),
           );
         }
@@ -721,10 +742,11 @@ class WalletFlowController extends ChangeNotifier {
       openAddCard();
       return;
     }
-    final currentCardProfileId = await selectedCardProfileId();
+    final currentCard = await _rutokenProvisioning?.loadSelectedProfile();
     if (!wallet.isEmptySlot &&
         wallet.backendId == effectiveBackendId &&
-        wallet.cardProfileId == currentCardProfileId) {
+        wallet.cardProfileId == currentCard?.id &&
+        wallet.serial == currentCard?.serial) {
       return;
     }
     await _runBusy(_messages.busySwitchingWallet, () async {
@@ -732,8 +754,12 @@ class WalletFlowController extends ChangeNotifier {
       // so the address, the biometric PIN slot and every later operation all
       // read the same card.
       if (wallet.cardProfileId case final String profileId) {
-        await _rutokenProvisioning?.selectProfile(profileId);
+        await _rutokenProvisioning?.selectProfile(
+          profileId,
+          serial: wallet.serial,
+        );
       }
+      _pendingRutokenBiometricPin = null;
       await _backendRegistry.selectBackend(wallet.backendId);
       final backend = _backendRegistry.backendById(wallet.backendId) ?? _vault;
       final summary = await backend.getWalletSummary();
@@ -765,13 +791,23 @@ class WalletFlowController extends ChangeNotifier {
     final provisioning = _rutokenProvisioning;
     if (provisioning == null) return;
     await _runBusy(_messages.busyForgettingCard, () async {
+      final profile = (await provisioning.loadProfiles())
+          .where((profile) => profile.id == cardProfileId)
+          .singleOrNull;
+      if (profile == null) return;
+      if (_pendingRutokenBiometricPin?.card.address == cardProfileId) {
+        _pendingRutokenBiometricPin = null;
+      }
+      for (final card in profile.cards) {
+        await _rutokenBiometricPinStore?.forget((
+          address: profile.id,
+          serial: card.serial,
+        ));
+      }
+      await _rutokenBiometricPinStore?.forgetLegacy(profile.id);
       await provisioning.forgetProfile(cardProfileId);
       // A card's Bitcoin account keys are filed by its address.
       await BitcoinKeyStore(store: _store).forget(walletAddress: cardProfileId);
-      // The card's biometric PIN is scoped to its address, so it has to go with
-      // the profile — otherwise a card the phone no longer knows leaves its PIN
-      // behind in the secret store.
-      await _rutokenBiometricPinStore?.forget(cardProfileId);
       final backend = _rutokenBackend;
       if (backend == null || effectiveBackendId != backend.backendId) {
         return;
@@ -825,7 +861,9 @@ class WalletFlowController extends ChangeNotifier {
       await _runBusy(
         _messages.tapCardTitle,
         () async {
-          final session = await backend.openSigningSession(pin: pin ?? '');
+          final session = useBiometrics
+              ? await _openBiometricSession(backend)
+              : await backend.openSigningSession(pin: pin ?? '');
           try {
             result = await use(
               CardBitcoinAccess(
@@ -1366,6 +1404,9 @@ class WalletFlowController extends ChangeNotifier {
           account.address,
         );
         await _closeWalletConnectSessionsOfOtherAccounts();
+        _pendingRutokenBiometricPin = null;
+        _biometricsAvailable = await backend.isBiometricUnlockAvailable();
+        _biometricsEnabled = await backend.isBiometricUnlockEnabled();
         await _queueRutokenBiometricOffer(pin);
       },
       onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
@@ -1408,12 +1449,13 @@ class WalletFlowController extends ChangeNotifier {
           createdAtUtc: DateTime.now().toUtc(),
         );
         _material = null;
-        _biometricsEnabled = false;
-        _biometricsAvailable = await backend.isBiometricUnlockAvailable();
         _lastUnlockAuthMethod = WalletAuthMethod.externalDevice;
         _stage = WalletFlowStage.unlocked;
         _cardSetupReturnStage = WalletFlowStage.welcome;
         await _closeWalletConnectSessionsOfOtherAccounts();
+        _pendingRutokenBiometricPin = null;
+        _biometricsAvailable = await backend.isBiometricUnlockAvailable();
+        _biometricsEnabled = await backend.isBiometricUnlockEnabled();
         await _queueRutokenBiometricOffer(pin);
       },
       onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
@@ -1422,39 +1464,55 @@ class WalletFlowController extends ChangeNotifier {
   }
 
   Future<void> completeRutokenBiometricOffer(bool enabled) async {
-    final pin = _pendingRutokenBiometricPin;
+    final offer = _pendingRutokenBiometricPin;
     final backend = _rutokenBackend;
-    if (pin == null || backend == null) return;
-    var completed = false;
+    final store = _rutokenBiometricPinStore;
+    if (offer == null || backend == null || store == null) return;
+    _pendingRutokenBiometricPin = null;
     await _runBusy(
       enabled ? _messages.busySavingPinBiometrics : _messages.busySavingChoice,
       () async {
+        if (activeBackend != backend ||
+            await backend.biometricCard() != offer.card) {
+          return;
+        }
         if (enabled) {
-          await backend.enableBiometricPin(pin);
+          await store.enable(card: offer.card, pin: offer.pin);
         } else {
-          await backend.declineBiometricPin();
+          await store.decline(offer.card);
         }
         _biometricsAvailable = await backend.isBiometricUnlockAvailable();
         _biometricsEnabled = await backend.isBiometricUnlockEnabled();
-        completed = true;
       },
     );
-    if (completed) {
-      _pendingRutokenBiometricPin = null;
-      _notify();
-    }
   }
 
   Future<void> _queueRutokenBiometricOffer(String pin) async {
-    final backend = _rutokenBackend;
-    if (backend == null ||
+    final card = await _rutokenBackend?.biometricCard();
+    final store = _rutokenBiometricPinStore;
+    if (card == null ||
+        store == null ||
         pin.isEmpty ||
         _pendingRutokenBiometricPin != null ||
-        !await backend.shouldOfferBiometricPin()) {
+        !await store.shouldOffer(card)) {
       return;
     }
-    _pendingRutokenBiometricPin = pin;
+    _pendingRutokenBiometricPin = (card: card, pin: pin);
     _notify();
+  }
+
+  Future<RutokenSigningSession> _openBiometricSession(
+    RutokenCustodyBackend backend,
+  ) async {
+    try {
+      return await backend.openWithBiometrics();
+    } on CodedError catch (error) {
+      if (error.errorCode == AppErrorCode.cardPinInvalid ||
+          error.errorCode == AppErrorCode.cardPinLocked) {
+        _biometricsEnabled = false;
+      }
+      rethrow;
+    }
   }
 
   /// Keeps [mnemonic] (with its BIP-39 [passphrase]) in the active phone
@@ -1599,7 +1657,7 @@ class WalletFlowController extends ChangeNotifier {
     await _runGuarded(() async {
       final backend = activeBackend;
       if (backend is RutokenCustodyBackend) {
-        await backend.retrievePinWithBiometrics();
+        await backend.authenticateWithBiometrics();
       } else if (backend is KeyStorageBackend) {
         try {
           if (backend is PhoneSecureVault && !_hasEthereum) {
@@ -1930,19 +1988,18 @@ class WalletFlowController extends ChangeNotifier {
         try {
           final backend = activeBackend;
           if (backend is WalletCustodyBackend) {
-            var effectivePin = pin;
+            final CustodySigningSession openedSession;
             if (useBiometrics) {
               if (backend is! RutokenCustodyBackend) {
                 throw const BiometricUnavailableFailure();
               }
-              effectivePin = await backend.retrievePinWithBiometrics();
+              openedSession = await _openBiometricSession(backend);
+            } else {
+              if (pin == null || pin.isEmpty) {
+                throw VaultFailure(_messages.errorEnterCardPin);
+              }
+              openedSession = await backend.openSigningSession(pin: pin);
             }
-            if (effectivePin == null || effectivePin.isEmpty) {
-              throw VaultFailure(_messages.errorEnterCardPin);
-            }
-            final openedSession = await backend.openSigningSession(
-              pin: effectivePin,
-            );
             custodySession = openedSession;
             _lastUnlockAuthMethod = useBiometrics
                 ? WalletAuthMethod.biometric
@@ -1951,8 +2008,16 @@ class WalletFlowController extends ChangeNotifier {
               session: openedSession,
             );
             await action(operation.signer);
-            if (!useBiometrics && backend is RutokenCustodyBackend) {
-              await _queueRutokenBiometricOffer(effectivePin);
+            if (!useBiometrics &&
+                backend is RutokenCustodyBackend &&
+                openedSession is RutokenSigningSession) {
+              final selected = await backend.biometricCard();
+              if (selected != null &&
+                  selected.serial == openedSession.serial &&
+                  selected.address ==
+                      openedSession.account.address.toLowerCase()) {
+                await _queueRutokenBiometricOffer(pin!);
+              }
             }
             return;
           }
@@ -2056,7 +2121,7 @@ class WalletFlowController extends ChangeNotifier {
           if (backend is! RutokenCustodyBackend) {
             throw const BiometricUnavailableFailure();
           }
-          await backend.retrievePinWithBiometrics();
+          await backend.authenticateWithBiometrics();
         }
         final publicAccount = await backend.readAccountPublicKey(
           pin: pin ?? '',

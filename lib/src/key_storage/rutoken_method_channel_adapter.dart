@@ -57,7 +57,10 @@ class RutokenNativeException implements Exception, CodedError {
 /// layer turns only public EC points into the account descriptor and keeps EVM
 /// signature canonicalization in the already-tested EVM layer.
 class MethodChannelRutokenNativeAdapter
-    implements RutokenTonAdapter, RutokenBitcoinAdapter {
+    implements
+        RutokenTonAdapter,
+        RutokenBitcoinAdapter,
+        RutokenBoundSessionAdapter {
   MethodChannelRutokenNativeAdapter({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(_channelName);
 
@@ -69,15 +72,36 @@ class MethodChannelRutokenNativeAdapter
   static int _operationSequence = 0;
 
   @override
-  Future<RutokenNativeSession> openSession({required String pin}) async {
+  Future<RutokenNativeSession> openSession({required String pin}) =>
+      _openSession(pin);
+
+  @override
+  Future<RutokenNativeSession> openBoundSession({
+    required String pin,
+    required String expectedSerial,
+  }) {
+    if (expectedSerial.trim().isEmpty) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardWrongCard);
+    }
+    return _openSession(pin, expectedSerial: expectedSerial);
+  }
+
+  Future<RutokenNativeSession> _openSession(
+    String pin, {
+    String? expectedSerial,
+  }) async {
     final operationId =
         '${DateTime.now().microsecondsSinceEpoch}-${_operationSequence++}';
     _pendingOperationId = operationId;
     try {
-      final response = await _invokeMap('openSession', <String, Object?>{
-        'operationId': operationId,
-        'pin': pin,
-      });
+      final response = await _invokeMap(
+        expectedSerial == null ? 'openSession' : 'openBoundSession',
+        <String, Object?>{
+          'expectedSerial': ?expectedSerial,
+          'operationId': operationId,
+          'pin': pin,
+        },
+      );
       final id = response['sessionId'];
       if (id is! String || id.isEmpty) {
         throw const RutokenNativeException(
@@ -357,6 +381,7 @@ class MethodChannelRutokenNativeAdapter
     final errorCode = switch (error.code) {
       'rutoken_cancelled' => AppErrorCode.cardCancelled,
       'rutoken_timeout' => AppErrorCode.cardTimeout,
+      'rutoken_wrong_card' => AppErrorCode.cardWrongCard,
       'rutoken_pin_invalid' => AppErrorCode.cardPinInvalid,
       'rutoken_pin_locked' => AppErrorCode.cardPinLocked,
       'rutoken_nfc_lost' => AppErrorCode.cardNfcLost,

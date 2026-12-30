@@ -418,10 +418,55 @@ class _SettingsTab extends StatelessWidget {
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: Text(wallet.label),
-                          subtitle: Text(
-                            _walletSubtitle(l10n, wallet),
-                            style: theme.textTheme.bodySmall,
-                          ),
+                          subtitle: wallet.serials.length < 2
+                              ? Text(
+                                  _walletSubtitle(l10n, wallet),
+                                  style: theme.textTheme.bodySmall,
+                                )
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      wallet.address!,
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                    PopupMenuButton<String>(
+                                      tooltip: l10n.walletsBiometricCard,
+                                      initialValue: wallet.serial,
+                                      onSelected: (serial) {
+                                        Navigator.of(sheetContext).pop();
+                                        onSwitchWallet(wallet.withCard(serial));
+                                      },
+                                      itemBuilder: (_) => [
+                                        for (final serial in wallet.serials)
+                                          CheckedPopupMenuItem(
+                                            value: serial,
+                                            checked: serial == wallet.serial,
+                                            child: Text(serial),
+                                          ),
+                                      ],
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                [
+                                                  l10n.walletsBiometricCard,
+                                                  if (wallet.serial != null)
+                                                    wallet.serial!,
+                                                ].join(' · '),
+                                              ),
+                                            ),
+                                            const Icon(Icons.arrow_drop_down),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                           leading: data.isActive(wallet, currentBackendId)
                               ? Icon(
                                   Icons.check,
@@ -512,8 +557,16 @@ class _SettingsTab extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: sheetContext,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.walletsForgetCardTitle),
-        content: Text(l10n.walletsForgetCardBody),
+        title: Text(
+          wallet.serials.length > 1
+              ? l10n.walletsForgetCardsTitle
+              : l10n.walletsForgetCardTitle,
+        ),
+        content: Text(
+          wallet.serials.length > 1
+              ? l10n.walletsForgetCardsBody
+              : l10n.walletsForgetCardBody,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

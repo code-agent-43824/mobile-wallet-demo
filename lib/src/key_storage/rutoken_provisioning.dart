@@ -28,11 +28,10 @@ class RutokenProvisioningResult {
   final WalletAccountPublicKey publicAccount;
 }
 
-/// One registered card, as the phone remembers it between taps.
-///
-/// Everything here is public: an address, a derivation path, the token's own
-/// serial and label. Nothing that could reconstruct a key is stored — that is
-/// the whole point of the custody backend.
+/// One wallet may be reached through several independently registered cards.
+/// This list records observations, never a hardware group or its size.
+typedef RutokenCardIdentity = ({String serial, String? label});
+
 class RutokenCardProfile {
   const RutokenCardProfile({
     required this.id,
@@ -40,6 +39,7 @@ class RutokenCardProfile {
     this.publicAccount,
     this.serial,
     this.label,
+    this.cards = const [],
   });
 
   /// Stable identity of the profile: the lowercased address. Two cards holding
@@ -54,7 +54,10 @@ class RutokenCardProfile {
   /// read-only, which cannot synthesize it.
   final WalletAccountPublicKey? publicAccount;
 
-  /// The token's own serial, when the transport reported it.
+  final List<RutokenCardIdentity> cards;
+
+  /// Preferred physical card for the biometric shortcut. Manual PIN entry
+  /// does not depend on this preference.
   final String? serial;
 
   /// The token's own label, when the transport reported it.
@@ -327,43 +330,28 @@ class RutokenProvisioningService {
       }
     }
 
-    // A card the phone already knows keeps everything it has — in particular
-    // the account xpub retained when its key was created here, which adoption
-    // alone cannot reconstruct. A card it does not know becomes an additional
-    // profile rather than being refused: several registered cards is the point
-    // of Phase 14. Either way the adopted card becomes the selected one, since
-    // connecting it is a deliberate act.
-    final profileId = RutokenCardProfile.idForAddress(account.address);
-    final known = (await loadProfiles()).any(
-      (profile) => profile.id == profileId,
-    );
-    if (known) {
-      await _recordTokenIdentity(profileId, serial: serial, label: tokenLabel);
-      await selectProfile(profileId);
-      return account;
-    }
     await _writeAccount(account, serial: serial, label: tokenLabel);
     return account;
   }
 
-  /// Adds the token's own serial/label to an already-registered profile,
-  /// leaving every other field — including the account xpub — untouched.
-  Future<void> _recordTokenIdentity(
-    String profileId, {
-    String? serial,
-    String? label,
-  }) async {
-    if (serial == null && label == null) return;
-    final document = await _loadDocument();
-    final profiles = _entries(document);
-    final index = profiles.indexWhere((entry) => entry['id'] == profileId);
-    if (index == -1) return;
-    final updated = Map<String, dynamic>.from(profiles[index]);
-    if (serial != null) updated['serial'] = serial;
-    if (label != null) updated['label'] = label;
-    profiles[index] = updated;
-    document['profiles'] = profiles;
-    await _writeDocument(document);
+  /// Legacy profiles held just the preferred serial and label. Preserve
+  /// those fields for old readers and extend the record only on a write.
+  List<RutokenCardIdentity> _cards(Map<String, dynamic> entry) {
+    final cards = <String, RutokenCardIdentity>{};
+    void add(Map<String, dynamic> item) {
+      final serial = (item['serial'] as String?)?.trim();
+      if (serial == null || serial.isEmpty) return;
+      cards[serial] = (
+        serial: serial,
+        label: item['label'] as String? ?? cards[serial]?.label,
+      );
+    }
+
+    for (final item in (entry['cards'] as List? ?? const [])) {
+      add(item as Map<String, dynamic>);
+    }
+    add(entry);
+    return List.unmodifiable(cards.values);
   }
 
   /// Every registered card, in registration order. Half-written entries left by
@@ -384,13 +372,25 @@ class RutokenProvisioningService {
   /// Points later operations at [profileId]. Unknown or half-written ids are
   /// refused rather than silently clearing the selection — an operation must
   /// never end up bound to "no card in particular".
-  Future<void> selectProfile(String profileId) async {
+  Future<void> selectProfile(String profileId, {String? serial}) async {
     final document = await _loadDocument();
-    final exists = _activeEntries(
+    final profile = _activeEntries(
       document,
-    ).any((entry) => entry['id'] == profileId);
-    if (!exists) {
+    ).where((entry) => entry['id'] == profileId).singleOrNull;
+    if (profile == null) {
       throw const RutokenNativeException.coded(AppErrorCode.cardNotRegistered);
+    }
+    if (serial != null) {
+      final choice = _profileFromJson(
+        profile,
+      ).cards.where((card) => card.serial == serial).singleOrNull;
+      if (choice == null) {
+        throw const RutokenNativeException.coded(
+          AppErrorCode.cardNotRegistered,
+        );
+      }
+      profile['serial'] = choice.serial;
+      profile['label'] = choice.label;
     }
     document['selectedId'] = profileId;
     await _writeDocument(document);
@@ -538,7 +538,8 @@ class RutokenProvisioningService {
         publicAccount: json['compressedPublicKey'] == null
             ? null
             : _publicAccountFromJson(json),
-        serial: json['serial'] as String?,
+        cards: _cards(json),
+        serial: (json['serial'] as String?)?.trim(),
         label: json['label'] as String?,
       );
     } catch (_) {
@@ -556,8 +557,30 @@ class RutokenProvisioningService {
     final document = await _loadDocument();
     final id = entry['id'] as String;
     final profiles = _entries(document);
-    final stored = Map<String, dynamic>.from(entry)..['state'] = state;
     final index = profiles.indexWhere((existing) => existing['id'] == id);
+    final existing = index < 0 ? null : profiles[index];
+    final active = existing?['state'] == 'active' ? existing : null;
+    // A failed attempt to add a second card must never hide the first.
+    if (active != null && state == 'pending') return;
+    final stored = <String, dynamic>{...?active, ...entry, 'state': state};
+    if (state == 'active') {
+      final known = active == null ? <RutokenCardIdentity>[] : _cards(active);
+      final serial = (entry['serial'] as String?)?.trim();
+      final previous = known.where((card) => card.serial == serial).firstOrNull;
+      final label = entry['label'] as String? ?? previous?.label;
+      // Do not attribute a PIN from a serial-less tap to an older card.
+      stored['serial'] = serial?.isEmpty == true ? null : serial;
+      stored['label'] = label;
+      stored['cards'] = [
+        for (final card in known)
+          {
+            'serial': card.serial,
+            'label': card.serial == serial ? label : card.label,
+          },
+        if (previous == null && serial != null && serial.isNotEmpty)
+          {'serial': serial, 'label': label},
+      ];
+    }
     if (index == -1) {
       profiles.add(stored);
     } else {
@@ -566,10 +589,6 @@ class RutokenProvisioningService {
     document['profiles'] = profiles;
     if (state == 'active') {
       document['selectedId'] = id;
-    } else if (document['selectedId'] == id) {
-      // Re-provisioning the selected card makes it unusable until the write
-      // completes, which is what the pending marker has always meant.
-      document['selectedId'] = null;
     }
     await _writeDocument(document);
   }

@@ -149,6 +149,16 @@ abstract interface class RutokenNativeAdapter {
   Future<void> closeSession(RutokenNativeSession session);
 }
 
+/// Only transports checking the token *before* login can use a saved PIN.
+/// A distinct operation prevents older bridges from ignoring the check.
+abstract interface class RutokenBoundSessionAdapter
+    implements RutokenNativeAdapter {
+  Future<RutokenNativeSession> openBoundSession({
+    required String pin,
+    required String expectedSerial,
+  });
+}
+
 abstract interface class RutokenBitcoinAdapter implements RutokenNativeAdapter {
   Future<List<BitcoinAccountKey>> readBitcoinAccountKeys(
     RutokenNativeSession session, {
@@ -187,11 +197,13 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
     Future<WalletAccountPublicKey?> Function()? publicAccountLoader,
     Future<WalletAccountDescriptor?> Function()? accountLoader,
     RutokenBiometricPinStore? biometricPinStore,
+    Future<RutokenPinBinding?> Function()? biometricCardLoader,
     this.backendId = 'rutoken_nfc',
   }) : _adapter = adapter,
        _publicAccountMetadata = publicAccountMetadata,
        _publicAccountLoader = publicAccountLoader,
        _accountLoader = accountLoader,
+       _biometricCardLoader = biometricCardLoader,
        _biometricPinStore = biometricPinStore;
 
   final RutokenNativeAdapter _adapter;
@@ -199,6 +211,7 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
   final Future<WalletAccountPublicKey?> Function()? _publicAccountLoader;
   final Future<WalletAccountDescriptor?> Function()? _accountLoader;
   final RutokenBiometricPinStore? _biometricPinStore;
+  final Future<RutokenPinBinding?> Function()? _biometricCardLoader;
   @override
   final String backendId;
 
@@ -247,11 +260,13 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
 
   @override
   Future<bool> isBiometricUnlockEnabled() async {
-    final account = await _loadRegisteredAccount();
-    if (account == null) {
-      return false;
-    }
-    return await _biometricPinStore?.isEnabled(account.address) ?? false;
+    final card = await biometricCard();
+    return card != null && (await _biometricPinStore?.isEnabled(card) ?? false);
+  }
+
+  Future<RutokenPinBinding?> biometricCard() async {
+    if (_adapter is! RutokenBoundSessionAdapter) return null;
+    return _biometricCardLoader?.call();
   }
 
   @override
@@ -285,12 +300,52 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
   @override
   Future<RutokenSigningSession> openSigningSession({
     required String pin,
-  }) async {
-    final native = await _adapter.openSession(pin: pin);
+  }) async => _verifySession(await _adapter.openSession(pin: pin));
+
+  Future<RutokenSigningSession> openWithBiometrics() async {
+    final card = await biometricCard();
+    final store = _biometricPinStore;
+    final adapter = _adapter;
+    if (card == null ||
+        store == null ||
+        adapter is! RutokenBoundSessionAdapter) {
+      throw const BiometricUnavailableFailure();
+    }
+    final pin = await store.retrieve(card);
+    if (card != await biometricCard()) {
+      throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
+    }
+    final RutokenNativeSession native;
     try {
+      native = await adapter.openBoundSession(
+        pin: pin,
+        expectedSerial: card.serial,
+      );
+    } on CodedError catch (error) {
+      if (error.errorCode == AppErrorCode.cardPinInvalid ||
+          error.errorCode == AppErrorCode.cardPinLocked) {
+        await store.invalidate(card);
+      }
+      rethrow;
+    }
+    return _verifySession(native, expected: card);
+  }
+
+  Future<RutokenSigningSession> _verifySession(
+    RutokenNativeSession native, {
+    RutokenPinBinding? expected,
+  }) async {
+    try {
+      if (expected != null && native.serial != expected.serial) {
+        throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
+      }
       final account = await _adapter.readAccountDescriptor(native);
       if (account == null) {
         throw StateError('Rutoken does not contain a configured wallet.');
+      }
+      if (expected != null &&
+          expected.address.toLowerCase() != account.address.toLowerCase()) {
+        throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
       }
       await _verifyRegisteredAccount(account);
       return RutokenSigningSession._(
@@ -321,43 +376,17 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
     return metadata;
   }
 
-  Future<bool> shouldOfferBiometricPin() async {
-    final account = await _loadRegisteredAccount();
-    if (account == null) {
-      return false;
-    }
-    return await _biometricPinStore?.shouldOffer(account.address) ?? false;
-  }
-
-  Future<void> enableBiometricPin(String pin) async {
-    final account = await _requireRegisteredAccount();
+  /// Unlock the local view without passing a PIN to any card or caller.
+  Future<void> authenticateWithBiometrics() async {
+    final card = await biometricCard();
     final store = _biometricPinStore;
-    if (store == null) {
+    if (card == null || store == null) {
       throw const BiometricUnavailableFailure();
     }
-    await store.enable(address: account.address, pin: pin);
-  }
-
-  Future<void> declineBiometricPin() async {
-    final account = await _requireRegisteredAccount();
-    await _biometricPinStore?.decline(account.address);
-  }
-
-  Future<String> retrievePinWithBiometrics() async {
-    final account = await _requireRegisteredAccount();
-    final store = _biometricPinStore;
-    if (store == null) {
-      throw const BiometricUnavailableFailure();
+    await store.retrieve(card);
+    if (card != await biometricCard()) {
+      throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
     }
-    return store.retrieve(account.address);
-  }
-
-  Future<WalletAccountDescriptor> _requireRegisteredAccount() async {
-    final account = await _loadRegisteredAccount();
-    if (account == null) {
-      throw StateError('Rutoken does not have a registered public profile.');
-    }
-    return account;
   }
 
   Future<void> _verifyRegisteredAccount(WalletAccountDescriptor actual) async {
@@ -384,6 +413,7 @@ class RutokenSigningSession implements CustodySigningSession {
 
   final RutokenNativeAdapter _adapter;
   final RutokenNativeSession _native;
+  String? get serial => _native.serial;
   final Future<WalletAccountPublicKey?> Function() _loadPublicAccount;
   bool _closed = false;
 

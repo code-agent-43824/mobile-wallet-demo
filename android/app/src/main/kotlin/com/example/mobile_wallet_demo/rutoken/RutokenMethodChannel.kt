@@ -18,9 +18,12 @@ internal class RutokenMethodChannel(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "openSession" -> execute(result) {
+            "openSession", "openBoundSession" -> execute(result) {
                 runtime.openSession(
                     operationId = call.requiredString("operationId"),
+                    expectedSerial = if (call.method == "openBoundSession") {
+                        call.requiredString("expectedSerial")
+                    } else null,
                     pin = call.requiredString("pin"),
                 )
             }
@@ -110,6 +113,7 @@ internal class RutokenMethodChannel(
     }
 
     private fun nativeErrorCode(error: Throwable): String {
+        if (error is RutokenWrongCardException) return "rutoken_wrong_card"
         if (error is RutokenTonKeyExistsException) return "rutoken_ton_key_exists"
         if (error is RutokenOperationCancelledException) return "rutoken_cancelled"
         if (error is RutokenWaitTimeoutException) return "rutoken_timeout"

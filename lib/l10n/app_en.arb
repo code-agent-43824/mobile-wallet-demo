@@ -625,6 +625,9 @@
       }
     }
   },
+  "walletsBiometricCard": "Card for biometrics",
+  "walletsForgetCardsTitle": "Forget all cards for this wallet?",
+  "walletsForgetCardsBody": "The app will remove the wallet profile and the saved PINs for all its cards. The cards will keep their keys.",
   "walletsForgetCard": "Forget the card",
   "walletsForgetCardTitle": "Forget this card?",
   "walletsForgetCardBody": "The app will stop remembering this card. The card and its key are unchanged — you can connect it again at any time.",
@@ -690,7 +693,7 @@
   "errCardNotRegistered": "This card is not registered on this phone.",
   "errCardDataCorrupted": "The saved card data is corrupt.",
   "errCardNoAccountXpub": "This phone has no account export data for this card: AirGap export works only for cards whose key was written by this app.",
-  "errCardWrongCard": "A different card was presented: its address does not match the active wallet.",
+  "errCardWrongCard": "Unexpected card. Check the selected wallet and the card chosen for biometrics.",
   "errQrCameraUnavailable": "Camera scanning is unavailable — load the QR from a file.",
   "errQrCameraOpenFailed": "Could not open the camera.",
   "errQrImageNotRecognized": "No QR code found in the selected image.",

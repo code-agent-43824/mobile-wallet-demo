@@ -253,6 +253,27 @@ void main() {
     expect(arguments, isNot(contains('passphrase')));
   });
 
+  test('the saved PIN uses only the serial-checked channel method', () async {
+    final adapter = MethodChannelRutokenNativeAdapter(channel: channel);
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      expect((call.arguments as Map)['expectedSerial'], 'A');
+      throw PlatformException(code: 'rutoken_wrong_card');
+    });
+    await expectLater(
+      adapter.openBoundSession(pin: '123', expectedSerial: 'A'),
+      throwsA(
+        isA<RutokenNativeException>().having(
+          (e) => e.errorCode,
+          'code',
+          AppErrorCode.cardWrongCard,
+        ),
+      ),
+    );
+    expect(calls, ['openBoundSession']);
+  });
+
   test('cancels the exact pending NFC session operation', () async {
     final calls = <MethodCall>[];
     final openCompleter = Completer<Object?>();

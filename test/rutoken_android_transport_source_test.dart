@@ -144,6 +144,17 @@ void main() {
     expect(channel, isNot(contains('mapOf("pin"')));
   });
 
+  test('Android checks the same token before spending any PIN attempt', () {
+    final source = File(
+      'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+      'RutokenRuntime.kt',
+    ).readAsStringSync();
+    final guard = source.indexOf('info.serialNumber.trim() != expectedSerial');
+    expect(guard, greaterThan(0));
+    expect(source.indexOf('session.login('), greaterThan(guard));
+    expect(source, contains('throw RutokenWrongCardException()'));
+  });
+
   test('Rutoken native sources do not log secret-bearing payloads', () {
     final sources = <String>[
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'

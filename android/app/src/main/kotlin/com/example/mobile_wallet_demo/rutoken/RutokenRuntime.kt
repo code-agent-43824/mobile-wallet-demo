@@ -70,7 +70,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         }
     }
 
-    fun openSession(operationId: String, pin: String): Map<String, Any> {
+    fun openSession(operationId: String, pin: String, expectedSerial: String? = null): Map<String, Any> {
         require(pin.isNotEmpty()) { "Rutoken PIN must not be empty." }
         synchronized(tokenMonitor) {
             activeOperations += operationId
@@ -86,10 +86,14 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         val (slotId, token) = tokenEntry
         val session = token.openSession(true)
         try {
+            // Never spend a retry on another member of the same wallet.
+            val info = token.tokenInfo
+            if (expectedSerial != null &&
+                (expectedSerial.isBlank() || info.serialNumber.trim() != expectedSerial)
+            ) throw RutokenWrongCardException()
             val login = session.login(CKU_USER, pin)
             val id = UUID.randomUUID().toString()
             sessions[id] = OpenSession(slotId, session, login)
-            val info = token.tokenInfo
             return mapOf(
                 "sessionId" to id,
                 "tokenLabel" to info.label.trim(),
@@ -556,3 +560,6 @@ internal class RutokenWaitTimeoutException :
 
 internal class RutokenNfcLostException :
     RuntimeException("Rutoken NFC connection was lost.")
+
+internal class RutokenWrongCardException :
+    RuntimeException("Unexpected Rutoken serial.")

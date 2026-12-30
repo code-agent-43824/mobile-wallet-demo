@@ -805,9 +805,161 @@ void main() {
       store: store,
       biometricAuth: const SimulatedBiometricAuthGateway(),
     );
-    expect(await pinStore.isEnabled(card.address!), isFalse);
-    expect(await pinStore.shouldOffer(card.address!), isTrue);
+    expect(
+      await pinStore.isEnabled((address: card.address!, serial: card.serial!)),
+      isFalse,
+    );
+    expect(
+      await pinStore.shouldOffer((
+        address: card.address!,
+        serial: card.serial!,
+      )),
+      isTrue,
+    );
   });
+
+  test(
+    'one wallet retains two physical cards, preferred PIN and xpub',
+    () async {
+      final store = InMemorySecureKeyValueStore();
+      final adapter = _ProvisioningAdapter(serial: 'A');
+      final controller = WalletFlowController(
+        store: store,
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+        rutokenNativeAdapter: adapter,
+      );
+      addTearDown(controller.dispose);
+      await controller.loadInitialState();
+      await controller.provisionImportedRutoken(
+        mnemonic: _mnemonic,
+        passphrase: '',
+        pin: '0123',
+      );
+      await controller.completeRutokenBiometricOffer(true);
+      final service = RutokenProvisioningService(
+        adapter: adapter,
+        store: store,
+      );
+      final xpub = await service.loadPublicAccount();
+      adapter.serial = 'B';
+      await controller.adoptExistingRutoken(pin: '4567');
+      expect(controller.biometricsEnabled, isFalse);
+      expect(controller.hasPendingRutokenBiometricOffer, isTrue);
+      await controller.completeRutokenBiometricOffer(true);
+      await controller.adoptExistingRutoken(pin: '4567');
+      expect(controller.hasPendingRutokenBiometricOffer, isFalse);
+      final wallet = (await controller.listSwitchableWallets()).singleWhere(
+        (w) => w.isCard,
+      );
+      expect(wallet.serials, ['A', 'B']);
+      expect(wallet.serial, 'B');
+      expect(
+        (await service.loadPublicAccount())!.compressedPublicKey,
+        xpub!.compressedPublicKey,
+      );
+      await expectLater(
+        service.selectProfile(wallet.cardProfileId!, serial: 'C'),
+        throwsA(isA<RutokenNativeException>()),
+      );
+      final backend = controller.activeBackend as RutokenCustodyBackend;
+      final session = await backend.openWithBiometrics();
+      await session.close();
+      expect(adapter.openPins.last, '4567');
+      await controller.switchActiveWallet(wallet.withCard('A'));
+      expect((await service.loadSelectedProfile())!.serial, 'A');
+      final before = adapter.openCount;
+      await expectLater(
+        backend.openWithBiometrics(),
+        throwsA(
+          isA<RutokenNativeException>().having(
+            (e) => e.errorCode,
+            'code',
+            AppErrorCode.cardWrongCard,
+          ),
+        ),
+      );
+      expect(
+        adapter.openCount,
+        before,
+        reason: 'wrong card never gets a login attempt',
+      );
+      adapter.serial = 'A';
+      await (await backend.openWithBiometrics()).close();
+      expect(adapter.openPins.last, '0123');
+      adapter.loginFailure = AppErrorCode.cardPinInvalid;
+      await expectLater(
+        backend.openWithBiometrics(),
+        throwsA(isA<RutokenNativeException>()),
+      );
+      expect(await backend.isBiometricUnlockEnabled(), isFalse);
+      await controller.switchActiveWallet(wallet.withCard('B'));
+      expect(await backend.isBiometricUnlockEnabled(), isTrue);
+      await controller.forgetCard(wallet.cardProfileId!);
+      final pins = RutokenBiometricPinStore(
+        store: store,
+        biometricAuth: const SimulatedBiometricAuthGateway(),
+      );
+      for (final serial in wallet.serials) {
+        expect(
+          await pins.shouldOffer((address: wallet.address!, serial: serial)),
+          isTrue,
+        );
+      }
+    },
+  );
+
+  test(
+    'a failed second import and a serial-less tap cannot replace card A',
+    () async {
+      final store = InMemorySecureKeyValueStore();
+      final card = _ProvisioningAdapter(serial: 'A');
+      final service = RutokenProvisioningService(adapter: card, store: store);
+      final result = await service.provision(
+        mnemonic: _mnemonic,
+        passphrase: '',
+        pin: '1234',
+      );
+      final second = RutokenProvisioningService(
+        adapter: _ProvisioningAdapter(serial: 'B', failImport: true),
+        store: store,
+      );
+      await expectLater(
+        second.provision(mnemonic: _mnemonic, passphrase: '', pin: '1234'),
+        throwsStateError,
+      );
+      expect((await service.loadSelectedProfile())!.serial, 'A');
+      card.serial = null;
+      await service.adoptExisting(pin: '1234');
+      final profile = (await service.loadSelectedProfile())!;
+      expect(profile.serial, isNull);
+      expect(profile.cards.single.serial, 'A');
+      expect(
+        profile.publicAccount!.compressedPublicKey,
+        result.publicAccount.compressedPublicKey,
+      );
+    },
+  );
+
+  test(
+    'a card without a serial never offers to store the wallet PIN',
+    () async {
+      final controller = WalletFlowController(
+        store: InMemorySecureKeyValueStore(),
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+        rutokenNativeAdapter: _ProvisioningAdapter(serial: null),
+      );
+      addTearDown(controller.dispose);
+      await controller.loadInitialState();
+      await controller.provisionImportedRutoken(
+        mnemonic: _mnemonic,
+        passphrase: '',
+        pin: '1234',
+      );
+      expect(controller.errorMessage, isNull);
+      expect(controller.hasPendingRutokenBiometricOffer, isFalse);
+      expect(controller.biometricsEnabled, isFalse);
+    },
+  );
 
   test('selecting an unregistered card is refused', () async {
     final service = RutokenProvisioningService(
@@ -1118,7 +1270,7 @@ class _ReceiptTransport implements JsonRpcTransport {
   }
 }
 
-class _ProvisioningAdapter implements RutokenNativeAdapter {
+class _ProvisioningAdapter implements RutokenBoundSessionAdapter {
   _ProvisioningAdapter({
     this.failImport = false,
     this.failClose = false,
@@ -1128,7 +1280,7 @@ class _ProvisioningAdapter implements RutokenNativeAdapter {
 
   final bool failImport;
   final bool failClose;
-  final String? serial;
+  String? serial;
   final String? tokenLabel;
   int openCount = 0;
   int closeCount = 0;
@@ -1141,6 +1293,19 @@ class _ProvisioningAdapter implements RutokenNativeAdapter {
   int signCount = 0;
   int importCount = 0;
   final List<String> openPins = <String>[];
+  AppErrorCode? loginFailure;
+
+  @override
+  Future<RutokenNativeSession> openBoundSession({
+    required String pin,
+    required String expectedSerial,
+  }) async {
+    if (expectedSerial != serial) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardWrongCard);
+    }
+    if (loginFailure case final code?) throw RutokenNativeException.coded(code);
+    return openSession(pin: pin);
+  }
 
   @override
   Future<RutokenNativeSession> openSession({required String pin}) async {
