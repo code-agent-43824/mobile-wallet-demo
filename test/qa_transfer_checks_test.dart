@@ -69,7 +69,7 @@ void main() {
   );
 
   test('only explicit blockers in the right context are incomplete', () {
-    const funds = ['Не хватает средств на сумму и комиссию сети.'];
+    const funds = ['Не хватает подтверждённых средств на сумму и комиссию.'];
     const cache = ['Данные из локального кэша — сеть недоступна'];
     const rpc = ['Сеть Bitcoin временно недоступна. Повторите попытку.'];
     expect(transferBlocker(funds, id: 'BTC', onForm: true), 'LOW_FUNDS');
@@ -86,6 +86,111 @@ void main() {
       expect(transferBlocker([message], id: 'BTC', onForm: true), isNull);
     }
   });
+
+  test('a different chain or an ERC-20 cannot explain a missing review', () {
+    const cases = {
+      'Недостаточно SepoliaETH для такой суммы.': {'ETH'},
+      'Не хватает средств на сумму и комиссию сети.': {'ETH', 'TON'},
+      'Не хватает подтверждённых средств на сумму и комиссию.': {'BTC'},
+      'Не хватает средств на комиссию сети.': <String>{},
+    };
+    for (final id in ['ETH', 'BTC', 'TON']) {
+      for (final MapEntry(key: message, value: networks) in cases.entries) {
+        expect(
+          transferBlocker([message], id: id, onForm: true),
+          networks.contains(id) ? 'LOW_FUNDS' : isNull,
+          reason: '$id / $message',
+        );
+        expect(transferBlocker([message], id: id, onForm: false), isNull);
+      }
+      expect(
+        transferBlocker(['Нет данных о сети'], id: id, onForm: false),
+        id == 'ETH' ? 'RPC_UNAVAILABLE' : isNull,
+      );
+    }
+  });
+
+  for (final id in ['BTC', 'TON']) {
+    testWidgets('$id checks the complete address, amount and network fee', (
+      t,
+    ) async {
+      final btc = id == 'BTC';
+      final payee = btc ? 'tb1qexample' : '0QExample';
+      final symbol = btc ? 'tBTC' : 'GRAM';
+      final fee = btc
+          ? 'Комиссия: 0.000002 tBTC (1.5 сат/vB)'
+          : 'Комиссия сети (оценка) · 0.03 GRAM';
+      Widget tile(String label, String value) =>
+          Column(children: [Text(label), SelectableText(value)]);
+
+      Future<void> check({
+        String? recipient,
+        String? amount,
+        String? networkFee,
+        String? error,
+      }) async {
+        final value = amount ?? '0.000001 $symbol';
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: BottomSheet(
+                onClosing: () {},
+                builder: (_) => Column(
+                  children: [
+                    const Text('Проверьте перевод'),
+                    tile(
+                      btc ? 'Адрес получателя' : 'Получатель',
+                      recipient ?? payee,
+                    ),
+                    if (btc)
+                      tile('Сумма, tBTC', value)
+                    else
+                      Text('Сумма: $value'),
+                    Text(networkFee ?? fee),
+                    const Text('Подписать и отправить'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        void verify() => verifyTransferPreview(
+          t,
+          id: id,
+          recipient: payee,
+          amount: '0.000001',
+        );
+        if (error == null) {
+          verify();
+        } else {
+          expect(
+            verify,
+            throwsA(
+              isA<TransferCheckError>().having((e) => e.code, 'code', error),
+            ),
+          );
+        }
+      }
+
+      await check();
+      await check(recipient: payee.toUpperCase(), error: 'PAYEE');
+      await check(amount: '0.000002 $symbol', error: 'AMOUNT');
+      await check(amount: '0.000001 ETH', error: 'AMOUNT');
+      await check(amount: '0.0000010000 $symbol', error: 'AMOUNT');
+      await check(networkFee: fee.replaceFirst(symbol, 'ETH'), error: 'FEE');
+      await check(
+        networkFee: fee.replaceFirst(btc ? '0.000002' : '0.03', '0'),
+        error: 'FEE',
+      );
+      if (btc) {
+        await check(networkFee: fee.replaceFirst('1.5', '0'), error: 'RATE');
+        await check(
+          networkFee: fee.replaceFirst('сат/vB', 'сат'),
+          error: 'FEE',
+        );
+      }
+    });
+  }
 
   testWidgets('a background match or a changed review cannot pass', (t) async {
     const payee = '0xABC';

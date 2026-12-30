@@ -32,25 +32,31 @@ String? transferBlocker(
   required String id,
   required bool onForm,
 }) {
-  const offline = {
+  const cached = 'Данные из локального кэша — сеть недоступна';
+  const noBalance = {
     'Нет данных о сети',
-    'Данные из локального кэша — сеть недоступна',
     'Не удалось получить баланс. Проверьте связь и повторите.',
   };
   const rpc = {
     'TON': 'Сеть TON временно недоступна. Повторите попытку.',
     'BTC': 'Сеть Bitcoin временно недоступна. Повторите попытку.',
   };
+  // These scenarios send native coins only. An ERC-20 fee error or a
+  // balance warning for a different chain must fail the current check.
+  const amountAndFee = 'Не хватает средств на сумму и комиссию сети.';
   const funds = {
-    'Не хватает средств на сумму и комиссию сети.',
-    'Не хватает средств на комиссию сети.',
-    'Недостаточно SepoliaETH для такой суммы.',
-    'Не хватает подтверждённых средств на сумму и комиссию.',
+    'ETH': {amountAndFee, 'Недостаточно SepoliaETH для такой суммы.'},
+    'TON': {amountAndFee},
+    'BTC': {'Не хватает подтверждённых средств на сумму и комиссию.'},
   };
-  if (onForm && messages.any(funds.contains)) return 'LOW_FUNDS';
-  if (messages.contains(rpc[id]) ||
-      (!onForm && messages.any(offline.contains)) ||
-      (id == 'ETH' && !onForm && messages.any(_sepoliaOutage))) {
+  final allowed = funds[id];
+  if (allowed == null) return null;
+  if (onForm && messages.any(allowed.contains)) return 'LOW_FUNDS';
+  if (messages.contains(rpc[id])) return 'RPC_UNAVAILABLE';
+  if (onForm) return null;
+  if (messages.contains(cached) ||
+      (id == 'ETH' &&
+          (messages.any(noBalance.contains) || messages.any(_sepoliaOutage)))) {
     return 'RPC_UNAVAILABLE';
   }
   return null;
