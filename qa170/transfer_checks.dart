@@ -2,6 +2,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
 
 /// Only fixed codes may go to the log, never the contents of the sheet.
 class TransferCheckError implements Exception {
@@ -11,15 +12,34 @@ class TransferCheckError implements Exception {
   String toString() => code;
 }
 
-String? transferBlocker(Iterable<String> messages, {required bool onForm}) {
+// PublicRpcBlockchainProvider includes the endpoint in its failure message.
+// Match transport outages only. A bad response or invalid request is a failure.
+final _sepoliaHosts = evmNetworkConfigs[EvmNetwork.ethereumSepolia]!.rpcUrls
+    .map((url) => Uri.parse(url).host)
+    .toSet();
+final _transport = RegExp(
+  r'^RPC endpoint (\S+) (?:returned HTTP (?:408|429|5\d\d)\.$|'
+  r'failed: (?:HandshakeException|HttpException|SocketException|TimeoutException)(?=[: (]|$))',
+);
+
+bool _sepoliaOutage(String message) {
+  final failure = _transport.firstMatch(message);
+  return failure != null && _sepoliaHosts.contains(failure[1]);
+}
+
+String? transferBlocker(
+  Iterable<String> messages, {
+  required String id,
+  required bool onForm,
+}) {
   const offline = {
     'Нет данных о сети',
     'Данные из локального кэша — сеть недоступна',
     'Не удалось получить баланс. Проверьте связь и повторите.',
   };
   const rpc = {
-    'Сеть TON временно недоступна. Повторите попытку.',
-    'Сеть Bitcoin временно недоступна. Повторите попытку.',
+    'TON': 'Сеть TON временно недоступна. Повторите попытку.',
+    'BTC': 'Сеть Bitcoin временно недоступна. Повторите попытку.',
   };
   const funds = {
     'Не хватает средств на сумму и комиссию сети.',
@@ -28,8 +48,9 @@ String? transferBlocker(Iterable<String> messages, {required bool onForm}) {
     'Не хватает подтверждённых средств на сумму и комиссию.',
   };
   if (onForm && messages.any(funds.contains)) return 'LOW_FUNDS';
-  if (messages.any(rpc.contains) ||
-      (!onForm && messages.any(offline.contains))) {
+  if (messages.contains(rpc[id]) ||
+      (!onForm && messages.any(offline.contains)) ||
+      (id == 'ETH' && !onForm && messages.any(_sepoliaOutage))) {
     return 'RPC_UNAVAILABLE';
   }
   return null;

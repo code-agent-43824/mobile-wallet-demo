@@ -1,26 +1,89 @@
+import 'dart:async';
+import 'dart:io';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_wallet_demo/src/blockchain/blockchain_provider.dart';
+import 'package:mobile_wallet_demo/src/blockchain/network_config.dart';
+import 'package:mobile_wallet_demo/src/chain_data_controller.dart';
 
 import '../qa170/transfer_checks.dart';
 
+class _FailingTransport implements JsonRpcTransport {
+  _FailingTransport(this.error);
+  final Object error;
+  @override
+  Future<Map<String, dynamic>> post({
+    required Uri uri,
+    required Map<String, dynamic> payload,
+  }) async => throw error;
+}
+
 void main() {
+  test(
+    'only transport errors from Sepolia can explain a disabled send button',
+    () async {
+      for (final error in [
+        HandshakeException('certificate'),
+        const SocketException('network'),
+        TimeoutException('timeout'),
+        const FormatException('bad response'),
+      ]) {
+        final controller = ChainDataController(
+          blockchainProvider: PublicRpcBlockchainProvider(
+            rpcTransport: _FailingTransport(error),
+          ),
+        );
+        addTearDown(controller.dispose);
+        await controller.selectNetwork(EvmNetwork.ethereumSepolia);
+        await controller.setAddress('0x${'1' * 40}');
+        expect(controller.snapshot, isNull);
+        final messages = [controller.errorMessage!];
+        expect(
+          transferBlocker(messages, id: 'ETH', onForm: false),
+          error is FormatException ? isNull : 'RPC_UNAVAILABLE',
+        );
+        expect(transferBlocker(messages, id: 'ETH', onForm: true), isNull);
+        expect(transferBlocker(messages, id: 'TON', onForm: false), isNull);
+      }
+      final host = Uri.parse(
+        evmNetworkConfigs[EvmNetwork.ethereumSepolia]!.rpcUrls.first,
+      ).host;
+      String? classify(String error) =>
+          transferBlocker([error], id: 'ETH', onForm: false);
+      expect(
+        classify('RPC endpoint $host returned HTTP 429.'),
+        'RPC_UNAVAILABLE',
+      );
+      expect(classify('RPC endpoint $host returned HTTP 400.'), isNull);
+      expect(
+        classify('RPC endpoint unknown.invalid returned HTTP 503.'),
+        isNull,
+      );
+      expect(
+        classify('RPC endpoint $host failed: StateError: timeout'),
+        isNull,
+      );
+    },
+  );
+
   test('only explicit blockers in the right context are incomplete', () {
     const funds = ['Не хватает средств на сумму и комиссию сети.'];
     const cache = ['Данные из локального кэша — сеть недоступна'];
     const rpc = ['Сеть Bitcoin временно недоступна. Повторите попытку.'];
-    expect(transferBlocker(funds, onForm: true), 'LOW_FUNDS');
-    expect(transferBlocker(funds, onForm: false), isNull);
-    expect(transferBlocker(rpc, onForm: true), 'RPC_UNAVAILABLE');
-    expect(transferBlocker(cache, onForm: false), 'RPC_UNAVAILABLE');
-    expect(transferBlocker(cache, onForm: true), isNull);
+    expect(transferBlocker(funds, id: 'BTC', onForm: true), 'LOW_FUNDS');
+    expect(transferBlocker(funds, id: 'BTC', onForm: false), isNull);
+    expect(transferBlocker(rpc, id: 'BTC', onForm: true), 'RPC_UNAVAILABLE');
+    expect(transferBlocker(cache, id: 'BTC', onForm: false), 'RPC_UNAVAILABLE');
+    expect(transferBlocker(cache, id: 'BTC', onForm: true), isNull);
     for (final message in [
       '',
       'Не хватает',
       'Сумма должна быть больше нуля.',
       'Балансы и история Jetton временно недоступны.',
     ]) {
-      expect(transferBlocker([message], onForm: true), isNull);
+      expect(transferBlocker([message], id: 'BTC', onForm: true), isNull);
     }
   });
 

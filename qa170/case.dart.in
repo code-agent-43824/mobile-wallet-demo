@@ -266,7 +266,7 @@ void main(){
             final texts=find.byType(Text);
             return transferBlocker(
               t.widgetList<Text>(onForm?inside(texts):texts).map((w)=>w.data).whereType<String>(),
-              onForm:onForm,
+              id:id,onForm:onForm,
             );
           }
           void incompleteOrFail(String reason,{required bool onForm}){
@@ -305,8 +305,15 @@ void main(){
           Future<void> expectRejection(String message) async{
             await tapF(inside(txt('Проверить перевод')));
             final error=inside(txt(message));
-            await until(()=>has(error)||has(preview),15);
-            require(form() && has(error));
+            // Bitcoin fetches fee estimates before validating the address.
+            final needsFees=stage=='BTC_INVALID_ADDRESS';
+            await until(()=>has(error)||has(preview)||needsFees&&blocked(onForm:true)=='RPC_UNAVAILABLE',needsFees?60:15);
+            require(form());
+            if(!has(error)&&needsFees&&blocked(onForm:true)=='RPC_UNAVAILABLE'){
+              mark('INCOMPLETE','BTC_INVALID_ADDRESS_RPC_UNAVAILABLE');
+              return;
+            }
+            require(has(error));
             ok();
           }
           begin('${id}_INVALID_ADDRESS');
