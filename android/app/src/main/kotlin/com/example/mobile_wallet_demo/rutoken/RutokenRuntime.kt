@@ -125,6 +125,36 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         mapOf("addressPublicKey" to addressPoint)
     }
 
+    fun readEthereumAccountKey(sessionId: String): Map<String, ByteArray> = onCard(sessionId) { open ->
+        val session = open.session
+        val master = findSingleMasterKey(session)
+        val path = longArrayOf(hardened(44), hardened(60), hardened(0))
+        publicAccount(session, master, path) +
+            ("masterPublicKey" to derivePoint(session, master, longArrayOf()))
+    }
+
+    private fun publicAccount(
+        session: RtPkcs11Session,
+        master: Pkcs11PrivateKeyObject,
+        path: LongArray,
+    ): Map<String, ByteArray> {
+        val parent = derivePoint(session, master, path.copyOf(path.size - 1))
+        val account = derivePublic(session, master, path)
+        try {
+            // Only a derived PUBLIC object may supply an account chain code.
+            return mapOf(
+                "publicKey" to ecPoint(session, account),
+                "accountChainCode" to account.getByteArrayAttributeValue(
+                    session,
+                    CKA_VENDOR_BIP32_CHAINCODE,
+                ).byteArrayValue,
+                "parentPublicKey" to parent,
+            )
+        } finally {
+            session.objectManager.destroyObject(account)
+        }
+    }
+
     fun readBitcoinAccountKeys(
         sessionId: String,
         accountPaths: List<LongArray>,
@@ -141,20 +171,9 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
                 put("masterPublicKey", derivePoint(session, master, longArrayOf()))
             }
             put("accounts", accountPaths.map { path ->
-                val parent = derivePoint(session, master, path.copyOf(path.size - 1))
-                val account = derivePublic(session, master, path)
-                try {
-                    mapOf(
-                        "publicKey" to ecPoint(session, account),
-                        "accountChainCode" to account.getByteArrayAttributeValue(
-                            session,
-                            CKA_VENDOR_BIP32_CHAINCODE,
-                        ).byteArrayValue,
-                        "parentPublicKey" to parent,
-                    )
-                } finally {
-                    session.objectManager.destroyObject(account)
-                }
+                // Check the xpub against a point independently derived by the card.
+                publicAccount(session, master, path) +
+                    ("firstPublicKey" to derivePoint(session, master, path + longArrayOf(0, 0)))
             })
         }
     }

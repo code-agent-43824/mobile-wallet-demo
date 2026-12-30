@@ -34,6 +34,9 @@ internal class RutokenMethodChannel(
             "readAccountDescriptor" -> execute(result) {
                 runtime.readAccountDescriptor(call.requiredString("sessionId"))
             }
+            "readEthereumAccountKey" -> execute(result) {
+                runtime.readEthereumAccountKey(call.requiredString("sessionId"))
+            }
             "readBitcoinAccountKeys" -> execute(result) {
                 val paths = call.argument<List<List<Number>>>("accountPaths")
                     ?: throw IllegalArgumentException("Missing 'accountPaths'.")
@@ -120,6 +123,10 @@ internal class RutokenMethodChannel(
         if (error is RutokenNfcLostException) return "rutoken_nfc_lost"
         val diagnostic = "${error.javaClass.name} ${error.message}".uppercase()
         return when {
+            "CKR_ATTRIBUTE_TYPE_INVALID" in diagnostic ||
+                "CKR_ATTRIBUTE_SENSITIVE" in diagnostic ||
+                "CKR_MECHANISM_INVALID" in diagnostic ||
+                "CKR_FUNCTION_NOT_SUPPORTED" in diagnostic -> "rutoken_unsupported"
             "CKR_PIN_LOCKED" in diagnostic -> "rutoken_pin_locked"
             "CKR_PIN_INCORRECT" in diagnostic || "CKR_PIN_INVALID" in diagnostic ->
                 "rutoken_pin_invalid"

@@ -14,6 +14,7 @@ import '../phrase/wallet_phrase.dart';
 import 'bitcoin_key_store.dart';
 import 'custody_backend.dart';
 import 'key_derivation.dart';
+import 'rutoken_hardware_wallet.dart';
 import 'rutoken_method_channel_adapter.dart';
 import 'rutoken_ton_vault.dart';
 import 'secure_key_value_store.dart';
@@ -50,8 +51,7 @@ class RutokenCardProfile {
 
   final WalletAccountDescriptor account;
 
-  /// Account-level BIP-32 metadata for EIP-4527 export. Null for a card adopted
-  /// read-only, which cannot synthesize it.
+  /// Public export data, absent on address-only transports.
   final WalletAccountPublicKey? publicAccount;
 
   final List<RutokenCardIdentity> cards;
@@ -66,13 +66,8 @@ class RutokenCardProfile {
   static String idForAddress(String address) => address.toLowerCase();
 }
 
-/// Recoverable Rutoken provisioning built around the one primitive demonstrated
-/// by the supplied Android reference: import a raw BIP-32 master private key
-/// plus chain code with `C_CreateObject`.
-///
-/// Mnemonic/passphrase material is never persisted. The only durable record is
-/// public account-level BIP-32 metadata used by EIP-4527 account export and the
-/// future production Rutoken backend.
+/// Registers a wallet from a card or imports a backed-up phrase. These are
+/// different operations. Attaching an existing wallet never writes to the card.
 class RutokenProvisioningService {
   const RutokenProvisioningService({
     required RutokenNativeAdapter adapter,
@@ -80,8 +75,8 @@ class RutokenProvisioningService {
   }) : _adapter = adapter,
        _store = store;
 
-  static const String accountPath = "m/44'/60'/0'";
-  static const String addressPath = "m/44'/60'/0'/0/0";
+  static const String accountPath = RutokenEthereumAdapter.accountPath;
+  static const String addressPath = RutokenEthereumAdapter.addressPath;
   static const String _metadataKey = 'rutoken.public_account.v1';
 
   final RutokenNativeAdapter _adapter;
@@ -148,8 +143,8 @@ class RutokenProvisioningService {
       }
       masterPrivateKey = Uint8List.fromList(privateKey);
       masterChainCode = Uint8List.fromList(master.chainCode);
-      // Bitcoin's account keys, which the card cannot hand out: computed here
-      // and kept by the card's address, public halves only.
+      // An import already has the root in memory. Keep the public accounts
+      // without requiring a second derivation on older hardware.
       final bitcoinAccounts = BitcoinAccountKey.allFromRoot(master);
 
       final accountNode = master.derivePath(accountPath);
@@ -294,31 +289,16 @@ class RutokenProvisioningService {
     }
   }
 
-  /// Registers a compatible card that already contains the supported BIP-32
-  /// master. The token is read only; no key object is created or replaced.
+  /// Connects a ready wallet in one NFC session without importing any secrets.
   Future<WalletAccountDescriptor> adoptExisting({required String pin}) async {
     if (pin.isEmpty) {
       throw const RutokenNativeException.coded(AppErrorCode.cardPinEmpty);
     }
     final session = await _adapter.openSession(pin: pin);
-    final serial = session.serial;
-    final tokenLabel = session.label;
-    WalletAccountDescriptor? account;
+    final RutokenHardwareWallet wallet;
     Object? primaryFailure;
     try {
-      account = await _adapter.readAccountDescriptor(session);
-      if (account == null) {
-        throw const RutokenNativeException.coded(
-          AppErrorCode.cardNoCompatibleWallet,
-        );
-      }
-      if (account.backendId != 'rutoken_nfc' ||
-          account.derivationPath != addressPath ||
-          !RegExp(r'^0x[0-9a-fA-F]{40}$').hasMatch(account.address)) {
-        throw const RutokenNativeException.coded(
-          AppErrorCode.cardProfileUnsupported,
-        );
-      }
+      wallet = await RutokenHardwareWallet.read(_adapter, session);
     } catch (error) {
       primaryFailure = error;
       rethrow;
@@ -330,8 +310,42 @@ class RutokenProvisioningService {
       }
     }
 
-    await _writeAccount(account, serial: serial, label: tokenLabel);
-    return account;
+    final address = wallet.account.address;
+    final id = RutokenCardProfile.idForAddress(address);
+    final previous = (await loadProfiles())
+        .where((profile) => profile.id == id)
+        .singleOrNull;
+    final bitcoinStore = BitcoinKeyStore(store: _store);
+    final savedKeys = await bitcoinStore.read(walletAddress: address);
+    wallet.verifyAgainst(previous?.publicAccount, savedKeys);
+    // Retain prior Bitcoin discovery results and publish the active profile last.
+    if (wallet.bitcoin case final accounts? when savedKeys == null) {
+      await bitcoinStore.remember(
+        walletAddress: address,
+        keys: BitcoinWalletKeys(accounts: accounts),
+      );
+    }
+    if (wallet.ton case final keys?) {
+      await RutokenTonVault(
+        adapter: _adapter as RutokenTonAdapter,
+        store: _store,
+      ).rememberCard(wallet.serial!, keys);
+    }
+    if (wallet.ethereum case final publicAccount?) {
+      await _writeMetadata(
+        publicAccount,
+        state: 'active',
+        serial: wallet.serial,
+        label: wallet.label,
+      );
+    } else {
+      await _writeAccount(
+        wallet.account,
+        serial: wallet.serial,
+        label: wallet.label,
+      );
+    }
+    return wallet.account;
   }
 
   /// Legacy profiles held just the preferred serial and label. Preserve

@@ -2,6 +2,7 @@ import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 
 import 'package:blockchain_utils/blockchain_utils.dart' show QuickCrypto;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:pointycastle/ecc/curves/secp256k1.dart';
 import 'package:web3dart/web3dart.dart' show bytesToHex, publicKeyToAddress;
@@ -60,12 +61,13 @@ class MethodChannelRutokenNativeAdapter
     implements
         RutokenTonAdapter,
         RutokenBitcoinAdapter,
+        RutokenEthereumAdapter,
         RutokenBoundSessionAdapter {
   MethodChannelRutokenNativeAdapter({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(_channelName);
 
   static const String _channelName = 'wallet_demo/rutoken';
-  static const String addressPath = "m/44'/60'/0'/0/0";
+  static const String addressPath = RutokenEthereumAdapter.addressPath;
 
   final MethodChannel _channel;
   String? _pendingOperationId;
@@ -123,6 +125,31 @@ class MethodChannelRutokenNativeAdapter
   }
 
   @override
+  Future<WalletAccountPublicKey> readEthereumAccountKey(
+    RutokenNativeSession session,
+    WalletAccountDescriptor account,
+  ) async {
+    final data = await _invokeMap('readEthereumAccountKey', {
+      'sessionId': session.id,
+    });
+    final chainCode = _bytes(data, 'accountChainCode');
+    if (chainCode.length != 32) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardDataCorrupted);
+    }
+    return WalletAccountPublicKey(
+      account: account,
+      accountPath: RutokenEthereumAdapter.accountPath,
+      accountDepth: 3,
+      compressedPublicKey: RutokenEcPoint.decode(
+        _bytes(data, 'publicKey'),
+      ).compressed,
+      chainCode: chainCode,
+      sourceFingerprint: _fingerprint(_bytes(data, 'masterPublicKey')),
+      parentFingerprint: _fingerprint(_bytes(data, 'parentPublicKey')),
+    );
+  }
+
+  @override
   Future<List<BitcoinAccountKey>> readBitcoinAccountKeys(
     RutokenNativeSession session, {
     int? masterFingerprint,
@@ -162,18 +189,25 @@ class MethodChannelRutokenNativeAdapter
           'Invalid Bitcoin chain code from the card.',
         );
       }
-      accounts.add(
-        BitcoinAccountKey(
-          purpose: purpose,
-          chain: chain,
-          publicKey: RutokenEcPoint.decode(
-            _bytes(result, 'publicKey'),
-          ).compressed,
-          chainCode: chainCode,
-          masterFingerprint: master,
-          parentFingerprint: _fingerprint(_bytes(result, 'parentPublicKey')),
-        ),
+      final account = BitcoinAccountKey(
+        purpose: purpose,
+        chain: chain,
+        publicKey: RutokenEcPoint.decode(
+          _bytes(result, 'publicKey'),
+        ).compressed,
+        chainCode: chainCode,
+        masterFingerprint: master,
+        parentFingerprint: _fingerprint(_bytes(result, 'parentPublicKey')),
       );
+      final first = RutokenEcPoint.decode(
+        _bytes(result, 'firstPublicKey'),
+      ).compressed;
+      if (!listEquals(account.childPublicKey(index: 0), first)) {
+        throw const RutokenNativeException.coded(
+          AppErrorCode.cardAddressMismatch,
+        );
+      }
+      accounts.add(account);
     }
     return List.unmodifiable(accounts);
   }
@@ -381,6 +415,7 @@ class MethodChannelRutokenNativeAdapter
     final errorCode = switch (error.code) {
       'rutoken_cancelled' => AppErrorCode.cardCancelled,
       'rutoken_timeout' => AppErrorCode.cardTimeout,
+      'rutoken_unsupported' => AppErrorCode.cardProfileUnsupported,
       'rutoken_wrong_card' => AppErrorCode.cardWrongCard,
       'rutoken_pin_invalid' => AppErrorCode.cardPinInvalid,
       'rutoken_pin_locked' => AppErrorCode.cardPinLocked,

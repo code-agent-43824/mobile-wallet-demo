@@ -20,7 +20,7 @@ class WalletAccountDescriptor {
 }
 
 /// Public account-level BIP-32 data used by EIP-4527 `crypto-hdkey` export.
-/// For Rutoken's Ethereum account this is software-retained provisioning metadata.
+/// Read from the hardware wallet or verified during phrase import.
 class WalletAccountPublicKey {
   WalletAccountPublicKey({
     required this.account,
@@ -157,6 +157,18 @@ abstract interface class RutokenBoundSessionAdapter
     required String pin,
     required String expectedSerial,
   });
+}
+
+/// Optional for transports that can only return an Ethereum address.
+abstract interface class RutokenEthereumAdapter
+    implements RutokenNativeAdapter {
+  static const accountPath = "m/44'/60'/0'";
+  static const addressPath = "$accountPath/0/0";
+
+  Future<WalletAccountPublicKey> readEthereumAccountKey(
+    RutokenNativeSession session,
+    WalletAccountDescriptor account,
+  );
 }
 
 abstract interface class RutokenBitcoinAdapter implements RutokenNativeAdapter {

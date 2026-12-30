@@ -261,7 +261,7 @@
       }
     }
   },
-  "cardAdoptSuccess": "The existing card is connected and its keys are unchanged. Address: {address}. For such a card only the address and the path are stored, so exporting the account to MetaMask is not available.",
+  "cardAdoptSuccess": "Card connected. The keys on the card are unchanged. Wallet address {address}.",
   "@cardAdoptSuccess": {
     "placeholders": {
       "address": {
@@ -692,7 +692,7 @@
   "errCardProfileUnsupported": "The card's data is in an unsupported format.",
   "errCardNotRegistered": "This card is not registered on this phone.",
   "errCardDataCorrupted": "The saved card data is corrupt.",
-  "errCardNoAccountXpub": "This phone has no account export data for this card: AirGap export works only for cards whose key was written by this app.",
+  "errCardNoAccountXpub": "Export requires the account public key. Connect your existing card again. Some cards cannot provide this key.",
   "errCardWrongCard": "Unexpected card. Check the selected wallet and the card chosen for biometrics.",
   "errQrCameraUnavailable": "Camera scanning is unavailable — load the QR from a file.",
   "errQrCameraOpenFailed": "Could not open the camera.",
