@@ -49,8 +49,7 @@ class TonWalletSelection {
   };
 
   bool sameKey(TonWalletSelection other) =>
-      card?.serial == other.card?.serial &&
-      card?.key.idHex == other.card?.key.idHex &&
+      (card == null) == (other.card == null) &&
       account.publicKeyHex == other.account.publicKeyHex;
 
   @override
@@ -58,8 +57,7 @@ class TonWalletSelection {
       other is TonWalletSelection && sameKey(other) && other.version == version;
 
   @override
-  int get hashCode =>
-      Object.hash(card?.serial, card?.key.idHex, account.publicKeyHex, version);
+  int get hashCode => Object.hash(card == null, account.publicKeyHex, version);
 }
 
 /// A TON wallet as a dApp session names it: the address on its network.
@@ -153,7 +151,7 @@ class TonWalletController extends ChangeNotifier {
       error = failure;
     }
     try {
-      cards = (await _card?.profiles() ?? [])
+      cards = (await _card?.wallets() ?? [])
           .map(TonWalletSelection.card)
           .toList();
     } catch (failure) {
@@ -328,7 +326,7 @@ class TonWalletController extends ChangeNotifier {
     final vault = _card!;
     final adopted = await vault.adopt(pin: pin);
     // The vault's list is the truth: adopting replaces the card's keys.
-    cards = (await vault.profiles()).map(TonWalletSelection.card).toList();
+    cards = (await vault.wallets()).map(TonWalletSelection.card).toList();
     select(TonWalletSelection.card(adopted.first));
     unawaited(_scanVersions());
   }

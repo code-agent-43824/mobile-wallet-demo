@@ -87,6 +87,22 @@ final class RutokenTonVault {
     }
   }
 
+  /// Keep physical bindings in storage, but show and scan each key once.
+  Future<List<RutokenTonProfile>> wallets({Set<String>? serials}) async {
+    final unique = <String, RutokenTonProfile>{};
+    for (final profile in await profiles()) {
+      if (serials != null && !serials.contains(profile.serial)) continue;
+      unique.putIfAbsent(profile.key.account.publicKeyHex, () => profile);
+    }
+    return List.unmodifiable(unique.values);
+  }
+
+  /// Replace only the keys of the card actually read in this session.
+  Future<List<RutokenTonProfile>> rememberCard(
+    String serial,
+    List<RutokenTonKey> keys,
+  ) => _register(serial, keys, replaceCard: true);
+
   /// Takes every Ed25519 key on the card as a wallet of its own (owner
   /// decision, docs/JOURNAL.md 2026-12-09), in place of what was known of
   /// this card before.
@@ -96,7 +112,7 @@ final class RutokenTonVault {
         if (keys.isEmpty) {
           throw const VaultFailure.coded(AppErrorCode.cardNoCompatibleWallet);
         }
-        return _register(serial, keys, replaceCard: true);
+        return rememberCard(serial, keys);
       });
 
   /// Writes a TON-only phrase's key — [seed] with its [publicKey] — to the
@@ -131,14 +147,26 @@ final class RutokenTonVault {
     if (hash.length != 32) throw ArgumentError('Expected a TON cell hash');
     final message = Uint8List.fromList(hash);
     return _withSession(pin, (session, serial) async {
-      if (serial != profile.serial) {
+      // CKA_ID is local to the tapped card. The displayed profile can come
+      // from another card, so resolve the registered binding afresh.
+      final bindings = (await profiles()).where(
+        (item) => item.serial == serial,
+      );
+      if (bindings.isEmpty) {
         throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
       }
+      final publicKey = profile.key.account.publicKeyHex;
+      final binding = bindings
+          .where((item) => item.key.account.publicKeyHex == publicKey)
+          .singleOrNull;
+      if (binding == null) {
+        throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
+      }
+      _assertActive();
       final actual = (await _adapter.readTonKeys(
         session,
-      )).where((key) => key.idHex == profile.key.idHex).singleOrNull;
-      if (actual == null ||
-          actual.account.publicKeyHex != profile.key.account.publicKeyHex) {
+      )).where((key) => key.idHex == binding.key.idHex).singleOrNull;
+      if (actual == null || actual.account.publicKeyHex != publicKey) {
         throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
       }
       _assertActive();
@@ -168,6 +196,10 @@ final class RutokenTonVault {
     bool replaceCard = false,
   }) async {
     _assertActive();
+    if (serial.trim().isEmpty ||
+        keys.map((key) => key.idHex).toSet().length != keys.length) {
+      throw const VaultFailure.coded(AppErrorCode.cardProfileUnsupported);
+    }
     final known = await profiles();
     final added = [
       for (final key in keys) RutokenTonProfile(serial: serial, key: key),

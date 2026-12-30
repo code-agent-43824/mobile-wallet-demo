@@ -1213,16 +1213,12 @@ class WalletFlowController extends ChangeNotifier {
     }
     final adapter = _rutokenNativeAdapter;
     final card = await _rutokenProvisioning?.loadSelectedProfile();
-    final serial = card?.serial;
-    if (adapter is! RutokenTonAdapter || serial == null) return [];
+    if (adapter is! RutokenTonAdapter || card == null) return [];
     final profiles = await RutokenTonVault(
       adapter: adapter,
       store: _store,
-    ).profiles();
-    return [
-      for (final profile in profiles)
-        if (profile.serial == serial) profile.key.account,
-    ];
+    ).wallets(serials: {for (final item in card.cards) item.serial});
+    return [for (final profile in profiles) profile.key.account];
   }
 
   Future<void> _recoverTonSearchKeys(String? pin, bool useBiometrics) =>

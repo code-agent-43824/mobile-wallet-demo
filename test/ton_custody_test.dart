@@ -12,6 +12,7 @@ import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
 import 'package:mobile_wallet_demo/src/phrase/phrase_keys.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_account.dart';
+import 'package:mobile_wallet_demo/src/ton/ton_wallet_controller.dart';
 import 'package:mobile_wallet_demo/src/ton/ton_network.dart';
 
 import 'fixtures/phone_wallet_fixture.dart';
@@ -264,6 +265,73 @@ void main() {
       );
       expect(adapter.signs, 1);
       expect(adapter.closes, 3);
+    },
+  );
+
+  test(
+    'one TON wallet signs with either registered card and its own CKA_ID',
+    () async {
+      final store = InMemorySecureKeyValueStore();
+      final adapter = _Card();
+      final vault = RutokenTonVault(adapter: adapter, store: store);
+      RutokenTonKey key(int id, {bool other = false}) => RutokenTonKey(
+        id: [id],
+        publicKey: other ? List.filled(32, 9) : hex.decode(_publicKey),
+        generatedOnCard: true,
+      );
+      final a = await vault.remember('serial-a', key(1));
+      adapter.serial = 'serial-b';
+      adapter.keys.addAll([key(1, other: true), key(2)]);
+      final b = (await vault.adopt(pin: '2222')).last;
+      expect(await vault.profiles(), hasLength(3));
+      expect(await vault.wallets(), hasLength(2));
+      expect((await vault.wallets(serials: {'serial-a'})).single.key.id, [1]);
+      expect(TonWalletSelection.card(a), TonWalletSelection.card(b));
+      expect(
+        TonWalletSelection.phone(a.key.account),
+        isNot(TonWalletSelection.card(a)),
+      );
+
+      final restarted = RutokenTonVault(adapter: adapter, store: store);
+      expect(
+        hex.encode(await restarted.sign(profile: a, pin: '2222', hash: _hash)),
+        _signature,
+      );
+      expect(adapter.signedWith, [2]);
+      adapter.serial = 'serial-a';
+      adapter.keys
+        ..clear()
+        ..add(key(1));
+      expect(
+        hex.encode(await restarted.sign(profile: b, pin: '1111', hash: _hash)),
+        _signature,
+      );
+      expect(adapter.signedWith, [1]);
+
+      // Reusing the right id with a different key or changing the id on
+      // the card without re-registration cannot reach the signing primitive.
+      for (final replacement in [key(1, other: true), key(2)]) {
+        adapter.keys
+          ..clear()
+          ..add(replacement);
+        await expectLater(
+          restarted.sign(profile: b, pin: '1111', hash: _hash),
+          throwsA(
+            isA<VaultFailure>().having(
+              (e) => e.errorCode,
+              'code',
+              AppErrorCode.cardAddressMismatch,
+            ),
+          ),
+        );
+      }
+      expect(adapter.signs, 2);
+      expect(adapter.closes, 5);
+      await expectLater(
+        restarted.rememberCard('serial-b', [key(1), key(1, other: true)]),
+        throwsA(isA<VaultFailure>()),
+      );
+      expect(await restarted.profiles(), hasLength(3));
     },
   );
 
