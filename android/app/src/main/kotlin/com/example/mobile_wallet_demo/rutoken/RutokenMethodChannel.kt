@@ -18,7 +18,7 @@ internal class RutokenMethodChannel(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "openSession", "openBoundSession" -> execute(result) {
+            "openSession", "openBoundSession" -> execute(call.method, result) {
                 runtime.openSession(
                     operationId = call.requiredString("operationId"),
                     expectedSerial = if (call.method == "openBoundSession") {
@@ -31,13 +31,13 @@ internal class RutokenMethodChannel(
                 runtime.cancelOperation(call.requiredString("operationId"))
                 result.success(null)
             }
-            "readAccountDescriptor" -> execute(result) {
+            "readAccountDescriptor" -> execute(call.method, result) {
                 runtime.readAccountDescriptor(call.requiredString("sessionId"))
             }
-            "readEthereumAccountKey" -> execute(result) {
+            "readEthereumAccountKey" -> execute(call.method, result) {
                 runtime.readEthereumAccountKey(call.requiredString("sessionId"))
             }
-            "readBitcoinAccountKeys" -> execute(result) {
+            "readBitcoinAccountKeys" -> execute(call.method, result) {
                 val paths = call.argument<List<List<Number>>>("accountPaths")
                     ?: throw IllegalArgumentException("Missing 'accountPaths'.")
                 runtime.readBitcoinAccountKeys(
@@ -46,24 +46,24 @@ internal class RutokenMethodChannel(
                     readMasterPoint = call.argument<Boolean>("readMasterPoint") == true,
                 )
             }
-            "signDigest" -> execute(result) {
+            "signDigest" -> execute(call.method, result) {
                 runtime.signDigest(
                     sessionId = call.requiredString("sessionId"),
                     derivationPath = call.requiredLongArray("derivationPath"),
                     digest = call.requiredBytes("digest"),
                 )
             }
-            "importWallet" -> execute(result) {
+            "importWallet" -> execute(call.method, result) {
                 runtime.importWallet(
                     sessionId = call.requiredString("sessionId"),
                     masterPrivateKey = call.requiredBytes("masterPrivateKey"),
                     chainCode = call.requiredBytes("chainCode"),
                 )
             }
-            "readTonKeys" -> execute(result) {
+            "readTonKeys" -> execute(call.method, result) {
                 runtime.readTonKeys(call.requiredString("sessionId"))
             }
-            "importTonKey", "importWalletTonKey" -> execute(result) {
+            "importTonKey", "importWalletTonKey" -> execute(call.method, result) {
                 runtime.importTonKey(
                     requireEmptyMasterSlot = call.method == "importWalletTonKey",
                     sessionId = call.requiredString("sessionId"),
@@ -71,14 +71,14 @@ internal class RutokenMethodChannel(
                     publicKey = call.requiredBytes("publicKey"),
                 )
             }
-            "signTonHash" -> execute(result) {
+            "signTonHash" -> execute(call.method, result) {
                 runtime.signTonHash(
                     sessionId = call.requiredString("sessionId"),
                     keyId = call.requiredBytes("keyId"),
                     hash = call.requiredBytes("hash"),
                 )
             }
-            "closeSession" -> execute(result) {
+            "closeSession" -> execute(call.method, result) {
                 runtime.closeSession(call.requiredString("sessionId"))
                 null
             }
@@ -86,17 +86,14 @@ internal class RutokenMethodChannel(
         }
     }
 
-    private fun execute(result: MethodChannel.Result, block: RutokenRuntime.() -> Any?) {
+    private fun execute(method: String, result: MethodChannel.Result, block: RutokenRuntime.() -> Any?) {
         runtime.submit(block) { operation ->
             activity.runOnUiThread {
                 operation.fold(
                     onSuccess = result::success,
                     onFailure = { error ->
-                        result.error(
-                            nativeErrorCode(error),
-                            nativeErrorMessage(error),
-                            mapOf("type" to error.javaClass.name),
-                        )
+                        val code = RutokenFailures.classify(method, error)
+                        result.error(code, nativeErrorMessage(code), null)
                     },
                 )
             }
@@ -116,31 +113,8 @@ internal class RutokenMethodChannel(
         return values.map(Number::toLong).toLongArray()
     }
 
-    private fun nativeErrorCode(error: Throwable): String {
-        if (error is RutokenWrongCardException) return "rutoken_wrong_card"
-        if (error is RutokenWalletExistsException) return "rutoken_wallet_exists"
-        if (error is RutokenTonKeyExistsException) return "rutoken_ton_key_exists"
-        if (error is RutokenOperationCancelledException) return "rutoken_cancelled"
-        if (error is RutokenWaitTimeoutException) return "rutoken_timeout"
-        if (error is RutokenNfcLostException) return "rutoken_nfc_lost"
-        val diagnostic = "${error.javaClass.name} ${error.message}".uppercase()
-        return when {
-            "CKR_ATTRIBUTE_TYPE_INVALID" in diagnostic ||
-                "CKR_ATTRIBUTE_SENSITIVE" in diagnostic ||
-                "CKR_MECHANISM_INVALID" in diagnostic ||
-                "CKR_FUNCTION_NOT_SUPPORTED" in diagnostic -> "rutoken_unsupported"
-            "CKR_PIN_LOCKED" in diagnostic -> "rutoken_pin_locked"
-            "CKR_PIN_INCORRECT" in diagnostic || "CKR_PIN_INVALID" in diagnostic ->
-                "rutoken_pin_invalid"
-            "CKR_DEVICE_REMOVED" in diagnostic ||
-                "CKR_TOKEN_NOT_PRESENT" in diagnostic ||
-                "SCARD_W_REMOVED_CARD" in diagnostic -> "rutoken_nfc_lost"
-            else -> "rutoken_native"
-        }
-    }
-
-    private fun nativeErrorMessage(error: Throwable): String =
-        when (nativeErrorCode(error)) {
+    private fun nativeErrorMessage(code: String): String =
+        when (code) {
             "rutoken_cancelled" -> "Rutoken NFC wait was cancelled."
             "rutoken_timeout" -> "Rutoken was not detected over NFC within 30 seconds."
             "rutoken_pin_invalid" -> "Rutoken PIN is invalid."

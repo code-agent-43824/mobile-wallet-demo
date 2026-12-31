@@ -100,7 +100,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
             val login = session.login(CKU_USER, pin)
             info to OpenSession(slotId, session, login, info.serialNumber.trim())
         } catch (error: Throwable) {
-            session.close()
+            runCatching { session.close() }
             throw error
         }
         val id = UUID.randomUUID().toString()
@@ -319,8 +319,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
             if (error is RutokenNfcLostException) throw error
             // A failure the card itself answered — a wrong or locked PIN — keeps
             // its own classification even if the card is pulled right after.
-            val diagnostic = "${error.javaClass.name} ${error.message}".uppercase()
-            if ("CKR_PIN" in diagnostic) throw error
+            if (RutokenFailures.isPinResponse(error)) throw error
             if (!awaitTokenRemoval(open.slotId)) throw error
             sessions.remove(sessionId)
             runCatching { open.close() }

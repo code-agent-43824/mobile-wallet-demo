@@ -319,35 +319,48 @@ void main() {
     expect(cancelArguments, isNot(contains('pin')));
   });
 
-  test('maps stable native PIN, timeout, and NFC-loss categories', () async {
-    const cases = <String, AppErrorCode>{
-      'rutoken_timeout': AppErrorCode.cardTimeout,
-      'rutoken_pin_invalid': AppErrorCode.cardPinInvalid,
-      'rutoken_pin_locked': AppErrorCode.cardPinLocked,
-      'rutoken_nfc_lost': AppErrorCode.cardNfcLost,
-    };
+  test(
+    'maps stable native failure codes without leaking diagnostics or retrying',
+    () async {
+      const cases = <String, AppErrorCode>{
+        'rutoken_timeout': AppErrorCode.cardTimeout,
+        'rutoken_operation_state': AppErrorCode.cardOperationState,
+        'rutoken_session_expired': AppErrorCode.cardSessionExpired,
+        'rutoken_device_error': AppErrorCode.cardDeviceError,
+        'rutoken_storage_full': AppErrorCode.cardStorageFull,
+        'rutoken_pin_invalid': AppErrorCode.cardPinInvalid,
+        'rutoken_pin_locked': AppErrorCode.cardPinLocked,
+        'rutoken_nfc_lost': AppErrorCode.cardNfcLost,
+      };
 
-    for (final entry in cases.entries) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        throw PlatformException(code: entry.key, message: 'raw native detail');
-      });
-      final adapter = MethodChannelRutokenNativeAdapter(channel: channel);
+      for (final entry in cases.entries) {
+        var attempts = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          attempts++;
+          throw PlatformException(
+            code: entry.key,
+            message: 'raw native detail',
+          );
+        });
+        final adapter = MethodChannelRutokenNativeAdapter(channel: channel);
 
-      await expectLater(
-        adapter.openSession(pin: 'not-recorded'),
-        throwsA(
-          isA<RutokenNativeException>()
-              .having((error) => error.code, 'code', entry.key)
-              .having((error) => error.errorCode, 'errorCode', entry.value)
-              .having(
-                (error) => error.message,
-                'message',
-                isNot(contains('raw native detail')),
-              ),
-        ),
-      );
-    }
-  });
+        await expectLater(
+          adapter.openSession(pin: 'not-recorded'),
+          throwsA(
+            isA<RutokenNativeException>()
+                .having((error) => error.code, 'code', entry.key)
+                .having((error) => error.errorCode, 'errorCode', entry.value)
+                .having(
+                  (error) => error.message,
+                  'message',
+                  isNot(contains('raw native detail')),
+                ),
+          ),
+        );
+        expect(attempts, 1);
+      }
+    },
+  );
 
   test('does not surface an unknown raw native diagnostic', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {

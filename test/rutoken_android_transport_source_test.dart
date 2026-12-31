@@ -146,6 +146,12 @@ void main() {
     expect(runtime, contains('RutokenOperationCancelledException'));
     expect(runtime, contains('RutokenWaitTimeoutException'));
     expect(runtime, contains('RutokenNfcLostException'));
+    final failures = File(
+      'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+      'RutokenFailures.kt',
+    ).readAsStringSync();
+    expect(channel, contains('RutokenFailures.classify('));
+    expect(failures, isNot(contains('error.message')));
     expect(channel, contains('"cancelOperation"'));
     expect(channel, contains('"rutoken_cancelled"'));
     expect(channel, contains('"rutoken_timeout"'));
@@ -215,6 +221,8 @@ void main() {
           'RutokenMethodChannel.kt',
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
           'RutokenChildRecovery.kt',
+      'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+          'RutokenFailures.kt',
     ].map((path) => File(path).readAsStringSync()).join('\n');
 
     expect(sources, isNot(contains('Log.')));
