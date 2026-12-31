@@ -34,7 +34,9 @@ void main() {
 
     final setContext = applicationSource.indexOf('RtPcscBridge.setAppContext');
     final attach = applicationSource.indexOf('attachToLifecycle');
-    final createRuntime = applicationSource.indexOf('RutokenRuntime.get()');
+    final createRuntime = applicationSource.indexOf(
+      'RutokenRuntime.get(noBackupFilesDir)',
+    );
     expect(setContext, greaterThanOrEqualTo(0));
     expect(attach, greaterThan(setContext));
     expect(createRuntime, greaterThan(attach));
@@ -166,12 +168,53 @@ void main() {
     expect(source, contains('throw RutokenWrongCardException()'));
   });
 
+  test(
+    'Android gates recovery by login and tracks the private key until destruction',
+    () {
+      final runtime = File(
+        'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+        'RutokenRuntime.kt',
+      ).readAsStringSync();
+      final login = runtime.indexOf('session.login(CKU_USER, pin)');
+      final recovery = runtime.indexOf('recoverInterruptedChild(it)');
+      final opened = runtime.indexOf('"sessionId" to id');
+      expect(login, greaterThan(0));
+      expect(recovery, greaterThan(login));
+      expect(opened, greaterThan(recovery));
+
+      final sign = runtime.substring(
+        runtime.indexOf('fun signDigest('),
+        runtime.indexOf('fun readTonKeys('),
+      );
+      final operations = [
+        'findSingleMasterKey(',
+        'recovery.remember(',
+        'derivePrivate(',
+        'signAtOnce(',
+        'finally {',
+        'destroyObject(derived)',
+        'recovery.forget(',
+      ];
+      var previous = -1;
+      for (final operation in operations) {
+        final current = sign.indexOf(operation);
+        expect(current, greaterThan(previous), reason: operation);
+        previous = current;
+      }
+      expect(sign, isNot(contains('CKA_VALUE')));
+      expect(runtime, contains('master.handle != child.handle'));
+      expect(runtime, contains('CKA_VENDOR_BIP32_ID'));
+    },
+  );
+
   test('Rutoken native sources do not log secret-bearing payloads', () {
     final sources = <String>[
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
           'RutokenRuntime.kt',
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
           'RutokenMethodChannel.kt',
+      'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+          'RutokenChildRecovery.kt',
     ].map((path) => File(path).readAsStringSync()).join('\n');
 
     expect(sources, isNot(contains('Log.')));

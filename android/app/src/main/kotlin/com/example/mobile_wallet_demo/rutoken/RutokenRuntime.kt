@@ -2,6 +2,7 @@ package com.example.mobile_wallet_demo.rutoken
 
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ExecutorService
@@ -17,8 +18,11 @@ import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11AttributeType.CKA_VALUE
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11MechanismType.CKM_ECDSA
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ObjectClass.CKO_PRIVATE_KEY
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ObjectClass.CKO_PUBLIC_KEY
+import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_ATTRIBUTE_SENSITIVE
+import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_ATTRIBUTE_TYPE_INVALID
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11UserType.CKU_USER
 import ru.rutoken.pkcs11wrapper.datatype.Pkcs11InitializeArgs
+import ru.rutoken.pkcs11wrapper.main.Pkcs11Exception
 import ru.rutoken.pkcs11wrapper.main.Pkcs11Session
 import ru.rutoken.pkcs11wrapper.mechanism.Pkcs11Mechanism
 import ru.rutoken.pkcs11wrapper.mechanism.parameter.CkVendorBip32DeriveParams
@@ -29,6 +33,7 @@ import ru.rutoken.pkcs11wrapper.rutoken.constant.RtPkcs11KeyType.CKK_VENDOR_BIP3
 import ru.rutoken.pkcs11wrapper.rutoken.constant.RtPkcs11MechanismType.CKM_VENDOR_BIP32_DERIVE_PRIVATE_FROM_PRIVATE
 import ru.rutoken.pkcs11wrapper.rutoken.constant.RtPkcs11MechanismType.CKM_VENDOR_BIP32_DERIVE_PUBLIC_FROM_PRIVATE
 import ru.rutoken.pkcs11wrapper.rutoken.constant.RtPkcs11AttributeType.CKA_VENDOR_BIP32_CHAINCODE
+import ru.rutoken.pkcs11wrapper.rutoken.constant.RtPkcs11AttributeType.CKA_VENDOR_BIP32_ID
 import ru.rutoken.pkcs11wrapper.rutoken.main.RtPkcs11Session
 import ru.rutoken.pkcs11wrapper.rutoken.main.RtPkcs11Token
 
@@ -37,7 +42,8 @@ import ru.rutoken.pkcs11wrapper.rutoken.main.RtPkcs11Token
  * foreground Activity. The runtime owns all login/session guards; Dart only
  * receives opaque UUIDs.
  */
-internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
+internal class RutokenRuntime private constructor(noBackupFilesDir: File) : DefaultLifecycleObserver {
+    private val recovery = RutokenChildRecovery(noBackupFilesDir)
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "wallet-demo-rutoken").apply { isDaemon = true }
     }
@@ -85,23 +91,30 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         }
         val (slotId, token) = tokenEntry
         val session = token.openSession(true)
-        try {
+        val (info, open) = try {
             // Never spend a retry on another member of the same wallet.
             val info = token.tokenInfo
             if (expectedSerial != null &&
                 (expectedSerial.isBlank() || info.serialNumber.trim() != expectedSerial)
             ) throw RutokenWrongCardException()
             val login = session.login(CKU_USER, pin)
-            val id = UUID.randomUUID().toString()
-            sessions[id] = OpenSession(slotId, session, login)
+            info to OpenSession(slotId, session, login, info.serialNumber.trim())
+        } catch (error: Throwable) {
+            session.close()
+            throw error
+        }
+        val id = UUID.randomUUID().toString()
+        sessions[id] = open
+        try {
+            onCard(id) { recoverInterruptedChild(it) }
             return mapOf(
                 "sessionId" to id,
                 "tokenLabel" to info.label.trim(),
                 "tokenModel" to info.model.trim(),
-                "tokenSerial" to info.serialNumber.trim(),
+                "tokenSerial" to open.serial,
             )
         } catch (error: Throwable) {
-            session.close()
+            runCatching { closeSession(id) }
             throw error
         }
     }
@@ -117,11 +130,8 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
 
     fun readAccountDescriptor(sessionId: String): Map<String, ByteArray> = onCard(sessionId) { open ->
         val master = findSingleMasterKey(open.session)
-        val addressPoint = derivePoint(
-            open.session,
-            master,
-            longArrayOf(hardened(44), hardened(60), hardened(0), 0, 0),
-        )
+        val addressPoint = derivePoint(open.session, master, ethereumPath())
+        open.walletPoint = addressPoint.copyOf()
         mapOf("addressPublicKey" to addressPoint)
     }
 
@@ -182,6 +192,8 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         require(digest.size == 32) { "CKM_ECDSA input must be a 32-byte EVM digest." }
         return onCard(sessionId) { open ->
             val master = findSingleMasterKey(open.session)
+            val walletPoint = open.walletPoint ?: derivePoint(open.session, master, ethereumPath())
+            recovery.remember(open.serial, walletPoint, derivationPath)
             val derived = derivePrivate(open.session, master, derivationPath)
             try {
                 open.session.signManager.signAtOnce(
@@ -191,6 +203,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
                 )
             } finally {
                 open.session.objectManager.destroyObject(derived)
+                recovery.forget(open.serial)
             }
         }
     }
@@ -269,7 +282,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
                 val addressPublic = derivePublic(
                     open.session,
                     imported,
-                    longArrayOf(hardened(44), hardened(60), hardened(0), 0, 0),
+                    ethereumPath(),
                 )
                 try {
                     mapOf("addressPublicKey" to ecPoint(open.session, addressPublic))
@@ -445,6 +458,59 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         return open
     }
 
+    private fun ethereumPath() = longArrayOf(hardened(44), hardened(60), hardened(0), 0, 0)
+
+    private fun recoverInterruptedChild(open: OpenSession) {
+        val session = open.session
+        recovery.recover(
+            serial = open.serial,
+            keys = { findMasterKeys(session) },
+            walletPoint = { key ->
+                if (key.getDeriveAttributeValue(session).value == true) {
+                    derivePoint(session, key, ethereumPath())
+                } else null
+            },
+            matchesChild = { master, child, path ->
+                master.handle != child.handle && matchesPublicChild(session, master, child, path)
+            },
+            destroy = { child -> session.objectManager.destroyObject(child) },
+        )
+    }
+
+    private fun matchesPublicChild(
+        session: RtPkcs11Session,
+        master: Pkcs11PrivateKeyObject,
+        child: Pkcs11PrivateKeyObject,
+        path: LongArray,
+    ): Boolean {
+        // Recreate only a session PUBLIC object. CKA_ID, object order and a
+        // four-byte fingerprint are insufficient evidence for deletion.
+        val expected = derivePublic(session, master, path)
+        try {
+            val rootId: ByteArray
+            val childId: ByteArray
+            val expectedId: ByteArray
+            try {
+                rootId = master.getByteArrayAttributeValue(session, CKA_VENDOR_BIP32_ID).byteArrayValue
+                childId = child.getByteArrayAttributeValue(session, CKA_VENDOR_BIP32_ID).byteArrayValue
+                expectedId = expected.getByteArrayAttributeValue(session, CKA_VENDOR_BIP32_ID).byteArrayValue
+            } catch (error: Pkcs11Exception) {
+                if (error.code != CKR_ATTRIBUTE_TYPE_INVALID && error.code != CKR_ATTRIBUTE_SENSITIVE) {
+                    throw error
+                }
+                if (child.getDeriveAttributeValue(session).value != true) return false
+                return RutokenChildRecovery.sameChildPoint(
+                    derivePoint(session, master, longArrayOf()),
+                    derivePoint(session, child, longArrayOf()),
+                    ecPoint(session, expected),
+                )
+            }
+            return RutokenChildRecovery.sameChild(rootId, childId, expectedId)
+        } finally {
+            session.objectManager.destroyObject(expected)
+        }
+    }
+
     private fun findSingleMasterKey(session: RtPkcs11Session): Pkcs11PrivateKeyObject {
         val keys = findMasterKeys(session)
         check(keys.isNotEmpty()) {
@@ -550,7 +616,10 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         val slotId: Long,
         val session: RtPkcs11Session,
         val login: Pkcs11Session.LoginGuard,
+        val serial: String,
     ) {
+        var walletPoint: ByteArray? = null
+
         fun close() {
             try {
                 login.close()
@@ -574,9 +643,9 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
 
         @Volatile private var instance: RutokenRuntime? = null
 
-        fun get(): RutokenRuntime =
+        fun get(noBackupFilesDir: File): RutokenRuntime =
             instance ?: synchronized(this) {
-                instance ?: RutokenRuntime().also { instance = it }
+                instance ?: RutokenRuntime(noBackupFilesDir).also { instance = it }
             }
     }
 }

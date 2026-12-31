@@ -349,6 +349,55 @@ void main() {
   }
 
   test(
+    'each finalized card alone restores the same ETH and Bitcoin keys on a fresh phone',
+    () async {
+      final addresses = <String>{};
+      for (final card in ['A', 'B', 'C']) {
+        serial = card;
+        final clean = InMemorySecureKeyValueStore();
+        final hardware = _SetAdapter(channel: channel)
+          ..state = RutokenSetState.finalized;
+        final provision = RutokenProvisioningService(
+          adapter: hardware,
+          store: clean,
+        );
+        final restored = await provision.adoptExisting(pin: '1234');
+        addresses.add(restored.address);
+        final profile = (await provision.loadProfiles()).single;
+        expect(profile.cards.single.serial, card);
+        final eth = (await provision.loadPublicAccount())!;
+        expect(eth.compressedPublicKey, account.publicKey);
+        final keys = (await BitcoinKeyStore(
+          store: clean,
+        ).read(walletAddress: restored.address))!;
+        expect(keys.accounts, hasLength(bitcoin.length));
+        for (final key in keys.accounts) {
+          final original = bitcoin.singleWhere((item) => item.path == key.path);
+          for (final change in [false, true]) {
+            final branch = change ? 1 : 0;
+            expect(
+              key.childPublicKey(change: change, index: 0),
+              root.derivePath('${key.path}/$branch/0').publicKey,
+            );
+            expect(
+              key.address(change: change, index: 0),
+              original.address(change: change, index: 0),
+            );
+          }
+        }
+        final tonKey = (await RutokenTonVault(
+          adapter: hardware,
+          store: clean,
+        ).profiles()).single;
+        expect(tonKey.serial, card);
+        expect(tonKey.key.account.publicKey, ton);
+        expect(hardware.starts, isEmpty);
+      }
+      expect(addresses, hasLength(1));
+    },
+  );
+
+  test(
     'a finalized set must agree on TON as well as ETH and Bitcoin',
     () async {
       final hardware = _SetAdapter(channel: channel)

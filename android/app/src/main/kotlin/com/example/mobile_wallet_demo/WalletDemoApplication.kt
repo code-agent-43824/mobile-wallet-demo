@@ -38,7 +38,7 @@ class WalletDemoApplication : Application() {
 
         // Construct the token manager/runtime before MainActivity is created;
         // PKCS#11 itself remains bound to the Activity onStart/onStop observer.
-        rutokenRuntime = RutokenRuntime.get()
+        rutokenRuntime = RutokenRuntime.get(noBackupFilesDir)
     }
 
     companion object {
