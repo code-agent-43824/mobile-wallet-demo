@@ -168,10 +168,20 @@ void main() {
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
       'RutokenRuntime.kt',
     ).readAsStringSync();
-    final guard = source.indexOf('info.serialNumber.trim() != expectedSerial');
+    final inspect = source.substring(
+      source.indexOf('fun inspectCard('),
+      source.indexOf('fun openSession('),
+    );
+    expect(inspect, contains('serial != expectedSerial'));
+    expect(inspect, contains('token.tokenInfoExtended'));
+    expect(inspect, contains('token.mechanismList'));
+    expect(inspect, isNot(contains('session.login(')));
+    final auth = source.substring(source.indexOf('fun openSession('));
+    final guard = auth.indexOf('ticket.checkBinding(');
+    final check = auth.indexOf('status.checkLogin(');
     expect(guard, greaterThan(0));
-    expect(source.indexOf('session.login('), greaterThan(guard));
-    expect(source, contains('throw RutokenWrongCardException()'));
+    expect(check, greaterThan(guard));
+    expect(auth.indexOf('session.login('), greaterThan(check));
   });
 
   test(
@@ -223,6 +233,8 @@ void main() {
           'RutokenChildRecovery.kt',
       'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
           'RutokenFailures.kt',
+      'android/app/src/main/kotlin/com/example/mobile_wallet_demo/rutoken/'
+          'RutokenCardStatus.kt',
     ].map((path) => File(path).readAsStringSync()).join('\n');
 
     expect(sources, isNot(contains('Log.')));

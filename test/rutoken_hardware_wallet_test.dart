@@ -60,6 +60,16 @@ void main() {
     failure = null;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      if (call.method == 'inspectCard') {
+        expect(call.arguments, isNot(contains('pin')));
+        return {
+          'inspectionId': 'current-tap',
+          'tokenSerial': serial,
+          'pinLocked': false,
+          'pinFinalTry': false,
+          'pinChangeRequired': false,
+        };
+      }
       if (call.method != 'openSession') {
         expect(call.arguments['sessionId'], 'handle');
       }
@@ -150,8 +160,10 @@ void main() {
     }
     expect(hardware.starts, isEmpty);
     expect(calls, [
+      'inspectCard',
       'openSession',
       'closeSession',
+      'inspectCard',
       'openSession',
       'closeSession',
     ]);
@@ -168,7 +180,7 @@ void main() {
         );
         await setup.beginSet(cardCount: size, pin: '1234');
         expect(hardware.starts, [size]);
-        expect(calls, ['openSession', 'closeSession']);
+        expect(calls, ['inspectCard', 'openSession', 'closeSession']);
         expect(await store.read('rutoken.public_account.v1'), isNull);
         final unfinished = throwsA(
           isA<VaultFailure>().having(
@@ -195,7 +207,11 @@ void main() {
         expect(hardware.starts, [size]);
         expect(
           calls.where(
-            (method) => method != 'openSession' && method != 'closeSession',
+            (method) => ![
+              'inspectCard',
+              'openSession',
+              'closeSession',
+            ].contains(method),
           ),
           isEmpty,
         );
@@ -251,8 +267,10 @@ void main() {
         );
       }
       expect(calls, [
+        'inspectCard',
         'openSession',
         'closeSession',
+        'inspectCard',
         'openSession',
         'closeSession',
       ]);
@@ -265,6 +283,7 @@ void main() {
     () async {
       final descriptor = await service.adoptExisting(pin: '1234');
       expect(calls, [
+        'inspectCard',
         'openSession',
         'readAccountDescriptor',
         'readEthereumAccountKey',

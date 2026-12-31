@@ -1516,7 +1516,8 @@ class WalletFlowController extends ChangeNotifier {
       return await backend.openWithBiometrics();
     } on CodedError catch (error) {
       if (error.errorCode == AppErrorCode.cardPinInvalid ||
-          error.errorCode == AppErrorCode.cardPinLocked) {
+          error.errorCode == AppErrorCode.cardPinLocked ||
+          error.errorCode == AppErrorCode.cardManualPin) {
         _biometricsEnabled = false;
       }
       rethrow;

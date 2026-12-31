@@ -20,7 +20,10 @@ import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ObjectClass.CKO_PRIVATE_
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ObjectClass.CKO_PUBLIC_KEY
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_ATTRIBUTE_SENSITIVE
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_ATTRIBUTE_TYPE_INVALID
+import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_FUNCTION_NOT_SUPPORTED
+import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11ReturnValue.CKR_MECHANISM_INVALID
 import ru.rutoken.pkcs11wrapper.constant.standard.Pkcs11UserType.CKU_USER
+import ru.rutoken.pkcs11wrapper.datatype.Pkcs11TokenInfo
 import ru.rutoken.pkcs11wrapper.datatype.Pkcs11InitializeArgs
 import ru.rutoken.pkcs11wrapper.main.Pkcs11Exception
 import ru.rutoken.pkcs11wrapper.main.Pkcs11Session
@@ -53,7 +56,11 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
     private val module = WtPkcs11Module()
     private val sessions = linkedMapOf<String, OpenSession>()
     private val tokenMonitor = Object()
-    private var presentTokens = emptyMap<Long, RtPkcs11Token>()
+    // A new insertion has a new identity even when the SDK reuses its slot/token.
+    private class Presence(val token: RtPkcs11Token)
+
+    private var presentTokens = emptyMap<Long, Presence>()
+    private var inspection: RutokenInspection<Presence>? = null
     private val activeOperations = mutableSetOf<String>()
     private val cancelledOperations = mutableSetOf<String>()
     private var slotEventGeneration = 0L
@@ -76,8 +83,8 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
         }
     }
 
-    fun openSession(operationId: String, pin: String, expectedSerial: String? = null): Map<String, Any> {
-        require(pin.isNotEmpty()) { "Rutoken PIN must not be empty." }
+    fun inspectCard(operationId: String, expectedSerial: String?): Map<String, Any?> {
+        inspection = null
         synchronized(tokenMonitor) {
             activeOperations += operationId
         }
@@ -89,16 +96,78 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
                 cancelledOperations -= operationId
             }
         }
-        val (slotId, token) = tokenEntry
+        val (slotId, presence) = tokenEntry
+        val token = presence.token
+        val info = token.tokenInfo
+        val serial = info.serialNumber.trim()
+        if (expectedSerial != null && (expectedSerial.isBlank() || serial != expectedSerial)) {
+            throw RutokenWrongCardException()
+        }
+        val status = pinStatus(token, info)
+        val mechanisms = optionalInfo { token.mechanismList.map { it.asLong } }
+        val ticket = RutokenInspection(
+            UUID.randomUUID().toString(), slotId, presence, serial, expectedSerial,
+        )
+        ticket.checkBinding(ticket.id, expectedSerial, currentToken(slotId), serial)
+        inspection = ticket
+        return mapOf(
+            "inspectionId" to ticket.id,
+            "tokenSerial" to serial,
+            "tokenLabel" to info.label.trim(),
+            "tokenModel" to info.model.trim(),
+            "pinLocked" to status.locked,
+            "pinFinalTry" to status.finalTry,
+            "pinChangeRequired" to status.changeRequired,
+            "pinRetriesLeft" to status.remaining,
+            "mechanisms" to mechanisms,
+        )
+    }
+
+    private fun currentToken(slotId: Long) = synchronized(tokenMonitor) { presentTokens[slotId] }
+
+    private fun pinStatus(token: RtPkcs11Token, info: Pkcs11TokenInfo): RutokenPinStatus {
+        val extended = optionalInfo { token.tokenInfoExtended }
+        return RutokenPinStatus.from(
+            locked = info.isUserPinLocked,
+            lastTry = info.isUserPinFinalTry,
+            changeRequired = info.isUserPinToBeChanged,
+            retriesLeft = extended?.userRetryCountLeft,
+            maxRetries = extended?.maxUserRetryCount,
+        )
+    }
+
+    // Some card versions expose flags only. Do not ignore a transport failure.
+    private inline fun <T> optionalInfo(read: () -> T): T? = try {
+        read()
+    } catch (error: Pkcs11Exception) {
+        if (error.code != CKR_FUNCTION_NOT_SUPPORTED &&
+            error.code != CKR_ATTRIBUTE_TYPE_INVALID && error.code != CKR_MECHANISM_INVALID
+        ) throw error
+        null
+    }
+
+    fun openSession(
+        inspectionId: String,
+        pin: String,
+        expectedSerial: String?,
+        confirmedLastTry: Boolean,
+    ): Map<String, Any> {
+        require(pin.isNotEmpty()) { "Rutoken PIN must not be empty." }
+        val ticket = inspection ?: throw RutokenNfcLostException()
+        if (ticket.id != inspectionId) throw RutokenNfcLostException()
+        inspection = null
+        val token = ticket.presence.token
+        val slotId = ticket.slotId
+        ticket.checkBinding(inspectionId, expectedSerial, currentToken(slotId), ticket.serial)
         val session = token.openSession(true)
         val (info, open) = try {
-            // Never spend a retry on another member of the same wallet.
+            // The card or its retry count could have changed during confirmation.
             val info = token.tokenInfo
-            if (expectedSerial != null &&
-                (expectedSerial.isBlank() || info.serialNumber.trim() != expectedSerial)
-            ) throw RutokenWrongCardException()
+            val status = pinStatus(token, info)
+            ticket.checkBinding(inspectionId, expectedSerial, currentToken(slotId), info.serialNumber.trim())
+            status.checkLogin(expectedSerial != null, confirmedLastTry)
             val login = session.login(CKU_USER, pin)
-            info to OpenSession(slotId, session, login, info.serialNumber.trim())
+            info to OpenSession(slotId, session, login, ticket.serial, ticket.presence)
         } catch (error: Throwable) {
             runCatching { session.close() }
             throw error
@@ -320,7 +389,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
             // A failure the card itself answered — a wrong or locked PIN — keeps
             // its own classification even if the card is pulled right after.
             if (RutokenFailures.isPinResponse(error)) throw error
-            if (!awaitTokenRemoval(open.slotId)) throw error
+            if (!awaitTokenRemoval(open)) throw error
             sessions.remove(sessionId)
             runCatching { open.close() }
             throw RutokenNfcLostException()
@@ -333,10 +402,10 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
      * removal can lose the race against the failure it caused. The wait only
      * runs on an already-failing operation, so its cost is invisible.
      */
-    private fun awaitTokenRemoval(slotId: Long): Boolean {
+    private fun awaitTokenRemoval(open: OpenSession): Boolean {
         synchronized(tokenMonitor) {
             val deadline = System.nanoTime() + REMOVAL_CONFIRMATION_NANOS
-            while (presentTokens.containsKey(slotId)) {
+            while (presentTokens[open.slotId] === open.presence) {
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) return false
                 tokenMonitor.wait(
@@ -360,6 +429,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
     }
 
     private fun finalizeModule() {
+        inspection = null
         stopSlotEvents()
         sessions.values.toList().forEach { runCatching { it.close() } }
         sessions.clear()
@@ -369,7 +439,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
         }
     }
 
-    private fun awaitSingleToken(operationId: String): Pair<Long, RtPkcs11Token> {
+    private fun awaitSingleToken(operationId: String): Pair<Long, Presence> {
         val deadline = System.nanoTime() + TOKEN_WAIT_NANOS
         synchronized(tokenMonitor) {
             while (true) {
@@ -409,7 +479,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
                     synchronized(tokenMonitor) {
                         if (slotEventGeneration != generation) return@execute
                         presentTokens = if (slot.slotInfo.isTokenPresent) {
-                            presentTokens + (slot.id to (slot.token as RtPkcs11Token))
+                            presentTokens + (slot.id to Presence(slot.token as RtPkcs11Token))
                         } else {
                             presentTokens - slot.id
                         }
@@ -441,13 +511,13 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
     private fun isSlotEventGenerationActive(generation: Long): Boolean =
         synchronized(tokenMonitor) { slotEventGeneration == generation }
 
-    private fun currentTokens(): Map<Long, RtPkcs11Token> =
-        module.getSlotList(true).associate { it.id to (it.token as RtPkcs11Token) }
+    private fun currentTokens(): Map<Long, Presence> =
+        module.getSlotList(true).associate { it.id to Presence(it.token as RtPkcs11Token) }
 
     private fun requireSession(id: String): OpenSession {
         val open = sessions[id] ?: error("Rutoken session is closed or unknown.")
         val tokenStillPresent = synchronized(tokenMonitor) {
-            presentTokens.containsKey(open.slotId)
+            presentTokens[open.slotId] === open.presence
         }
         if (!tokenStillPresent) {
             sessions.remove(id)
@@ -616,6 +686,7 @@ internal class RutokenRuntime private constructor(noBackupFilesDir: File) : Defa
         val session: RtPkcs11Session,
         val login: Pkcs11Session.LoginGuard,
         val serial: String,
+        val presence: Presence,
     ) {
         var walletPoint: ByteArray? = null
 

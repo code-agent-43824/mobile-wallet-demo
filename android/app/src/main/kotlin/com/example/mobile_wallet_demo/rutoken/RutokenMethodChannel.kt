@@ -18,9 +18,16 @@ internal class RutokenMethodChannel(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "inspectCard" -> execute(call.method, result) {
+                runtime.inspectCard(
+                    operationId = call.requiredString("operationId"),
+                    expectedSerial = call.argument<String>("expectedSerial"),
+                )
+            }
             "openSession", "openBoundSession" -> execute(call.method, result) {
                 runtime.openSession(
-                    operationId = call.requiredString("operationId"),
+                    inspectionId = call.requiredString("inspectionId"),
+                    confirmedLastTry = call.argument<Boolean>("confirmedLastTry") == true,
                     expectedSerial = if (call.method == "openBoundSession") {
                         call.requiredString("expectedSerial")
                     } else null,

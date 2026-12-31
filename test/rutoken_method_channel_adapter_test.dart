@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:bip32/bip32.dart' as bip32;
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_wallet_demo/l10n/app_localizations.dart';
+import 'package:mobile_wallet_demo/src/wallet_flow_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_key_access.dart';
@@ -15,6 +19,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('wallet_demo/rutoken');
+  const ready = <String, Object?>{
+    'inspectionId': 'one-tap',
+    'pinLocked': false,
+    'pinFinalTry': false,
+    'pinChangeRequired': false,
+  };
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
@@ -97,6 +107,8 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
         switch (call.method) {
+          case 'inspectCard':
+            return ready;
           case 'openSession':
             return {'sessionId': 'registered-card'};
           case 'readAccountDescriptor':
@@ -153,6 +165,7 @@ void main() {
         await session.close();
       }
       expect(methods, [
+        'inspectCard',
         'openSession',
         'readAccountDescriptor',
         'readBitcoinAccountKeys',
@@ -170,6 +183,8 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
         switch (call.method) {
+          case 'inspectCard':
+            return ready;
           case 'openSession':
             return <String, Object?>{'sessionId': 'native-1'};
           case 'readAccountDescriptor':
@@ -196,12 +211,13 @@ void main() {
       expect(account?.address, hasLength(42));
       expect(signature.toBytes(), List<int>.generate(64, (index) => index));
       expect(calls.map((call) => call.method), <String>[
+        'inspectCard',
         'openSession',
         'readAccountDescriptor',
         'signDigest',
         'closeSession',
       ]);
-      final signArguments = calls[2].arguments as Map<Object?, Object?>;
+      final signArguments = calls[3].arguments as Map<Object?, Object?>;
       expect(signArguments['derivationPath'], <int>[
         0x8000002c,
         0x8000003c,
@@ -211,7 +227,7 @@ void main() {
       ]);
       expect(signArguments['digest'], hasLength(32));
 
-      expect(calls, hasLength(4));
+      expect(calls, hasLength(5));
     },
   );
 
@@ -221,6 +237,8 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       switch (call.method) {
+        case 'inspectCard':
+          return ready;
         case 'openSession':
           return <String, Object?>{'sessionId': 'provision-1'};
         case 'importWallet':
@@ -245,15 +263,216 @@ void main() {
       MethodChannelRutokenNativeAdapter.addressPath,
     );
     expect(calls.map((call) => call.method), <String>[
+      'inspectCard',
       'openSession',
       'importWallet',
       'closeSession',
     ]);
-    final arguments = calls[1].arguments as Map<Object?, Object?>;
+    final arguments = calls[2].arguments as Map<Object?, Object?>;
     expect(arguments['masterPrivateKey'], hasLength(32));
     expect(arguments['chainCode'], hasLength(32));
     expect(arguments, isNot(contains('mnemonic')));
     expect(arguments, isNot(contains('passphrase')));
+  });
+
+  test('reads public status without a PIN or login', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return {
+        ...ready,
+        'tokenSerial': ' 001 ',
+        'pinRetriesLeft': 2,
+        'mechanisms': [11, 12],
+      };
+    });
+    final info = await MethodChannelRutokenNativeAdapter(
+      channel: channel,
+    ).inspectCard();
+    expect(info.serial, '001');
+    expect(info.mechanisms, {11, 12});
+    expect(info.pinRetriesLeft, 2);
+    expect(calls.single.method, 'inspectCard');
+    expect((calls.single.arguments as Map).keys, ['operationId']);
+  });
+
+  for (final (name, flags, expected) in [
+    ('locked', {'pinLocked': true}, AppErrorCode.cardPinLocked),
+    ('no retries', {'pinRetriesLeft': 0}, AppErrorCode.cardPinLocked),
+    ('final flag', {'pinFinalTry': true}, AppErrorCode.cardManualPin),
+    ('last retry', {'pinRetriesLeft': 1}, AppErrorCode.cardManualPin),
+    (
+      'change required',
+      {'pinChangeRequired': true},
+      AppErrorCode.cardManualPin,
+    ),
+    ('wrong serial', {'tokenSerial': 'B'}, AppErrorCode.cardWrongCard),
+    ('invalid counter', {'pinRetriesLeft': -1}, AppErrorCode.cardNativeFailure),
+    ('invalid state', {'pinLocked': 'no'}, AppErrorCode.cardNativeFailure),
+  ]) {
+    test('saved PIN never crosses the channel on $name', () async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return {...ready, 'tokenSerial': 'A', ...flags};
+      });
+      final adapter = MethodChannelRutokenNativeAdapter(
+        channel: channel,
+        confirmLastAttempt: () async => fail('saved PIN must not prompt'),
+      );
+      await expectLater(
+        adapter.openBoundSession(pin: '123', expectedSerial: 'A'),
+        throwsA(
+          isA<RutokenNativeException>().having(
+            (e) => e.errorCode,
+            'code',
+            expected,
+          ),
+        ),
+      );
+      expect(calls.single.method, 'inspectCard');
+      expect(calls.single.arguments['expectedSerial'], 'A');
+      expect(calls.single.arguments, isNot(contains('pin')));
+    });
+  }
+
+  test(
+    'a saved PIN is sent only after matching the inspected serial',
+    () async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'inspectCard') return {...ready, 'tokenSerial': 'A'};
+        return {'sessionId': 'session', 'tokenSerial': 'A'};
+      });
+      await MethodChannelRutokenNativeAdapter(
+        channel: channel,
+      ).openBoundSession(pin: '123', expectedSerial: 'A');
+      expect(calls.map((c) => c.method), ['inspectCard', 'openBoundSession']);
+      expect(calls.first.arguments, isNot(contains('pin')));
+      expect(calls.last.arguments['pin'], '123');
+      expect(calls.last.arguments['expectedSerial'], 'A');
+      expect(calls.last.arguments['inspectionId'], 'one-tap');
+    },
+  );
+
+  for (final allow in [true, false]) {
+    test('last manual attempt waits for confirmation ($allow)', () async {
+      final actions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        actions.add(call.method);
+        if (call.method == 'inspectCard') {
+          return {...ready, 'pinRetriesLeft': 1};
+        }
+        expect(call.arguments['confirmedLastTry'], true);
+        expect(call.arguments['inspectionId'], 'one-tap');
+        return {'sessionId': 'session'};
+      });
+      final adapter = MethodChannelRutokenNativeAdapter(
+        channel: channel,
+        confirmLastAttempt: () async {
+          actions.add('confirm');
+          return allow;
+        },
+      );
+      final result = adapter.openSession(pin: '123');
+      if (allow) {
+        expect((await result).id, 'session');
+      } else {
+        await expectLater(
+          result,
+          throwsA(
+            isA<RutokenNativeException>().having(
+              (e) => e.errorCode,
+              'code',
+              AppErrorCode.cardLastTry,
+            ),
+          ),
+        );
+      }
+      expect(actions, ['inspectCard', 'confirm', if (allow) 'openSession']);
+    });
+  }
+
+  for (final choice in ['Отмена', 'Назад', 'Отправить PIN']) {
+    testWidgets('last PIN attempt dialog — $choice', (tester) async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'inspectCard') {
+          return {...ready, 'pinFinalTry': true};
+        }
+        return {'sessionId': 'confirmed'};
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          locale: Locale('ru'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(),
+        ),
+      );
+      final page = tester.element(find.byType(Scaffold));
+      final adapter = MethodChannelRutokenNativeAdapter(
+        channel: channel,
+        confirmLastAttempt: () => showRutokenLastAttemptDialog(page),
+      );
+      final submit = choice == 'Отправить PIN';
+      final result = expectLater(
+        adapter.openSession(pin: '123'),
+        submit
+            ? completes
+            : throwsA(
+                isA<RutokenNativeException>().having(
+                  (e) => e.errorCode,
+                  'code',
+                  AppErrorCode.cardLastTry,
+                ),
+              ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Осталась одна попытка'), findsOneWidget);
+      expect(calls.single.method, 'inspectCard');
+      expect(calls.single.arguments, isNot(contains('pin')));
+      if (choice == 'Назад') {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.text(choice));
+      }
+      await tester.pumpAndSettle();
+      await result;
+      expect(calls.map((c) => c.method), [
+        'inspectCard',
+        if (submit) 'openSession',
+      ]);
+      if (submit) {
+        expect(calls.last.arguments['confirmedLastTry'], isTrue);
+        expect(calls.last.arguments['pin'], '123');
+      }
+    });
+  }
+
+  test('a changed serial closes the unexpected session before use', () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'inspectCard') return {...ready, 'tokenSerial': 'A'};
+      if (call.method == 'closeSession') return null;
+      return {'sessionId': 'session', 'tokenSerial': 'B'};
+    });
+    await expectLater(
+      MethodChannelRutokenNativeAdapter(
+        channel: channel,
+      ).openSession(pin: '123'),
+      throwsA(
+        isA<RutokenNativeException>().having(
+          (e) => e.errorCode,
+          'code',
+          AppErrorCode.cardWrongCard,
+        ),
+      ),
+    );
+    expect(calls, ['inspectCard', 'openSession', 'closeSession']);
   });
 
   test('the saved PIN uses only the serial-checked channel method', () async {
@@ -274,7 +493,7 @@ void main() {
         ),
       ),
     );
-    expect(calls, ['openBoundSession']);
+    expect(calls, ['inspectCard']);
   });
 
   test('cancels the exact pending NFC session operation', () async {
@@ -283,7 +502,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       switch (call.method) {
-        case 'openSession':
+        case 'inspectCard':
           return openCompleter.future;
         case 'cancelOperation':
           return null;
@@ -310,7 +529,7 @@ void main() {
       ),
     );
     expect(calls.map((call) => call.method), <String>[
-      'openSession',
+      'inspectCard',
       'cancelOperation',
     ]);
     final openArguments = calls.first.arguments as Map<Object?, Object?>;
@@ -324,6 +543,8 @@ void main() {
     () async {
       const cases = <String, AppErrorCode>{
         'rutoken_timeout': AppErrorCode.cardTimeout,
+        'rutoken_manual_pin': AppErrorCode.cardManualPin,
+        'rutoken_last_try': AppErrorCode.cardLastTry,
         'rutoken_operation_state': AppErrorCode.cardOperationState,
         'rutoken_session_expired': AppErrorCode.cardSessionExpired,
         'rutoken_device_error': AppErrorCode.cardDeviceError,

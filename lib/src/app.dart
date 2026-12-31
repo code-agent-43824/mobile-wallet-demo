@@ -14,7 +14,6 @@ import 'blockchain/blockchain_provider.dart';
 import 'design/app_theme.dart';
 import 'key_storage/secure_key_value_store.dart';
 import 'key_storage/custody_backend.dart';
-import 'key_storage/rutoken_method_channel_adapter.dart';
 import 'qr/camera_qr_scanner.dart';
 import 'qr/file_qr_scanner.dart';
 import 'qr/qr_scanner.dart';
@@ -127,7 +126,6 @@ class _MobileWalletDemoAppState extends State<MobileWalletDemoApp> {
   late final WalletConnectService _walletConnectService;
   late final WalletConnectTransactionPreflight _walletConnectPreflight;
   late final QrScanner _qrScanner;
-  late final RutokenNativeAdapter? _rutokenNativeAdapter;
 
   /// The user's explicit language choice; null means "follow the system".
   Locale? _selectedLocale;
@@ -154,11 +152,6 @@ class _MobileWalletDemoAppState extends State<MobileWalletDemoApp> {
         widget._walletConnectPreflight ??
         PublicRpcWalletConnectTransactionPreflight(rpcTransport: _rpcTransport);
     _qrScanner = widget._qrScanner ?? _defaultQrScanner();
-    _rutokenNativeAdapter =
-        widget._rutokenNativeAdapter ??
-        (isRutokenSupportedOnThisDevice
-            ? MethodChannelRutokenNativeAdapter()
-            : null);
     unawaited(_restoreLocale());
   }
 
@@ -236,7 +229,7 @@ class _MobileWalletDemoAppState extends State<MobileWalletDemoApp> {
           walletConnectService: _walletConnectService,
           walletConnectPreflight: _walletConnectPreflight,
           qrScanner: _qrScanner,
-          rutokenNativeAdapter: _rutokenNativeAdapter,
+          rutokenNativeAdapter: widget._rutokenNativeAdapter,
           tonClient: widget._tonClient,
           bitcoinClient: widget._bitcoinClient,
           bitcoinReader: widget._bitcoinReader,

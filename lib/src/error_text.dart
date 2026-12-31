@@ -54,6 +54,8 @@ String describeAppError(
     AppErrorCode.cardPinLocked => l10n.errCardPinLocked,
     AppErrorCode.cardNfcLost => l10n.errCardNfcLost,
     AppErrorCode.cardNativeFailure => l10n.errCardNativeFailure,
+    AppErrorCode.cardManualPin => l10n.errCardManualPin,
+    AppErrorCode.cardLastTry => l10n.errCardLastTry,
     AppErrorCode.cardOperationState => l10n.errCardOperationState,
     AppErrorCode.cardSessionExpired => l10n.errCardSessionExpired,
     AppErrorCode.cardDeviceError => l10n.errCardDeviceError,

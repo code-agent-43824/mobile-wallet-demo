@@ -42,6 +42,8 @@ enum AppErrorCode {
   cardPinLocked,
   cardNfcLost,
   cardNativeFailure,
+  cardManualPin,
+  cardLastTry,
   cardOperationState,
   cardSessionExpired,
   cardDeviceError,

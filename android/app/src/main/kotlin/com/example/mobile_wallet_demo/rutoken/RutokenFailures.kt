@@ -17,6 +17,9 @@ internal object RutokenFailures {
 
     fun classify(operation: String, error: Throwable): String {
         when (error) {
+            is RutokenPinLockedException -> return "rutoken_pin_locked"
+            is RutokenManualPinException -> return "rutoken_manual_pin"
+            is RutokenLastTryException -> return "rutoken_last_try"
             is RutokenWrongCardException -> return "rutoken_wrong_card"
             is RutokenWalletExistsException -> return "rutoken_wallet_exists"
             is RutokenTonKeyExistsException -> return "rutoken_ton_key_exists"

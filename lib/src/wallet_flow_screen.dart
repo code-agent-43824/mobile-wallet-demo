@@ -118,6 +118,31 @@ enum WalletFlowStage {
   connections,
 }
 
+/// Only an explicit positive action authorizes a last attempt.
+Future<bool> showRutokenLastAttemptDialog(BuildContext context) async {
+  final l10n = AppLocalizations.of(context);
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      title: Text(l10n.cardLastAttemptTitle),
+      content: Text(l10n.cardLastAttemptWarning),
+      actions: [
+        TextButton(
+          autofocus: true,
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(l10n.cardLastAttemptSubmit),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
 class WalletFlowScreen extends StatefulWidget {
   const WalletFlowScreen({
     required this.store,
@@ -220,7 +245,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
             store: widget.store,
             networkPreference: _tonNetworkPreference,
             phone: _controller.phoneTon,
-            adapter: widget.rutokenNativeAdapter,
+            adapter: _rutokenNativeAdapter,
             client: widget.tonClient,
             scanner: widget.qrScanner,
             walletConnect: relay is TonWalletConnectService ? relay : null,
@@ -238,10 +263,32 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
   /// covers modal sheets too. Rendered inside the page it sat *below* the send
   /// sheet, which hid the card-tap prompt — and with it the cancel action.
   OverlayEntry? _busyEntry;
+  late final RutokenNativeAdapter? _rutokenNativeAdapter;
+  bool _confirmingLastAttempt = false;
+
+  Future<bool> _confirmLastAttempt() async {
+    if (!mounted || _confirmingLastAttempt) return false;
+    _confirmingLastAttempt = true;
+    _syncBusyOverlay();
+    try {
+      final confirmed = await showRutokenLastAttemptDialog(context);
+      return mounted && confirmed;
+    } finally {
+      _confirmingLastAttempt = false;
+      if (mounted) _syncBusyOverlay();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _rutokenNativeAdapter =
+        widget.rutokenNativeAdapter ??
+        (isRutokenSupportedOnThisDevice
+            ? MethodChannelRutokenNativeAdapter(
+                confirmLastAttempt: _confirmLastAttempt,
+              )
+            : null);
     _controller = WalletFlowController(
       store: widget.store,
       biometricAuthGateway: widget.biometricAuthGateway,
@@ -251,7 +298,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
       transactionBroadcaster: widget.transactionBroadcaster,
       nonceProvider: widget.nonceProvider,
       qrScanner: widget.qrScanner,
-      rutokenNativeAdapter: widget.rutokenNativeAdapter,
+      rutokenNativeAdapter: _rutokenNativeAdapter,
     )..addListener(_onControllerChanged);
     _chainData = ChainDataController(
       blockchainProvider: widget.blockchainProvider,
@@ -335,7 +382,9 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
     final message = _controller.busyMessage;
     // A confirmation sheet shows the operation's progress in its own step;
     // the overlay on top of it would hide that step and its cancel action.
-    if (message == null || _controller.isInlineConfirmationActive) {
+    if (message == null ||
+        _confirmingLastAttempt ||
+        _controller.isInlineConfirmationActive) {
       _busyEntry?.remove();
       _busyEntry = null;
       return;
@@ -586,7 +635,7 @@ class _WalletFlowScreenState extends State<WalletFlowScreen>
           // Opens the add-card screen rather than the welcome screen: that
           // screen's «Создать кошелёк» writes a fresh seed into the phone vault,
           // which must not be one tap away from a wallet the user already has.
-          onConnectAnotherCard: widget.rutokenNativeAdapter == null
+          onConnectAnotherCard: _rutokenNativeAdapter == null
               ? null
               : _controller.openAddCard,
           onDeleteWallet: _controller.activeBackend is WalletCustodyBackend

@@ -52,6 +52,32 @@ class RutokenNativeException implements Exception, CodedError {
   String toString() => message;
 }
 
+/// Public observations from a single uninterrupted presentation of a card.
+/// No authenticated session or private operation is available from this data.
+final class RutokenCardInfo {
+  const RutokenCardInfo._({
+    required String inspectionId,
+    required this.serial,
+    required this.label,
+    required this.model,
+    required this.mechanisms,
+    required this.pinRetriesLeft,
+    required this.pinLocked,
+    required this.pinFinalTry,
+    required this.pinChangeRequired,
+  }) : _inspectionId = inspectionId;
+
+  final String _inspectionId;
+  final String? serial;
+  final String? label;
+  final String? model;
+  final Set<int>? mechanisms;
+  final int? pinRetriesLeft;
+  final bool pinLocked;
+  final bool pinFinalTry;
+  final bool pinChangeRequired;
+}
+
 /// Flutter platform-channel implementation of [RutokenNativeAdapter].
 ///
 /// Native code owns NFC, login and PKCS#11 object/session lifetimes. This Dart
@@ -63,13 +89,16 @@ class MethodChannelRutokenNativeAdapter
         RutokenBitcoinAdapter,
         RutokenEthereumAdapter,
         RutokenBoundSessionAdapter {
-  MethodChannelRutokenNativeAdapter({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel(_channelName);
+  MethodChannelRutokenNativeAdapter({
+    MethodChannel? channel,
+    this.confirmLastAttempt,
+  }) : _channel = channel ?? const MethodChannel(_channelName);
 
   static const String _channelName = 'wallet_demo/rutoken';
   static const String addressPath = RutokenEthereumAdapter.addressPath;
 
   final MethodChannel _channel;
+  final Future<bool> Function()? confirmLastAttempt;
   String? _pendingOperationId;
   static int _operationSequence = 0;
 
@@ -83,45 +112,124 @@ class MethodChannelRutokenNativeAdapter
     required String expectedSerial,
   }) {
     if (expectedSerial.trim().isEmpty) {
-      throw const RutokenNativeException.coded(AppErrorCode.cardWrongCard);
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardWrongCard,
+        code: 'rutoken_wrong_card',
+      );
     }
     return _openSession(pin, expectedSerial: expectedSerial);
+  }
+
+  /// Read-only discovery. Android repeats the identity and PIN checks just
+  /// before login, including after any pause for user confirmation.
+  Future<RutokenCardInfo> inspectCard({String? expectedSerial}) async {
+    final operationId =
+        '${DateTime.now().microsecondsSinceEpoch}-${_operationSequence++}';
+    _pendingOperationId = operationId;
+    try {
+      final data = await _invokeMap('inspectCard', {
+        'operationId': operationId,
+        'expectedSerial': ?expectedSerial,
+      });
+      final id = data['inspectionId'];
+      final serial = _optionalString(data, 'tokenSerial');
+      final retries = data['pinRetriesLeft'];
+      final mechanisms = data['mechanisms'];
+      if (id is! String ||
+          id.isEmpty ||
+          data['pinLocked'] is! bool ||
+          data['pinFinalTry'] is! bool ||
+          data['pinChangeRequired'] is! bool ||
+          (retries != null && (retries is! int || retries < 0)) ||
+          (mechanisms != null &&
+              (mechanisms is! List || mechanisms.any((n) => n is! int)))) {
+        throw const RutokenNativeException.coded(
+          AppErrorCode.cardNativeFailure,
+        );
+      }
+      if (expectedSerial != null && expectedSerial != serial) {
+        throw const RutokenNativeException.coded(
+          AppErrorCode.cardWrongCard,
+          code: 'rutoken_wrong_card',
+        );
+      }
+      return RutokenCardInfo._(
+        inspectionId: id,
+        serial: serial,
+        label: _optionalString(data, 'tokenLabel'),
+        model: _optionalString(data, 'tokenModel'),
+        mechanisms: mechanisms is List
+            ? Set<int>.unmodifiable(mechanisms.cast<int>())
+            : null,
+        pinRetriesLeft: retries as int?,
+        pinLocked: data['pinLocked'] == true || retries == 0,
+        pinFinalTry: data['pinFinalTry'] == true || retries == 1,
+        pinChangeRequired: data['pinChangeRequired'] as bool,
+      );
+    } finally {
+      if (_pendingOperationId == operationId) _pendingOperationId = null;
+    }
   }
 
   Future<RutokenNativeSession> _openSession(
     String pin, {
     String? expectedSerial,
   }) async {
-    final operationId =
-        '${DateTime.now().microsecondsSinceEpoch}-${_operationSequence++}';
-    _pendingOperationId = operationId;
-    try {
-      final response = await _invokeMap(
-        expectedSerial == null ? 'openSession' : 'openBoundSession',
-        <String, Object?>{
-          'expectedSerial': ?expectedSerial,
-          'operationId': operationId,
-          'pin': pin,
-        },
-      );
-      final id = response['sessionId'];
-      if (id is! String || id.isEmpty) {
-        throw const RutokenNativeException(
-          'Android Rutoken bridge returned no session identifier.',
-        );
-      }
-      return RutokenNativeSession(
-        id: id,
-        openedAtUtc: DateTime.now().toUtc(),
-        serial: _optionalString(response, 'tokenSerial'),
-        label: _optionalString(response, 'tokenLabel'),
-        model: _optionalString(response, 'tokenModel'),
-      );
-    } finally {
-      if (_pendingOperationId == operationId) {
-        _pendingOperationId = null;
-      }
+    if (pin.isEmpty) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardPinEmpty);
     }
+    final card = await inspectCard(expectedSerial: expectedSerial);
+    if (card.pinLocked) {
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardPinLocked,
+        code: 'rutoken_pin_locked',
+      );
+    }
+    if (expectedSerial != null &&
+        (card.pinChangeRequired || card.pinFinalTry)) {
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardManualPin,
+        code: 'rutoken_manual_pin',
+      );
+    }
+    if (card.pinFinalTry && await confirmLastAttempt?.call() != true) {
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardLastTry,
+        code: 'rutoken_last_try',
+      );
+    }
+    final response = await _invokeMap(
+      expectedSerial == null ? 'openSession' : 'openBoundSession',
+      <String, Object?>{
+        'inspectionId': card._inspectionId,
+        'expectedSerial': ?expectedSerial,
+        'confirmedLastTry': card.pinFinalTry,
+        'pin': pin,
+      },
+    );
+    final id = response['sessionId'];
+    if (id is! String || id.isEmpty) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardNativeFailure);
+    }
+    final session = RutokenNativeSession(
+      id: id,
+      openedAtUtc: DateTime.now().toUtc(),
+      serial: _optionalString(response, 'tokenSerial'),
+      label: _optionalString(response, 'tokenLabel'),
+      model: _optionalString(response, 'tokenModel'),
+    );
+    if (session.serial != card.serial) {
+      try {
+        await closeSession(session);
+      } catch (_) {
+        // Preserve the identity failure when a removed card cannot close.
+      }
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardWrongCard,
+        code: 'rutoken_wrong_card',
+      );
+    }
+    return session;
   }
 
   @override
@@ -417,6 +525,8 @@ class MethodChannelRutokenNativeAdapter
       'rutoken_timeout' => AppErrorCode.cardTimeout,
       'rutoken_unsupported' => AppErrorCode.cardProfileUnsupported,
       'rutoken_wrong_card' => AppErrorCode.cardWrongCard,
+      'rutoken_manual_pin' => AppErrorCode.cardManualPin,
+      'rutoken_last_try' => AppErrorCode.cardLastTry,
       'rutoken_operation_state' => AppErrorCode.cardOperationState,
       'rutoken_session_expired' => AppErrorCode.cardSessionExpired,
       'rutoken_device_error' => AppErrorCode.cardDeviceError,
@@ -437,9 +547,7 @@ class MethodChannelRutokenNativeAdapter
     throw RutokenNativeException("Rutoken response has no '$key' bytes.");
   }
 
-  /// Token identity is descriptive, not load-bearing: a bridge that omits it
-  /// must still open a session, so a missing or blank value reads as null
-  /// rather than failing the operation.
+  /// Serial-less legacy cards may use manual login only.
   String? _optionalString(Map<Object?, Object?> response, String key) {
     final value = response[key];
     if (value is! String) return null;
