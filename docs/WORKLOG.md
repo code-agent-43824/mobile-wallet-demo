@@ -6,6 +6,15 @@ agreement in `AGENTS.md`: write the **Plan** before coding; fill **Done** and
 is the granular running log so another agent (possibly working in parallel) can see what
 was planned, what shipped, and what's next.
 
+## Обновление правил и выпуск v1.72.0
+
+- План. По поручению владельца заменить `AGENTS.md` текущей копией
+  из `coding-rules` и выпустить версию. Владелец знает, что изменения
+  для Рутокена не проверялись на картах. Номер 1.72.0+87 уже стоит
+  в `pubspec.yaml`. Подготовительные коммиты отправить с `[skip ci]`,
+  чтобы выпуск запустил только коммит с готовыми примечаниями.
+  Исключение для теста iOS касалось только v1.71.1, здесь тест выполняется.
+
 ## План первого этапа комплектов Рутокена
 
 - План. Учесть решения владельца о переносе ключей BTC и ETH, составе
