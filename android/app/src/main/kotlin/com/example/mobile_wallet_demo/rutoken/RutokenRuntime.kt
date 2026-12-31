@@ -198,9 +198,21 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
     fun readTonKeys(sessionId: String): List<Map<String, Any>> =
         onCard(sessionId) { RutokenTonKeys(it.session).readAll() }
 
-    fun importTonKey(sessionId: String, seed: ByteArray, publicKey: ByteArray): Map<String, Any> {
-        return try {
-            onCard(sessionId) { RutokenTonKeys(it.session).importKey(randomObjectId(), seed, publicKey) }
+    fun importTonKey(
+        sessionId: String,
+        seed: ByteArray,
+        publicKey: ByteArray,
+        requireEmptyMasterSlot: Boolean,
+    ): Map<String, Any> {
+        try {
+            return onCard(sessionId) { open ->
+                // Combined import writes TON first. Reject an occupied BIP32
+                // slot before leaving an unrelated TON key on a working card.
+                if (requireEmptyMasterSlot && findMasterKeys(open.session).isNotEmpty()) {
+                    throw RutokenWalletExistsException()
+                }
+                RutokenTonKeys(open.session).importKey(randomObjectId(), seed, publicKey)
+            }
         } finally {
             seed.fill(0)
         }
@@ -237,9 +249,7 @@ internal class RutokenRuntime private constructor() : DefaultLifecycleObserver {
         require(masterPrivateKey.size == 32) { "BIP32 master private key must be 32 bytes." }
         require(chainCode.size == 32) { "BIP32 chain code must be 32 bytes." }
         return onCard(sessionId) { open ->
-            check(findMasterKeys(open.session).isEmpty()) {
-                "Rutoken already contains a BIP32 ECDSA master key; Wallet Demo will not replace or add another."
-            }
+            if (findMasterKeys(open.session).isNotEmpty()) throw RutokenWalletExistsException()
             val template = listOf(
                 open.session.attributeFactory.makeAttribute(CKA_CLASS, CKO_PRIVATE_KEY),
                 open.session.attributeFactory.makeAttribute(CKA_PRIVATE, true),
@@ -582,3 +592,6 @@ internal class RutokenNfcLostException :
 
 internal class RutokenWrongCardException :
     RuntimeException("Unexpected Rutoken serial.")
+
+internal class RutokenWalletExistsException :
+    RuntimeException("Rutoken already contains a wallet.")

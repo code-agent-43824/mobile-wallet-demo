@@ -15,6 +15,7 @@ final class RutokenHardwareWallet {
   const RutokenHardwareWallet._({
     required this.account,
     required this.serial,
+    required this.finalized,
     required this.label,
     required this.ethereum,
     required this.bitcoin,
@@ -23,6 +24,7 @@ final class RutokenHardwareWallet {
 
   final WalletAccountDescriptor account;
   final String? serial;
+  final bool finalized;
   final String? label;
   final WalletAccountPublicKey? ethereum;
   final List<BitcoinAccountKey>? bitcoin;
@@ -32,6 +34,7 @@ final class RutokenHardwareWallet {
     RutokenNativeAdapter adapter,
     RutokenNativeSession session,
   ) async {
+    final status = await adapter.checkCardAccess(session);
     final account = await adapter.readAccountDescriptor(session);
     if (account == null) {
       throw const RutokenNativeException.coded(
@@ -88,9 +91,16 @@ final class RutokenHardwareWallet {
         ton.map((key) => key.idHex).toSet().length != ton.length) {
       throw _mismatch;
     }
+    if (status == RutokenSetState.finalized &&
+        (ethereum == null || bitcoin == null || ton == null || ton.isEmpty)) {
+      throw const RutokenNativeException.coded(
+        AppErrorCode.cardProfileUnsupported,
+      );
+    }
     return RutokenHardwareWallet._(
       account: account,
       serial: serial,
+      finalized: status == RutokenSetState.finalized,
       label: session.label,
       ethereum: ethereum,
       bitcoin: bitcoin,
@@ -136,7 +146,21 @@ final class RutokenHardwareWallet {
     if (derived.toLowerCase() != account.address.toLowerCase()) throw _mismatch;
   }
 
-  /// Refuse conflicting data before touching ANY of the wallet's stores.
+  /// With a completed set, agreement on Ethereum alone cannot establish
+  /// that the second master made it to this card. Compare the public keys,
+  /// never CKA_ID, across the two reads.
+  void verifyTonKeys(List<RutokenTonProfile> previous) {
+    if (previous.isEmpty) return;
+    final known = {
+      for (final profile in previous) profile.key.account.publicKeyHex,
+    };
+    final actual = {for (final key in ton!) key.account.publicKeyHex};
+    if (actual.length != known.length || !actual.containsAll(known)) {
+      throw _mismatch;
+    }
+  }
+
+  /// Refuse conflicting data before touching any of the wallet's stores.
   void verifyAgainst(WalletAccountPublicKey? saved, BitcoinWalletKeys? btc) {
     final eth = ethereum;
     if (saved != null &&

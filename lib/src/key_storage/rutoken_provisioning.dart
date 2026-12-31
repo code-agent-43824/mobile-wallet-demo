@@ -23,8 +23,10 @@ class RutokenProvisioningResult {
   const RutokenProvisioningResult({
     required this.account,
     required this.publicAccount,
+    this.serial,
   });
 
+  final String? serial;
   final WalletAccountDescriptor account;
   final WalletAccountPublicKey publicAccount;
 }
@@ -166,11 +168,6 @@ class RutokenProvisioningService {
         parentFingerprint: accountNode.parentFingerprint,
       );
 
-      // Persist only public recovery metadata before mutating the token. The
-      // pending marker makes a process death after C_CreateObject recoverable
-      // without ever storing the mnemonic or private key.
-      await _writeMetadata(publicAccount, state: 'pending');
-
       final session = await _adapter.openSession(pin: pin);
       // The token's own identity, reported when the session opened. Recorded so
       // the picker can tell two cards apart by more than their address.
@@ -181,12 +178,17 @@ class RutokenProvisioningService {
       Object? closeError;
       StackTrace? closeStackTrace;
       try {
+        await _adapter.checkCardAccess(session, importing: true);
+        // Keep only public recovery data before the first write, and only
+        // after confirming that an import is allowed for this card.
+        await _writeMetadata(publicAccount, state: 'pending');
         // TON first: writing the same key again completes or reuses it, so a
         // card left between the two writes can be written again, while the
         // master key is never replaced.
         if (tonAdapter != null && serial != null && serial.isNotEmpty) {
           tonKey = await tonAdapter.importTonKey(
             session: session,
+            requireEmptyMasterSlot: true,
             seed: tonSeed!,
             publicKey: tonPublicKey!,
           );
@@ -247,6 +249,7 @@ class RutokenProvisioningService {
       return RutokenProvisioningResult(
         account: imported,
         publicAccount: verifiedPublicAccount,
+        serial: serial,
       );
     } finally {
       seed?.fillRange(0, seed.length, 0);
@@ -289,16 +292,43 @@ class RutokenProvisioningService {
     }
   }
 
-  /// Connects a ready wallet in one NFC session without importing any secrets.
-  Future<WalletAccountDescriptor> adoptExisting({required String pin}) async {
+  /// First tap only. Nothing here registers a wallet, creates a phrase,
+  /// resumes an exchange or retries an interrupted generation command.
+  Future<void> beginSet({required int cardCount, required String pin}) async {
+    if (cardCount != 2 && cardCount != 3) {
+      throw ArgumentError.value(
+        cardCount,
+        'cardCount',
+        'Expected 2 or 3 cards.',
+      );
+    }
+    final adapter = _adapter;
+    if (adapter is! RutokenSetAdapter) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardSetUnavailable);
+    }
+    await _withSession(pin, (session) async {
+      final status = await adapter.checkCardAccess(session, importing: true);
+      if (status != RutokenSetState.canStart ||
+          (session.serial?.trim().isEmpty ?? true)) {
+        throw const RutokenNativeException.coded(
+          AppErrorCode.cardSetUnavailable,
+        );
+      }
+      await adapter.startSetWithMasters(session, cardCount: cardCount);
+    });
+  }
+
+  Future<T> _withSession<T>(
+    String pin,
+    Future<T> Function(RutokenNativeSession session) run,
+  ) async {
     if (pin.isEmpty) {
       throw const RutokenNativeException.coded(AppErrorCode.cardPinEmpty);
     }
     final session = await _adapter.openSession(pin: pin);
-    final RutokenHardwareWallet wallet;
     Object? primaryFailure;
     try {
-      wallet = await RutokenHardwareWallet.read(_adapter, session);
+      return await run(session);
     } catch (error) {
       primaryFailure = error;
       rethrow;
@@ -309,7 +339,19 @@ class RutokenProvisioningService {
         if (primaryFailure == null) rethrow;
       }
     }
+  }
 
+  /// Connects a ready wallet in one NFC session without importing any secrets.
+  Future<WalletAccountDescriptor> adoptExisting({required String pin}) async =>
+      (await connectCard(pin: pin)).account;
+
+  /// Include the *actual* serial for PIN enrollment. The user's selection
+  /// can change between the NFC operation and the biometric offer.
+  Future<RutokenHardwareWallet> connectCard({required String pin}) async {
+    final wallet = await _withSession(
+      pin,
+      (session) => RutokenHardwareWallet.read(_adapter, session),
+    );
     final address = wallet.account.address;
     final id = RutokenCardProfile.idForAddress(address);
     final previous = (await loadProfiles())
@@ -318,6 +360,15 @@ class RutokenProvisioningService {
     final bitcoinStore = BitcoinKeyStore(store: _store);
     final savedKeys = await bitcoinStore.read(walletAddress: address);
     wallet.verifyAgainst(previous?.publicAccount, savedKeys);
+    final tonVault = _adapter is RutokenTonAdapter
+        ? RutokenTonVault(adapter: _adapter, store: _store)
+        : null;
+    if (wallet.finalized && previous != null && tonVault != null) {
+      final known = await tonVault.wallets(
+        serials: {for (final card in previous.cards) card.serial},
+      );
+      wallet.verifyTonKeys(known);
+    }
     // Retain prior Bitcoin discovery results and publish the active profile last.
     if (wallet.bitcoin case final accounts? when savedKeys == null) {
       await bitcoinStore.remember(
@@ -326,10 +377,7 @@ class RutokenProvisioningService {
       );
     }
     if (wallet.ton case final keys?) {
-      await RutokenTonVault(
-        adapter: _adapter as RutokenTonAdapter,
-        store: _store,
-      ).rememberCard(wallet.serial!, keys);
+      await tonVault!.rememberCard(wallet.serial!, keys);
     }
     if (wallet.ethereum case final publicAccount?) {
       await _writeMetadata(
@@ -345,7 +393,7 @@ class RutokenProvisioningService {
         label: wallet.label,
       );
     }
-    return wallet.account;
+    return wallet;
   }
 
   /// Legacy profiles held just the preferred serial and label. Preserve
@@ -368,15 +416,14 @@ class RutokenProvisioningService {
     return List.unmodifiable(cards.values);
   }
 
-  /// Every registered card, in registration order. Half-written entries left by
-  /// a process death mid-provisioning are excluded — they are recovery evidence,
-  /// not usable wallets.
+  /// Active wallet profiles in registration order. A pending import is
+  /// recovery evidence and cannot be selected.
   Future<List<RutokenCardProfile>> loadProfiles() async {
     final document = await _loadDocument();
     return _activeEntries(document).map(_profileFromJson).toList();
   }
 
-  /// The card operations act on, or null when none is registered.
+  /// Selected wallet and its preferred card, if registered.
   Future<RutokenCardProfile?> loadSelectedProfile() async {
     final document = await _loadDocument();
     final entry = _selectedEntry(document);
@@ -410,17 +457,28 @@ class RutokenProvisioningService {
     await _writeDocument(document);
   }
 
-  /// Forgets [profileId] on this phone. The card itself is untouched — its key
-  /// stays where it is and the card can be adopted again later; only what the
-  /// phone remembers is dropped.
-  ///
-  /// When the forgotten card was the selected one, the selection moves to
-  /// another registered card, or becomes none if that was the last.
+  /// Forget [profileId] and its local TON bindings without writing to any
+  /// card. If selected, fall back to the first remaining active wallet.
   Future<void> forgetProfile(String profileId) async {
     final document = await _loadDocument();
-    final profiles = _entries(
-      document,
-    ).where((entry) => entry['id'] != profileId).toList();
+    final entries = _entries(document);
+    final profiles = entries
+        .where((entry) => entry['id'] != profileId)
+        .toList();
+    final adapter = _adapter;
+    if (adapter is RutokenTonAdapter) {
+      final forgotten = {
+        for (final entry in entries.where((item) => item['id'] == profileId))
+          for (final card in _cards(entry)) card.serial,
+      };
+      for (final entry in profiles) {
+        forgotten.removeAll(_cards(entry).map((card) => card.serial));
+      }
+      await RutokenTonVault(
+        adapter: adapter,
+        store: _store,
+      ).forgetCards(forgotten);
+    }
     document['profiles'] = profiles;
     if (document['selectedId'] == profileId) {
       final remaining = profiles.where((entry) => entry['state'] == 'active');

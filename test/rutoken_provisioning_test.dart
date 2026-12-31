@@ -175,6 +175,7 @@ void main() {
       adapter: adapter,
       store: store,
     ).profiles()).single;
+    expect(adapter.requiredEmptyMasterSlot, isTrue);
     expect(ton.serial, 'SERIAL-A');
     expect(ton.key.account.publicKeyHex, phoneTonPublicKey);
 
@@ -306,6 +307,7 @@ void main() {
     expect(adapter.closeCount, 1);
     expect(adapter.tonSeed, everyElement(0));
     final native = hex.encode(keys.tonPublicKeys[TonKeyScheme.native]!);
+    expect(adapter.requiredEmptyMasterSlot, isFalse);
     expect(profile.key.account.publicKeyHex, native);
     expect(profile.serial, 'SERIAL-A');
     expect(
@@ -1395,15 +1397,18 @@ class _TonProvisioningAdapter extends _ProvisioningAdapter
 
   final bool wrongTonKey;
   final calls = <String>[];
+  bool? requiredEmptyMasterSlot;
   Uint8List? tonSeed;
   Uint8List? tonPublicKey;
 
   @override
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
+    bool requireEmptyMasterSlot = false,
     required Uint8List seed,
     required Uint8List publicKey,
   }) async {
+    requiredEmptyMasterSlot = requireEmptyMasterSlot;
     calls.add('importTonKey');
     expect(seed, hasLength(32));
     tonSeed = seed;

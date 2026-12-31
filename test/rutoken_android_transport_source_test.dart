@@ -103,7 +103,18 @@ void main() {
     ).readAsStringSync();
 
     expect(runtime, contains('fun importWallet('));
-    expect(runtime, contains('findMasterKeys(open.session).isEmpty()'));
+    final guard = runtime.indexOf(
+      'requireEmptyMasterSlot && findMasterKeys(open.session).isNotEmpty()',
+    );
+    expect(guard, greaterThan(0));
+    expect(
+      runtime.indexOf('RutokenTonKeys(open.session).importKey'),
+      greaterThan(guard),
+    );
+    final masterImport = runtime.substring(
+      runtime.indexOf('private fun importWalletMaterial'),
+    );
+    expect(masterImport, contains('findMasterKeys(open.session).isNotEmpty()'));
     expect(runtime, contains('makeAttribute(CKA_VALUE, masterPrivateKey)'));
     expect(
       runtime,

@@ -63,8 +63,9 @@ internal class RutokenMethodChannel(
             "readTonKeys" -> execute(result) {
                 runtime.readTonKeys(call.requiredString("sessionId"))
             }
-            "importTonKey" -> execute(result) {
+            "importTonKey", "importWalletTonKey" -> execute(result) {
                 runtime.importTonKey(
+                    requireEmptyMasterSlot = call.method == "importWalletTonKey",
                     sessionId = call.requiredString("sessionId"),
                     seed = call.requiredBytes("seed"),
                     publicKey = call.requiredBytes("publicKey"),
@@ -117,6 +118,7 @@ internal class RutokenMethodChannel(
 
     private fun nativeErrorCode(error: Throwable): String {
         if (error is RutokenWrongCardException) return "rutoken_wrong_card"
+        if (error is RutokenWalletExistsException) return "rutoken_wallet_exists"
         if (error is RutokenTonKeyExistsException) return "rutoken_ton_key_exists"
         if (error is RutokenOperationCancelledException) return "rutoken_cancelled"
         if (error is RutokenWaitTimeoutException) return "rutoken_timeout"

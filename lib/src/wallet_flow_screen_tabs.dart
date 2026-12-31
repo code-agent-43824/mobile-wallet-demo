@@ -382,9 +382,8 @@ class _SettingsTab extends StatelessWidget {
     );
   }
 
-  /// Lists the wallets this phone holds — the phone vault and every registered
-  /// card — and switches between them. Cards share a storage name, so each row
-  /// carries its address and, when the card reported one, its serial.
+  /// One row per wallet. Cards with the same account share a row, with a
+  /// choice of which card to use for biometric PIN entry.
   void _showWalletSwitcher(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final style = PlatformStyle.of(context);
@@ -396,7 +395,7 @@ class _SettingsTab extends StatelessWidget {
       builder: (sheetContext) {
         final theme = Theme.of(sheetContext);
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(NocturneSpacing.gutter),
             child: FutureBuilder<_WalletSwitcherData>(
               future: _loadSwitcherData(),
@@ -476,13 +475,15 @@ class _SettingsTab extends StatelessWidget {
                                   Icons.circle_outlined,
                                   color: context.nocturne.textFaint,
                                 ),
-                          // Forgetting is per card and only offered for a card
-                          // the phone actually remembers.
+                          // Forget the entire local profile, including every
+                          // card registered to this wallet on this phone.
                           trailing: wallet.cardProfileId == null
                               ? null
                               : IconButton(
                                   icon: const Icon(Icons.delete_outline),
-                                  tooltip: l10n.walletsForgetCard,
+                                  tooltip: wallet.serials.length > 1
+                                      ? l10n.walletsForgetCards
+                                      : l10n.walletsForgetCard,
                                   onPressed: () =>
                                       _confirmForgetCard(sheetContext, wallet),
                                 ),
@@ -544,9 +545,8 @@ class _SettingsTab extends StatelessWidget {
     return serial == null ? address : '$address\n${l10n.walletsSerial(serial)}';
   }
 
-  /// Forgetting a card drops the phone's record of it. The card keeps its key,
-  /// so this is reversible by connecting it again — the confirmation says so
-  /// rather than warning about loss that does not happen.
+  /// Confirm how many physical cards the phone will forget. Their keys
+  /// stay on the cards and can be registered again.
   Future<void> _confirmForgetCard(
     BuildContext sheetContext,
     SwitchableWallet wallet,
@@ -574,7 +574,11 @@ class _SettingsTab extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.walletsForgetCard),
+            child: Text(
+              wallet.serials.length > 1
+                  ? l10n.walletsForgetCards
+                  : l10n.walletsForgetCard,
+            ),
           ),
         ],
       ),

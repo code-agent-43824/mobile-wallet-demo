@@ -15,6 +15,7 @@ import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/app_version.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
 import 'package:mobile_wallet_demo/src/key_storage/secure_key_value_store.dart';
+import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
 import 'package:mobile_wallet_demo/src/transactions/transaction_service.dart';
 
 import '../qa170/transfer_checks.dart';
@@ -188,6 +189,7 @@ class _FailingBroadcaster implements TransactionBroadcaster {
 /// A card that already holds the supported key: adoption reads its public
 /// account and nothing else.
 class _ReadyCardAdapter implements RutokenNativeAdapter {
+  String? serial;
   static const String address = '0x2222222222222222222222222222222222222222';
 
   @override
@@ -207,6 +209,7 @@ class _ReadyCardAdapter implements RutokenNativeAdapter {
   Future<RutokenNativeSession> openSession({required String pin}) async =>
       RutokenNativeSession(
         id: 'ready',
+        serial: serial,
         openedAtUtc: DateTime.utc(2026, 10, 24),
       );
 
@@ -319,6 +322,58 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'one wallet row selects a different physical card for biometrics',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = InMemorySecureKeyValueStore();
+      final adapter = _ReadyCardAdapter();
+      final service = RutokenProvisioningService(
+        adapter: adapter,
+        store: store,
+      );
+      for (final value in ['RT-001', 'RT-002']) {
+        adapter.serial = value;
+        await service.adoptExisting(pin: '1234');
+      }
+      await tester.pumpWidget(
+        MobileWalletDemoApp(
+          locale: const Locale('ru'),
+          store: store,
+          blockchainProvider: _FakeBlockchainProvider(),
+          rutokenNativeAdapter: adapter,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Настройки').last);
+      await tester.pumpAndSettle();
+      final switcher = find.text('Переключить кошелёк');
+      await tester.ensureVisible(switcher);
+      await tester.pumpAndSettle();
+      await tester.tap(switcher);
+      await tester.pumpAndSettle();
+      final forgetAll = find.byTooltip('Забыть все карты кошелька');
+      expect(forgetAll, findsOneWidget);
+      await tester.tap(forgetAll);
+      await tester.pumpAndSettle();
+      expect(find.text('Забыть все карты этого кошелька?'), findsOneWidget);
+      expect(find.text('Забыть все карты кошелька'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+      final choice = find.text('Карта для биометрии · RT-002');
+      expect(choice, findsOneWidget);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'RT-001'),
+      );
+      await tester.pumpAndSettle();
+      expect((await service.loadSelectedProfile())!.serial, 'RT-001');
+      expect((await service.loadProfiles()).single.cards, hasLength(2));
+    },
+  );
 
   testWidgets('another card is added from its own screen, one sheet deep', (
     WidgetTester tester,

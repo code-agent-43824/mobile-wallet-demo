@@ -1,11 +1,14 @@
 import 'package:bip32/bip32.dart' as bip32;
 import 'package:flutter/services.dart';
+import 'package:web3dart/web3dart.dart' show hexToBytes;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_wallet_demo/src/airgap/account_export.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_hd.dart';
 import 'package:mobile_wallet_demo/src/bitcoin/bitcoin_network.dart';
 import 'package:mobile_wallet_demo/src/errors/app_error.dart';
 import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
+import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
+import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapter.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_ton_vault.dart';
@@ -99,7 +102,11 @@ void main() {
           return [
             {
               'keyId': Uint8List.fromList([serial == 'A' ? 1 : 2]),
-              'publicKey': ton,
+              'publicKey': failure == 'ton'
+                  ? hexToBytes(
+                      'f6c450a16bb1c514e22f1977e390a3025599aa1e7b00068a6aacf2119484c1bd',
+                    )
+                  : ton,
               'generatedOnCard': true,
             },
           ];
@@ -111,6 +118,147 @@ void main() {
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('legacy bridge and invalid sizes cannot issue a set command', () async {
+    await expectLater(
+      service.beginSet(cardCount: 2, pin: '1234'),
+      throwsA(isA<RutokenNativeException>()),
+    );
+    final hardware = _SetAdapter(channel: channel);
+    final setup = RutokenProvisioningService(adapter: hardware, store: store);
+    for (final count in [0, 1, 4]) {
+      await expectLater(
+        setup.beginSet(cardCount: count, pin: '1234'),
+        throwsArgumentError,
+      );
+    }
+    await expectLater(
+      setup.beginSet(cardCount: 2, pin: ''),
+      throwsA(isA<RutokenNativeException>()),
+    );
+    expect(calls, isEmpty);
+    expect(hardware.starts, isEmpty);
+    for (final state in [
+      RutokenSetState.standalone,
+      RutokenSetState.finalized,
+    ]) {
+      hardware.state = state;
+      await expectLater(
+        setup.beginSet(cardCount: 2, pin: '1234'),
+        throwsA(isA<CodedError>()),
+      );
+    }
+    expect(hardware.starts, isEmpty);
+    expect(calls, [
+      'openSession',
+      'closeSession',
+      'openSession',
+      'closeSession',
+    ]);
+  });
+
+  for (final size in [2, 3]) {
+    test(
+      'start a $size-card set without a phrase or activating an unfinished wallet',
+      () async {
+        final hardware = _SetAdapter(channel: channel);
+        final setup = RutokenProvisioningService(
+          adapter: hardware,
+          store: store,
+        );
+        await setup.beginSet(cardCount: size, pin: '1234');
+        expect(hardware.starts, [size]);
+        expect(calls, ['openSession', 'closeSession']);
+        expect(await store.read('rutoken.public_account.v1'), isNull);
+        final unfinished = throwsA(
+          isA<VaultFailure>().having(
+            (e) => e.errorCode,
+            'code',
+            AppErrorCode.cardSetUnfinished,
+          ),
+        );
+        await expectLater(
+          setup.beginSet(cardCount: size, pin: '1234'),
+          unfinished,
+        );
+        await expectLater(setup.adoptExisting(pin: '1234'), unfinished);
+        await expectLater(
+          RutokenCustodyBackend(
+            adapter: hardware,
+          ).openSigningSession(pin: '1234'),
+          unfinished,
+        );
+        await expectLater(
+          RutokenTonVault(adapter: hardware, store: store).adopt(pin: '1234'),
+          unfinished,
+        );
+        expect(hardware.starts, [size]);
+        expect(
+          calls.where(
+            (method) => method != 'openSession' && method != 'closeSession',
+          ),
+          isEmpty,
+        );
+        expect(calls.where((method) => method == 'closeSession'), hasLength(5));
+        expect(await setup.loadProfiles(), isEmpty);
+        // The card is authoritative after restarting. This test simulates
+        // completion by hardware, not an app-driven exchange protocol.
+        hardware.state = RutokenSetState.finalized;
+        failure = 'legacy';
+        await expectLater(
+          setup.adoptExisting(pin: '1234'),
+          throwsA(isA<RutokenNativeException>()),
+        );
+        expect(await setup.loadProfiles(), isEmpty);
+        failure = null;
+        await RutokenProvisioningService(
+          adapter: hardware,
+          store: store,
+        ).adoptExisting(pin: '1234');
+        expect((await setup.loadProfiles()).single.cards.single.serial, 'A');
+        expect(await setup.loadPublicAccount(), isNotNull);
+        expect(hardware.starts, [size]);
+      },
+    );
+  }
+
+  test(
+    'a finalized or incomplete card cannot be overwritten by phrase import',
+    () async {
+      final hardware = _SetAdapter(channel: channel);
+      final setup = RutokenProvisioningService(adapter: hardware, store: store);
+      for (final state in [
+        RutokenSetState.unfinished,
+        RutokenSetState.finalized,
+      ]) {
+        hardware.state = state;
+        await expectLater(
+          setup.provision(
+            mnemonic:
+                'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+            passphrase: '',
+            pin: '1234',
+          ),
+          throwsA(
+            isA<VaultFailure>().having(
+              (e) => e.errorCode,
+              'code',
+              state == RutokenSetState.unfinished
+                  ? AppErrorCode.cardSetUnfinished
+                  : AppErrorCode.cardSetFinalized,
+            ),
+          ),
+        );
+      }
+      expect(calls, [
+        'openSession',
+        'closeSession',
+        'openSession',
+        'closeSession',
+      ]);
+      expect(await store.read('rutoken.public_account.v1'), isNull);
+    },
+  );
 
   test(
     'a fresh phone reads ETH export, all Bitcoin accounts and TON in one tap',
@@ -167,6 +315,11 @@ void main() {
       );
       expect(await vault.wallets(), hasLength(1));
       expect((await vault.profiles()).map((p) => p.key.idHex), ['01', '02']);
+      final unrelated = (await vault.profiles()).first.key;
+      await vault.remember('other-card', unrelated);
+      await reopened.forgetProfile((await reopened.loadProfiles()).single.id);
+      expect((await vault.profiles()).single.serial, 'other-card');
+      expect(await reopened.loadProfiles(), isEmpty);
     },
   );
 
@@ -194,6 +347,35 @@ void main() {
       },
     );
   }
+
+  test(
+    'a finalized set must agree on TON as well as ETH and Bitcoin',
+    () async {
+      final hardware = _SetAdapter(channel: channel)
+        ..state = RutokenSetState.finalized;
+      final setup = RutokenProvisioningService(adapter: hardware, store: store);
+      await setup.adoptExisting(pin: '1234');
+      serial = 'B';
+      failure = 'ton';
+      await expectLater(
+        setup.adoptExisting(pin: '5678'),
+        throwsA(
+          isA<RutokenNativeException>().having(
+            (error) => error.errorCode,
+            'code',
+            AppErrorCode.cardAddressMismatch,
+          ),
+        ),
+      );
+      expect((await setup.loadProfiles()).single.cards.single.serial, 'A');
+      failure = null;
+      await setup.adoptExisting(pin: '5678');
+      expect(
+        (await setup.loadProfiles()).single.cards.map((card) => card.serial),
+        ['A', 'B'],
+      );
+    },
+  );
 
   test(
     'a conflicting master or Bitcoin origin cannot overwrite a known wallet',
@@ -245,4 +427,25 @@ void main() {
       expect(await store.read(BitcoinKeyStore.storageKey), isNotNull);
     },
   );
+}
+
+class _SetAdapter extends MethodChannelRutokenNativeAdapter
+    implements RutokenSetAdapter {
+  _SetAdapter({required super.channel});
+  RutokenSetState state = RutokenSetState.canStart;
+  final starts = <int>[];
+
+  @override
+  Future<RutokenSetState> readSetState(RutokenNativeSession session) async =>
+      state;
+
+  @override
+  Future<void> startSetWithMasters(
+    RutokenNativeSession session, {
+    required int cardCount,
+  }) async {
+    expect(session.serial, 'A');
+    starts.add(cardCount);
+    state = RutokenSetState.unfinished;
+  }
 }

@@ -327,14 +327,14 @@ class MethodChannelRutokenNativeAdapter
   @override
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
+    bool requireEmptyMasterSlot = false,
     required Uint8List seed,
     required Uint8List publicKey,
   }) async => _tonKey(
-    await _invokeMap('importTonKey', {
-      'sessionId': session.id,
-      'seed': seed,
-      'publicKey': publicKey,
-    }),
+    await _invokeMap(
+      requireEmptyMasterSlot ? 'importWalletTonKey' : 'importTonKey',
+      {'sessionId': session.id, 'seed': seed, 'publicKey': publicKey},
+    ),
   );
 
   @override
@@ -420,7 +420,8 @@ class MethodChannelRutokenNativeAdapter
       'rutoken_pin_invalid' => AppErrorCode.cardPinInvalid,
       'rutoken_pin_locked' => AppErrorCode.cardPinLocked,
       'rutoken_nfc_lost' => AppErrorCode.cardNfcLost,
-      'rutoken_ton_key_exists' => AppErrorCode.walletAlreadyExists,
+      'rutoken_ton_key_exists' ||
+      'rutoken_wallet_exists' => AppErrorCode.cardAlreadyConfigured,
       _ => AppErrorCode.cardNativeFailure,
     };
     return RutokenNativeException.coded(errorCode, code: error.code);

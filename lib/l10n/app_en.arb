@@ -626,6 +626,7 @@
     }
   },
   "walletsBiometricCard": "Card for biometrics",
+  "walletsForgetCards": "Forget all cards for this wallet",
   "walletsForgetCardsTitle": "Forget all cards for this wallet?",
   "walletsForgetCardsBody": "The app will remove the wallet profile and the saved PINs for all its cards. The cards will keep their keys.",
   "walletsForgetCard": "Forget the card",
@@ -693,6 +694,10 @@
   "errCardNotRegistered": "This card is not registered on this phone.",
   "errCardDataCorrupted": "The saved card data is corrupt.",
   "errCardNoAccountXpub": "Export requires the account public key. Connect your existing card again. Some cards cannot provide this key.",
+  "errCardAlreadyConfigured": "This card already contains keys. Connect the existing card or choose an empty card for import.",
+  "errCardSetUnavailable": "This card cannot start a new set.",
+  "errCardSetUnfinished": "Card setup is incomplete. Finish setting up the set before using this wallet.",
+  "errCardSetFinalized": "This card already belongs to a completed set. Use another card for a new wallet.",
   "errCardWrongCard": "Unexpected card. Check the selected wallet and the card chosen for biometrics.",
   "errQrCameraUnavailable": "Camera scanning is unavailable — load the QR from a file.",
   "errQrCameraOpenFailed": "Could not open the camera.",

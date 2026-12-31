@@ -532,6 +532,7 @@ class WalletFlowController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _pendingRutokenBiometricPin = null;
     _pairingWatch?.cancel();
     unawaited(_walletConnectProposalSub.cancel());
     unawaited(_walletConnectSessionsSub.cancel());
@@ -634,6 +635,7 @@ class WalletFlowController extends ChangeNotifier {
         final session = await adapter.openSession(pin: pin);
         Object? primaryFailure;
         try {
+          await adapter.checkCardAccess(session);
           final account = await adapter.readAccountDescriptor(session);
           if (account == null) {
             throw const RutokenNativeException.coded(
@@ -782,8 +784,8 @@ class WalletFlowController extends ChangeNotifier {
     });
   }
 
-  /// Drops what the phone remembers about one card. The card and its key are
-  /// untouched; it can be connected again later.
+  /// Removes the local wallet profile and the PIN bindings for all its
+  /// cards. The cards can be connected again later.
   ///
   /// Forgetting the active card leaves the app on whatever wallet the store
   /// falls back to, so the reload runs through the same path as a switch.
@@ -1383,7 +1385,8 @@ class WalletFlowController extends ChangeNotifier {
     await _runBusy(
       _messages.busyTapExistingCard,
       () async {
-        final account = await provisioning.adoptExisting(pin: pin);
+        final wallet = await provisioning.connectCard(pin: pin);
+        final account = wallet.account;
         await _backendRegistry.selectBackend(backend.backendId);
         await _store.write(_rutokenRegistrationStorageKey, '1');
         _selectedBackendId = backend.backendId;
@@ -1403,7 +1406,7 @@ class WalletFlowController extends ChangeNotifier {
         _pendingRutokenBiometricPin = null;
         _biometricsAvailable = await backend.isBiometricUnlockAvailable();
         _biometricsEnabled = await backend.isBiometricUnlockEnabled();
-        await _queueRutokenBiometricOffer(pin);
+        await _queueRutokenBiometricOffer(pin, account, wallet.serial);
       },
       onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
       awaitingCard: true,
@@ -1452,7 +1455,7 @@ class WalletFlowController extends ChangeNotifier {
         _pendingRutokenBiometricPin = null;
         _biometricsAvailable = await backend.isBiometricUnlockAvailable();
         _biometricsEnabled = await backend.isBiometricUnlockEnabled();
-        await _queueRutokenBiometricOffer(pin);
+        await _queueRutokenBiometricOffer(pin, result.account, result.serial);
       },
       onCancel: _rutokenNativeAdapter?.cancelPendingOperation,
       awaitingCard: true,
@@ -1483,14 +1486,23 @@ class WalletFlowController extends ChangeNotifier {
     );
   }
 
-  Future<void> _queueRutokenBiometricOffer(String pin) async {
-    final card = await _rutokenBackend?.biometricCard();
+  Future<void> _queueRutokenBiometricOffer(
+    String pin,
+    WalletAccountDescriptor account,
+    String? serial,
+  ) async {
+    if (serial == null || serial.trim().isEmpty) return;
+    final card = (
+      address: account.address.toLowerCase(),
+      serial: serial.trim(),
+    );
     final store = _rutokenBiometricPinStore;
-    if (card == null ||
-        store == null ||
+    if (store == null ||
         pin.isEmpty ||
         _pendingRutokenBiometricPin != null ||
-        !await store.shouldOffer(card)) {
+        !await store.shouldOffer(card) ||
+        await _rutokenBackend?.biometricCard() != card ||
+        _disposed) {
       return;
     }
     _pendingRutokenBiometricPin = (card: card, pin: pin);
@@ -2007,13 +2019,11 @@ class WalletFlowController extends ChangeNotifier {
             if (!useBiometrics &&
                 backend is RutokenCustodyBackend &&
                 openedSession is RutokenSigningSession) {
-              final selected = await backend.biometricCard();
-              if (selected != null &&
-                  selected.serial == openedSession.serial &&
-                  selected.address ==
-                      openedSession.account.address.toLowerCase()) {
-                await _queueRutokenBiometricOffer(pin!);
-              }
+              await _queueRutokenBiometricOffer(
+                pin!,
+                openedSession.account,
+                openedSession.serial,
+              );
             }
             return;
           }

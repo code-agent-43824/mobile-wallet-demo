@@ -36,6 +36,7 @@ abstract interface class RutokenTonAdapter implements RutokenNativeAdapter {
   Future<List<RutokenTonKey>> readTonKeys(RutokenNativeSession session);
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
+    bool requireEmptyMasterSlot = false,
     required Uint8List seed,
     required Uint8List publicKey,
   });
@@ -132,7 +133,7 @@ final class RutokenTonVault {
       throw const VaultFailure.coded(AppErrorCode.cardAddressMismatch);
     }
     return (await _register(serial, [key])).single;
-  });
+  }, importing: true);
 
   /// Remembers the TON key that writing the wallet's phrase put on the card
   /// [serial] (`RutokenProvisioningService.provision`).
@@ -214,25 +215,37 @@ final class RutokenTonVault {
       ...added,
     ];
     _assertActive();
-    await _store.write(
-      storageKey,
-      jsonEncode([
-        for (final item in updated)
-          {
-            'serial': item.serial,
-            'id': item.key.idHex,
-            'publicKey': item.key.account.publicKeyHex,
-            'generatedOnCard': item.key.generatedOnCard,
-          },
-      ]),
-    );
+    await _save(updated);
     return added;
   }
 
+  /// Remove only this phone's bindings. Another card may still back the
+  /// very same TON public key, and its CKA_ID must remain usable.
+  Future<void> forgetCards(Set<String> serials) async {
+    if (serials.isEmpty) return;
+    final known = await profiles();
+    final remaining = known.where((p) => !serials.contains(p.serial)).toList();
+    if (known.length != remaining.length) await _save(remaining);
+  }
+
+  Future<void> _save(List<RutokenTonProfile> updated) => _store.write(
+    storageKey,
+    jsonEncode([
+      for (final item in updated)
+        {
+          'serial': item.serial,
+          'id': item.key.idHex,
+          'publicKey': item.key.account.publicKeyHex,
+          'generatedOnCard': item.key.generatedOnCard,
+        },
+    ]),
+  );
+
   Future<T> _withSession<T>(
     String pin,
-    Future<T> Function(RutokenNativeSession, String) use,
-  ) => _operation(() => _openSession(pin, use));
+    Future<T> Function(RutokenNativeSession, String) use, {
+    bool importing = false,
+  }) => _operation(() => _openSession(pin, use, importing: importing));
 
   Future<T> _operation<T>(Future<T> Function() use) async {
     if (_busy) throw const VaultFailure.coded(AppErrorCode.cardNativeFailure);
@@ -249,8 +262,9 @@ final class RutokenTonVault {
 
   Future<T> _openSession<T>(
     String pin,
-    Future<T> Function(RutokenNativeSession, String) use,
-  ) async {
+    Future<T> Function(RutokenNativeSession, String) use, {
+    required bool importing,
+  }) async {
     if (pin.isEmpty) throw const VaultFailure.coded(AppErrorCode.cardPinEmpty);
     _assertActive();
     final session = await _adapter.openSession(pin: pin);
@@ -261,6 +275,8 @@ final class RutokenTonVault {
       if (serial == null || serial.isEmpty) {
         throw const VaultFailure.coded(AppErrorCode.cardProfileUnsupported);
       }
+      await _adapter.checkCardAccess(session, importing: importing);
+      _assertActive();
       return await use(session, serial);
     } catch (error) {
       primaryFailure = error;

@@ -441,6 +441,7 @@ class _Card implements RutokenTonAdapter {
   @override
   Future<RutokenTonKey> importTonKey({
     required RutokenNativeSession session,
+    bool requireEmptyMasterSlot = false,
     required Uint8List seed,
     required Uint8List publicKey,
   }) async {

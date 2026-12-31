@@ -50,6 +50,10 @@ enum AppErrorCode {
   cardDataCorrupted,
   cardNoAccountXpub,
   cardWrongCard,
+  cardAlreadyConfigured,
+  cardSetUnavailable,
+  cardSetUnfinished,
+  cardSetFinalized,
 
   // QR and BC-UR.
   qrCameraUnavailable,

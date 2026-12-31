@@ -149,6 +149,41 @@ abstract interface class RutokenNativeAdapter {
   Future<void> closeSession(RutokenNativeSession session);
 }
 
+/// Application decisions reported by an adapter with hardware set support.
+/// These are not wire values. No exchange state is persisted by the app.
+enum RutokenSetState { standalone, canStart, unfinished, finalized }
+
+/// Firmware-specific capability. A provider must check eligibility again
+/// inside the command and generate both masters on the first card. There is
+/// no way to supply a seed or receive private key bytes through this API.
+abstract interface class RutokenSetAdapter implements RutokenNativeAdapter {
+  Future<RutokenSetState> readSetState(RutokenNativeSession session);
+  Future<void> startSetWithMasters(
+    RutokenNativeSession session, {
+    required int cardCount,
+  });
+}
+
+extension RutokenCardAccess on RutokenNativeAdapter {
+  /// Only the card can say that the exchange is complete. A legacy adapter
+  /// has no command to start an exchange in the first place.
+  Future<RutokenSetState> checkCardAccess(
+    RutokenNativeSession session, {
+    bool importing = false,
+  }) async {
+    final adapter = this;
+    if (adapter is! RutokenSetAdapter) return RutokenSetState.standalone;
+    final state = await adapter.readSetState(session);
+    if (state == RutokenSetState.unfinished) {
+      throw const VaultFailure.coded(AppErrorCode.cardSetUnfinished);
+    }
+    if (importing && state == RutokenSetState.finalized) {
+      throw const VaultFailure.coded(AppErrorCode.cardSetFinalized);
+    }
+    return state;
+  }
+}
+
 /// Only transports checking the token *before* login can use a saved PIN.
 /// A distinct operation prevents older bridges from ignoring the check.
 abstract interface class RutokenBoundSessionAdapter
@@ -291,6 +326,7 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
     final native = await _adapter.openSession(pin: pin);
     Object? primaryFailure;
     try {
+      await _adapter.checkCardAccess(native);
       final account = await _adapter.readAccountDescriptor(native);
       if (account == null) {
         throw StateError('Rutoken does not contain a configured wallet.');
@@ -348,9 +384,12 @@ class RutokenCustodyBackend implements WalletCustodyBackend {
     RutokenPinBinding? expected,
   }) async {
     try {
-      if (expected != null && native.serial != expected.serial) {
+      if (expected != null &&
+          (native.serial != expected.serial ||
+              await biometricCard() != expected)) {
         throw const VaultFailure.coded(AppErrorCode.cardWrongCard);
       }
+      await _adapter.checkCardAccess(native);
       final account = await _adapter.readAccountDescriptor(native);
       if (account == null) {
         throw StateError('Rutoken does not contain a configured wallet.');
