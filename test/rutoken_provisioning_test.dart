@@ -16,6 +16,7 @@ import 'package:mobile_wallet_demo/src/key_storage/bitcoin_key_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/custody_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/key_storage_backend.dart';
 import 'package:mobile_wallet_demo/src/key_storage/phone_secure_vault.dart';
+import 'package:mobile_wallet_demo/src/key_storage/public_wallet_records.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_biometric_pin_store.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_method_channel_adapter.dart';
 import 'package:mobile_wallet_demo/src/key_storage/rutoken_provisioning.dart';
@@ -198,6 +199,106 @@ void main() {
     ].join();
     expect(records, isNot(contains(phoneTestPhrase.split(' ').first)));
   });
+
+  for (final stop in [
+    BitcoinKeyStore.storageKey,
+    RutokenTonVault.storageKey,
+    PublicWalletRecords.profiles,
+    PublicWalletRecords.journal,
+  ]) {
+    test('resumes verified registration after interruption at $stop', () async {
+      final store = _InterruptedStore(stop);
+      final adapter = _TonProvisioningAdapter();
+      final service = RutokenProvisioningService(
+        adapter: adapter,
+        store: store,
+      );
+      await expectLater(
+        service.provision(
+          mnemonic: phoneTestPhrase,
+          passphrase: '',
+          pin: '1234',
+        ),
+        throwsStateError,
+      );
+      final journal = store.values[PublicWalletRecords.journal]!;
+      expect(journal, isNot(contains(phoneTestPhrase)));
+      expect(journal, isNot(contains(hex.encode(adapter.masterCopy!))));
+      final before = jsonDecode(store.values[PublicWalletRecords.profiles]!);
+      if (stop != PublicWalletRecords.journal) {
+        expect(before['selectedId'], isNull);
+        expect(before['profiles'].single['state'], 'pending');
+      }
+      final reopened = InMemorySecureKeyValueStore();
+      for (final entry in store.values.entries) {
+        await reopened.write(entry.key, entry.value);
+      }
+      final ton = RutokenTonVault(adapter: adapter, store: reopened);
+      // A different screen may access these records first at startup.
+      expect(
+        (await ton.profiles()).single.key.account.publicKeyHex,
+        phoneTonPublicKey,
+      );
+      final connected = RutokenProvisioningService(
+        adapter: adapter,
+        store: reopened,
+      );
+      final wallet = (await connected.loadSelectedProfile())!;
+      expect(wallet.serial, 'SERIAL-A');
+      expect(
+        await BitcoinKeyStore(store: reopened).read(walletAddress: wallet.id),
+        isNotNull,
+      );
+      expect(await reopened.read(PublicWalletRecords.journal), isNull);
+      expect(adapter.importCount, 1);
+      expect(adapter.openCount, 1);
+    });
+  }
+
+  test(
+    'a stale commit cannot replace later records or publish a partial wallet',
+    () async {
+      final store = _InterruptedStore(BitcoinKeyStore.storageKey);
+      final adapter = _TonProvisioningAdapter();
+      final service = RutokenProvisioningService(
+        adapter: adapter,
+        store: store,
+      );
+      await expectLater(
+        service.provision(
+          mnemonic: phoneTestPhrase,
+          passphrase: '',
+          pin: '1234',
+        ),
+        throwsStateError,
+      );
+      store.values[RutokenTonVault.storageKey] = '[]';
+      final snapshot = Map.of(store.values);
+      await expectLater(service.loadProfiles(), throwsA(isA<VaultFailure>()));
+      expect(store.values, snapshot);
+      store.values[PublicWalletRecords.journal] = '{broken';
+      await expectLater(service.loadProfiles(), throwsA(isA<VaultFailure>()));
+      expect(store.values[BitcoinKeyStore.storageKey], isNull);
+    },
+  );
+
+  test(
+    'refuses corrupt Bitcoin data before writing anything to the card',
+    () async {
+      final store = _RecordingStore();
+      store.values[BitcoinKeyStore.storageKey] = 'broken';
+      final adapter = _TonProvisioningAdapter();
+      await expectLater(
+        RutokenProvisioningService(
+          adapter: adapter,
+          store: store,
+        ).provision(mnemonic: phoneTestPhrase, passphrase: '', pin: '1234'),
+        throwsA(isA<VaultFailure>()),
+      );
+      expect(adapter.openCount, 0);
+      expect(store.values, {BitcoinKeyStore.storageKey: 'broken'});
+    },
+  );
 
   test('writes the TON key of the scheme the user chose', () async {
     final adapter = _TonProvisioningAdapter();
@@ -1444,6 +1545,24 @@ class _TonProvisioningAdapter extends _ProvisioningAdapter
     required Uint8List keyId,
     required Uint8List hash,
   }) => throw UnimplementedError();
+}
+
+class _InterruptedStore extends _RecordingStore {
+  _InterruptedStore(this.stop);
+  final String stop;
+  @override
+  Future<void> write(String key, String value) {
+    if (values.containsKey(PublicWalletRecords.journal) && key == stop) {
+      throw StateError('interrupted write');
+    }
+    return super.write(key, value);
+  }
+
+  @override
+  Future<void> delete(String key) {
+    if (key == stop) throw StateError('interrupted delete');
+    return super.delete(key);
+  }
 }
 
 class _RecordingStore implements SecureKeyValueStore {

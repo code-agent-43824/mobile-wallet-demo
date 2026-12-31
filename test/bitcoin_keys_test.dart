@@ -194,6 +194,66 @@ void main() {
     );
   });
 
+  test('corrupt Bitcoin documents and entries are never overwritten', () async {
+    final store = InMemorySecureKeyValueStore();
+    final keyStore = BitcoinKeyStore(store: store);
+    final keys = BitcoinWalletKeys(
+      accounts: BitcoinAccountKey.allFromRoot(_root),
+    );
+    final address = _ethAddress.toLowerCase();
+    for (final raw in [
+      '{',
+      '[]',
+      'null',
+      '{"$address": null}',
+      '{"$address": {"accounts":[]}}',
+    ]) {
+      await store.write(BitcoinKeyStore.storageKey, raw);
+      final corrupt = throwsA(
+        isA<VaultFailure>().having(
+          (e) => e.errorCode,
+          'code',
+          AppErrorCode.vaultCorrupt,
+        ),
+      );
+      await expectLater(keyStore.read(walletAddress: address), corrupt);
+      await expectLater(
+        keyStore.remember(walletAddress: address, keys: keys),
+        corrupt,
+      );
+      await expectLater(
+        keyStore.rememberLegacyUse(
+          walletAddress: address,
+          scannedKeys: keys,
+          chain: BitcoinChain.mainnet,
+          used: false,
+        ),
+        corrupt,
+      );
+      await expectLater(keyStore.forget(walletAddress: address), corrupt);
+      expect(await store.read(BitcoinKeyStore.storageKey), raw);
+    }
+  });
+
+  test('simultaneous public updates preserve both wallets', () async {
+    final store = InMemorySecureKeyValueStore();
+    final keys = BitcoinWalletKeys(
+      accounts: BitcoinAccountKey.allFromRoot(_root),
+    );
+    await Future.wait([
+      for (final address in ['a', 'b'])
+        BitcoinKeyStore(
+          store: store,
+        ).remember(walletAddress: address, keys: keys),
+    ]);
+    for (final address in ['a', 'b']) {
+      expect(
+        await BitcoinKeyStore(store: store).read(walletAddress: address),
+        isNotNull,
+      );
+    }
+  });
+
   test('keys are filed by wallet and forgotten with what was kept', () async {
     final store = InMemorySecureKeyValueStore();
     final keyStore = BitcoinKeyStore(store: store);

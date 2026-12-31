@@ -87,6 +87,18 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadWallet();
+    } catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = failure;
+      });
+    }
+  }
+
+  Future<void> _loadWallet() async {
     final wallet = _controller.isBitcoinAvailable
         ? _controller.summary?.address
         : null;
@@ -464,7 +476,13 @@ class _BitcoinWalletPageState extends State<_BitcoinWalletPage> {
                     children: [
                       if (!_controller.isBitcoinAvailable)
                         Text(l10n.btcUnavailable)
-                      else ...[
+                      else if (keys == null && error != null) ...[
+                        _ErrorBanner(message: describeError(l10n, error)),
+                        TextButton(
+                          onPressed: _load,
+                          child: Text(l10n.actionRetry),
+                        ),
+                      ] else ...[
                         InputDecorator(
                           decoration: const InputDecoration(),
                           child: DropdownButtonHideUnderline(

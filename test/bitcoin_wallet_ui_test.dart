@@ -130,6 +130,37 @@ void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
 
+  testWidgets(
+    'corrupt Bitcoin data offers retry without replacing the wallet',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = InMemorySecureKeyValueStore();
+      await tester.runAsync(() async {
+        final vault = PhoneSecureVault(store: store);
+        await vault.importWallet(mnemonic: bitcoinTestMnemonic, pin: '1234');
+        vault.lock();
+        await store.write(BitcoinKeyStore.storageKey, '{broken');
+      });
+      await tester.pumpWidget(
+        MobileWalletDemoApp(
+          locale: const Locale('ru'),
+          store: store,
+          blockchainProvider: _FakeBlockchainProvider(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('Ethereum Mainnet'));
+      await _tap(tester, find.text('Bitcoin'));
+      expect(
+        find.text('Данные кошелька на телефоне повреждены или не читаются.'),
+        findsOne,
+      );
+      expect(find.text('Включить Bitcoin'), findsNothing);
+      expect(await store.read(BitcoinKeyStore.storageKey), '{broken');
+    },
+  );
+
   testWidgets('Bitcoin exports and signs offline before the first read', (
     tester,
   ) async {

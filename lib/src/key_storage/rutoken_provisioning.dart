@@ -14,6 +14,7 @@ import '../phrase/wallet_phrase.dart';
 import 'bitcoin_key_store.dart';
 import 'custody_backend.dart';
 import 'key_derivation.dart';
+import 'public_wallet_records.dart';
 import 'rutoken_hardware_wallet.dart';
 import 'rutoken_method_channel_adapter.dart';
 import 'rutoken_ton_vault.dart';
@@ -79,7 +80,7 @@ class RutokenProvisioningService {
 
   static const String accountPath = RutokenEthereumAdapter.accountPath;
   static const String addressPath = RutokenEthereumAdapter.addressPath;
-  static const String _metadataKey = 'rutoken.public_account.v1';
+  static const String _metadataKey = PublicWalletRecords.profiles;
 
   final RutokenNativeAdapter _adapter;
   final SecureKeyValueStore _store;
@@ -168,6 +169,12 @@ class RutokenProvisioningService {
         parentFingerprint: accountNode.parentFingerprint,
       );
 
+      // Refuse unreadable local records before the first irreversible card
+      // write. Repeat the checks against the latest records at publication.
+      await BitcoinKeyStore(store: _store).read(walletAddress: expectedAddress);
+      if (tonAdapter != null) {
+        await RutokenTonVault(adapter: tonAdapter, store: _store).profiles();
+      }
       final session = await _adapter.openSession(pin: pin);
       // The token's own identity, reported when the session opened. Recorded so
       // the picker can tell two cards apart by more than their address.
@@ -227,22 +234,30 @@ class RutokenProvisioningService {
         sourceFingerprint: publicAccount.sourceFingerprint,
         parentFingerprint: publicAccount.parentFingerprint,
       );
-      await _writeMetadata(
-        verifiedPublicAccount,
-        state: 'active',
-        serial: serial,
-        label: tokenLabel,
-      );
-      await BitcoinKeyStore(store: _store).remember(
-        walletAddress: imported.address,
-        keys: BitcoinWalletKeys(accounts: bitcoinAccounts),
-      );
-      if (tonKey != null) {
-        await RutokenTonVault(
-          adapter: tonAdapter!,
-          store: _store,
-        ).remember(serial!, tonKey);
-      }
+      await PublicWalletRecords.run(_store, (records) async {
+        final bitcoinStore = BitcoinKeyStore(store: records);
+        final known = await bitcoinStore.read(walletAddress: expectedAddress);
+        await bitcoinStore.remember(
+          walletAddress: expectedAddress,
+          keys: BitcoinWalletKeys(
+            accounts: bitcoinAccounts,
+            legacyUsed: known?.legacyUsed ?? const {},
+          ),
+        );
+        if (tonKey != null) {
+          await RutokenTonVault(
+            adapter: tonAdapter!,
+            store: records,
+          ).remember(serial!, tonKey);
+        }
+        await _writeMetadata(
+          verifiedPublicAccount,
+          state: 'active',
+          serial: serial,
+          label: tokenLabel,
+          records: records,
+        );
+      });
       if (closeError != null) {
         Error.throwWithStackTrace(closeError, closeStackTrace!);
       }
@@ -352,48 +367,52 @@ class RutokenProvisioningService {
       pin,
       (session) => RutokenHardwareWallet.read(_adapter, session),
     );
-    final address = wallet.account.address;
-    final id = RutokenCardProfile.idForAddress(address);
-    final previous = (await loadProfiles())
-        .where((profile) => profile.id == id)
-        .singleOrNull;
-    final bitcoinStore = BitcoinKeyStore(store: _store);
-    final savedKeys = await bitcoinStore.read(walletAddress: address);
-    wallet.verifyAgainst(previous?.publicAccount, savedKeys);
-    final tonVault = _adapter is RutokenTonAdapter
-        ? RutokenTonVault(adapter: _adapter, store: _store)
-        : null;
-    if (wallet.finalized && previous != null && tonVault != null) {
-      final known = await tonVault.wallets(
-        serials: {for (final card in previous.cards) card.serial},
-      );
-      wallet.verifyTonKeys(known);
-    }
-    // Retain prior Bitcoin discovery results and publish the active profile last.
-    if (wallet.bitcoin case final accounts? when savedKeys == null) {
-      await bitcoinStore.remember(
-        walletAddress: address,
-        keys: BitcoinWalletKeys(accounts: accounts),
-      );
-    }
-    if (wallet.ton case final keys?) {
-      await tonVault!.rememberCard(wallet.serial!, keys);
-    }
-    if (wallet.ethereum case final publicAccount?) {
-      await _writeMetadata(
-        publicAccount,
-        state: 'active',
-        serial: wallet.serial,
-        label: wallet.label,
-      );
-    } else {
-      await _writeAccount(
-        wallet.account,
-        serial: wallet.serial,
-        label: wallet.label,
-      );
-    }
-    return wallet;
+    return PublicWalletRecords.run(_store, (records) async {
+      final address = wallet.account.address;
+      final id = RutokenCardProfile.idForAddress(address);
+      final previous = _activeEntries(
+        await _loadDocument(records),
+      ).map(_profileFromJson).where((profile) => profile.id == id).singleOrNull;
+      final bitcoinStore = BitcoinKeyStore(store: records);
+      final savedKeys = await bitcoinStore.read(walletAddress: address);
+      wallet.verifyAgainst(previous?.publicAccount, savedKeys);
+      final tonVault = _adapter is RutokenTonAdapter
+          ? RutokenTonVault(adapter: _adapter, store: records)
+          : null;
+      if (wallet.finalized && previous != null && tonVault != null) {
+        final known = await tonVault.wallets(
+          serials: {for (final card in previous.cards) card.serial},
+        );
+        wallet.verifyTonKeys(known);
+      }
+      // Retain prior Bitcoin discovery results and publish the active profile last.
+      if (wallet.bitcoin case final accounts? when savedKeys == null) {
+        await bitcoinStore.remember(
+          walletAddress: address,
+          keys: BitcoinWalletKeys(accounts: accounts),
+        );
+      }
+      if (wallet.ton case final keys?) {
+        await tonVault!.rememberCard(wallet.serial!, keys);
+      }
+      if (wallet.ethereum case final publicAccount?) {
+        await _writeMetadata(
+          publicAccount,
+          state: 'active',
+          serial: wallet.serial,
+          label: wallet.label,
+          records: records,
+        );
+      } else {
+        await _writeAccount(
+          wallet.account,
+          serial: wallet.serial,
+          label: wallet.label,
+          records: records,
+        );
+      }
+      return wallet;
+    });
   }
 
   /// Legacy profiles held just the preferred serial and label. Preserve
@@ -433,34 +452,39 @@ class RutokenProvisioningService {
   /// Points later operations at [profileId]. Unknown or half-written ids are
   /// refused rather than silently clearing the selection — an operation must
   /// never end up bound to "no card in particular".
-  Future<void> selectProfile(String profileId, {String? serial}) async {
-    final document = await _loadDocument();
-    final profile = _activeEntries(
-      document,
-    ).where((entry) => entry['id'] == profileId).singleOrNull;
-    if (profile == null) {
-      throw const RutokenNativeException.coded(AppErrorCode.cardNotRegistered);
-    }
-    if (serial != null) {
-      final choice = _profileFromJson(
-        profile,
-      ).cards.where((card) => card.serial == serial).singleOrNull;
-      if (choice == null) {
-        throw const RutokenNativeException.coded(
-          AppErrorCode.cardNotRegistered,
-        );
-      }
-      profile['serial'] = choice.serial;
-      profile['label'] = choice.label;
-    }
-    document['selectedId'] = profileId;
-    await _writeDocument(document);
-  }
+  Future<void> selectProfile(String profileId, {String? serial}) =>
+      PublicWalletRecords.run(_store, (records) async {
+        final document = await _loadDocument(records);
+        final profile = _activeEntries(
+          document,
+        ).where((entry) => entry['id'] == profileId).singleOrNull;
+        if (profile == null) {
+          throw const RutokenNativeException.coded(
+            AppErrorCode.cardNotRegistered,
+          );
+        }
+        if (serial != null) {
+          final choice = _profileFromJson(
+            profile,
+          ).cards.where((card) => card.serial == serial).singleOrNull;
+          if (choice == null) {
+            throw const RutokenNativeException.coded(
+              AppErrorCode.cardNotRegistered,
+            );
+          }
+          profile['serial'] = choice.serial;
+          profile['label'] = choice.label;
+        }
+        document['selectedId'] = profileId;
+        await records.write(_metadataKey, jsonEncode(document));
+      });
 
   /// Forget [profileId] and its local TON bindings without writing to any
   /// card. If selected, fall back to the first remaining active wallet.
-  Future<void> forgetProfile(String profileId) async {
-    final document = await _loadDocument();
+  Future<void> forgetProfile(
+    String profileId,
+  ) => PublicWalletRecords.run(_store, (records) async {
+    final document = await _loadDocument(records);
     final entries = _entries(document);
     final profiles = entries
         .where((entry) => entry['id'] != profileId)
@@ -476,7 +500,7 @@ class RutokenProvisioningService {
       }
       await RutokenTonVault(
         adapter: adapter,
-        store: _store,
+        store: records,
       ).forgetCards(forgotten);
     }
     document['profiles'] = profiles;
@@ -484,8 +508,8 @@ class RutokenProvisioningService {
       final remaining = profiles.where((entry) => entry['state'] == 'active');
       document['selectedId'] = remaining.isEmpty ? null : remaining.first['id'];
     }
-    await _writeDocument(document);
-  }
+    await records.write(_metadataKey, jsonEncode(document));
+  });
 
   Future<WalletAccountDescriptor?> loadAccountDescriptor() async {
     final entry = _selectedEntry(await _loadDocument());
@@ -514,8 +538,13 @@ class RutokenProvisioningService {
   // they are migrated on read — an install that registered a card before v1.55
   // keeps it, still selected, without touching the token.
 
-  Future<Map<String, dynamic>> _loadDocument() async {
-    final raw = await _store.read(_metadataKey);
+  Future<Map<String, dynamic>> _loadDocument([
+    PublicWalletRecords? records,
+  ]) async {
+    final raw = await PublicWalletRecords.readValue(
+      records ?? _store,
+      _metadataKey,
+    );
     if (raw == null) return _emptyDocument();
     Object? json;
     try {
@@ -559,15 +588,15 @@ class RutokenProvisioningService {
     };
   }
 
-  Future<void> _writeDocument(Map<String, dynamic> document) =>
-      _store.write(_metadataKey, jsonEncode(document));
-
   List<Map<String, dynamic>> _entries(Map<String, dynamic> document) {
     final profiles = document['profiles'];
     if (profiles is! List) {
       throw const RutokenNativeException.coded(AppErrorCode.cardDataCorrupted);
     }
-    return profiles.whereType<Map<String, dynamic>>().toList();
+    if (profiles.any((entry) => entry is! Map<String, dynamic>)) {
+      throw const RutokenNativeException.coded(AppErrorCode.cardDataCorrupted);
+    }
+    return profiles.cast<Map<String, dynamic>>().toList();
   }
 
   List<Map<String, dynamic>> _activeEntries(Map<String, dynamic> document) =>
@@ -625,8 +654,9 @@ class RutokenProvisioningService {
   Future<void> _upsertProfile(
     Map<String, dynamic> entry, {
     required String state,
-  }) async {
-    final document = await _loadDocument();
+    required SecureKeyValueStore store,
+  }) => PublicWalletRecords.run(store, (records) async {
+    final document = await _loadDocument(records);
     final id = entry['id'] as String;
     final profiles = _entries(document);
     final index = profiles.indexWhere((existing) => existing['id'] == id);
@@ -662,44 +692,54 @@ class RutokenProvisioningService {
     if (state == 'active') {
       document['selectedId'] = id;
     }
-    await _writeDocument(document);
-  }
+    await records.write(_metadataKey, jsonEncode(document));
+  });
 
   Future<void> _writeAccount(
     WalletAccountDescriptor account, {
+    required PublicWalletRecords records,
     String? serial,
     String? label,
   }) {
-    return _upsertProfile(<String, dynamic>{
-      'id': RutokenCardProfile.idForAddress(account.address),
-      'backendId': account.backendId,
-      'address': account.address,
-      'derivationPath': account.derivationPath,
-      'serial': ?serial,
-      'label': ?label,
-    }, state: 'active');
+    return _upsertProfile(
+      <String, dynamic>{
+        'id': RutokenCardProfile.idForAddress(account.address),
+        'backendId': account.backendId,
+        'address': account.address,
+        'derivationPath': account.derivationPath,
+        'serial': ?serial,
+        'label': ?label,
+      },
+      state: 'active',
+      store: records,
+    );
   }
 
   Future<void> _writeMetadata(
     WalletAccountPublicKey publicAccount, {
     required String state,
+    PublicWalletRecords? records,
     String? serial,
     String? label,
   }) {
-    return _upsertProfile(<String, dynamic>{
-      'id': RutokenCardProfile.idForAddress(publicAccount.account.address),
-      'backendId': publicAccount.account.backendId,
-      'address': publicAccount.account.address,
-      'derivationPath': publicAccount.account.derivationPath,
-      'accountPath': publicAccount.accountPath,
-      'accountDepth': publicAccount.accountDepth,
-      'compressedPublicKey': base64Encode(publicAccount.compressedPublicKey),
-      'chainCode': base64Encode(publicAccount.chainCode),
-      'sourceFingerprint': publicAccount.sourceFingerprint,
-      'parentFingerprint': publicAccount.parentFingerprint,
-      'serial': ?serial,
-      'label': ?label,
-    }, state: state);
+    return _upsertProfile(
+      <String, dynamic>{
+        'id': RutokenCardProfile.idForAddress(publicAccount.account.address),
+        'backendId': publicAccount.account.backendId,
+        'address': publicAccount.account.address,
+        'derivationPath': publicAccount.account.derivationPath,
+        'accountPath': publicAccount.accountPath,
+        'accountDepth': publicAccount.accountDepth,
+        'compressedPublicKey': base64Encode(publicAccount.compressedPublicKey),
+        'chainCode': base64Encode(publicAccount.chainCode),
+        'sourceFingerprint': publicAccount.sourceFingerprint,
+        'parentFingerprint': publicAccount.parentFingerprint,
+        'serial': ?serial,
+        'label': ?label,
+      },
+      state: state,
+      store: records ?? _store,
+    );
   }
 
   Uint8List _uncompressedXY(Uint8List compressed) =>

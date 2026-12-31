@@ -7,6 +7,7 @@ import '../errors/app_error.dart';
 import '../ton/ton_account.dart';
 import 'custody_backend.dart';
 import 'key_storage_backend.dart';
+import 'public_wallet_records.dart';
 import 'secure_key_value_store.dart';
 
 /// An Ed25519 key pair on the card: its CKA_ID and public key. Wallet
@@ -62,14 +63,16 @@ final class RutokenTonVault {
   }) : _adapter = adapter,
        _store = store;
 
-  static const storageKey = 'wallet.rutoken_ton_testnet.v1';
+  static const storageKey = PublicWalletRecords.ton;
   final RutokenTonAdapter _adapter;
   final SecureKeyValueStore _store;
   bool _busy = false;
   bool _cancelled = false;
 
-  Future<List<RutokenTonProfile>> profiles() async {
-    final raw = await _store.read(storageKey);
+  Future<List<RutokenTonProfile>> profiles() => _profiles(_store);
+
+  Future<List<RutokenTonProfile>> _profiles(SecureKeyValueStore store) async {
+    final raw = await PublicWalletRecords.readValue(store, storageKey);
     if (raw == null) return [];
     try {
       return [
@@ -195,13 +198,13 @@ final class RutokenTonVault {
     String serial,
     List<RutokenTonKey> keys, {
     bool replaceCard = false,
-  }) async {
+  }) => PublicWalletRecords.run(_store, (records) async {
     _assertActive();
     if (serial.trim().isEmpty ||
         keys.map((key) => key.idHex).toSet().length != keys.length) {
       throw const VaultFailure.coded(AppErrorCode.cardProfileUnsupported);
     }
-    final known = await profiles();
+    final known = await _profiles(records);
     final added = [
       for (final key in keys) RutokenTonProfile(serial: serial, key: key),
     ];
@@ -215,20 +218,26 @@ final class RutokenTonVault {
       ...added,
     ];
     _assertActive();
-    await _save(updated);
+    await _save(records, updated);
     return added;
-  }
+  });
 
   /// Remove only this phone's bindings. Another card may still back the
   /// very same TON public key, and its CKA_ID must remain usable.
-  Future<void> forgetCards(Set<String> serials) async {
-    if (serials.isEmpty) return;
-    final known = await profiles();
-    final remaining = known.where((p) => !serials.contains(p.serial)).toList();
-    if (known.length != remaining.length) await _save(remaining);
-  }
+  Future<void> forgetCards(Set<String> serials) =>
+      PublicWalletRecords.run(_store, (records) async {
+        if (serials.isEmpty) return;
+        final known = await _profiles(records);
+        final remaining = known
+            .where((p) => !serials.contains(p.serial))
+            .toList();
+        if (known.length != remaining.length) await _save(records, remaining);
+      });
 
-  Future<void> _save(List<RutokenTonProfile> updated) => _store.write(
+  Future<void> _save(
+    SecureKeyValueStore store,
+    List<RutokenTonProfile> updated,
+  ) => store.write(
     storageKey,
     jsonEncode([
       for (final item in updated)

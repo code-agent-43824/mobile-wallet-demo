@@ -3,6 +3,9 @@ import 'dart:convert';
 import '../bitcoin/bitcoin_hd.dart';
 import '../bitcoin/bitcoin_local_data.dart';
 import '../bitcoin/bitcoin_network.dart';
+import '../errors/app_error.dart';
+import 'key_storage_backend.dart';
+import 'public_wallet_records.dart';
 import 'secure_key_value_store.dart';
 
 /// Bitcoin account keys by wallet, keyed by the wallet's Ethereum address:
@@ -13,35 +16,80 @@ import 'secure_key_value_store.dart';
 final class BitcoinKeyStore {
   BitcoinKeyStore({required SecureKeyValueStore store}) : _store = store;
 
-  static const String storageKey = 'wallet.bitcoin.keys.v2';
+  static const String storageKey = PublicWalletRecords.bitcoin;
 
   /// The single key on the Ethereum key's path that earlier versions kept;
   /// dropped on the next write, nothing in it is carried over.
-  static const String _earlierKey = 'wallet.bitcoin.keys.v1';
+  static const String _earlierKey = PublicWalletRecords.obsoleteBitcoin;
 
   final SecureKeyValueStore _store;
 
-  Future<BitcoinWalletKeys?> read({required String walletAddress}) async =>
-      _decode((await _all())[walletAddress.toLowerCase()]);
+  static const _corrupt = VaultFailure.coded(AppErrorCode.vaultCorrupt);
 
-  BitcoinWalletKeys? _decode(Object? json) {
-    if (json == null) return null;
+  Future<BitcoinWalletKeys?> read({required String walletAddress}) async =>
+      _decode(await _all(_store), walletAddress.toLowerCase());
+
+  BitcoinWalletKeys? _decode(Map<String, Object?> all, String address) {
+    if (!all.containsKey(address)) return null;
     try {
-      return BitcoinWalletKeys.fromJson(json as Map<String, dynamic>);
-    } on Object {
-      return null;
+      final json = all[address] as Map<String, dynamic>;
+      final accounts = json['accounts'] as List;
+      // Only the known pre-fingerprint format may be replaced by a fresh
+      // read. A malformed current entry must not look like a new wallet.
+      final legacy =
+          accounts.isNotEmpty &&
+          accounts.every(
+            (a) =>
+                a is Map &&
+                !a.containsKey('masterFingerprint') &&
+                !a.containsKey('parentFingerprint'),
+          );
+      final keys = BitcoinWalletKeys.fromJson(
+        legacy
+            ? {
+                ...json,
+                'accounts': [
+                  for (final account in accounts)
+                    {
+                      ...account as Map<String, dynamic>,
+                      'masterFingerprint': 0,
+                      'parentFingerprint': 0,
+                    },
+                ],
+              }
+            : json,
+      );
+      final paths = {
+        for (final chain in BitcoinChain.values)
+          for (final purpose in BitcoinPurpose.values)
+            BitcoinAccountKey.pathOf(purpose, chain),
+      };
+      for (final account in keys.accounts) {
+        if (!paths.remove(account.path) ||
+            account.chainCode.length != 32 ||
+            account.publicKey.length != 33 ||
+            (account.publicKey.first != 2 && account.publicKey.first != 3)) {
+          throw _corrupt;
+        }
+      }
+      if (paths.isNotEmpty) throw _corrupt;
+      return legacy ? null : keys;
+    } catch (_) {
+      throw _corrupt;
     }
   }
 
   Future<void> remember({
     required String walletAddress,
     required BitcoinWalletKeys keys,
-  }) async {
-    final all = await _all()
-      ..[walletAddress.toLowerCase()] = keys.toJson();
-    await _store.write(storageKey, jsonEncode(all));
-    await _store.delete(_earlierKey);
-  }
+  }) => PublicWalletRecords.run(_store, (records) async {
+    final address = walletAddress.toLowerCase();
+    final all = await _all(records);
+    _decode(all, address);
+    all[address] = keys.toJson();
+    await records.write(storageKey, jsonEncode(all));
+    await records.delete(_earlierKey);
+  });
 
   /// Records a scan against the current entry, preserving the other network
   /// and discarding a result for a wallet that was removed during the scan.
@@ -51,42 +99,43 @@ final class BitcoinKeyStore {
     required BitcoinChain chain,
     required bool used,
     bool rescanned = false,
-  }) async {
+  }) => PublicWalletRecords.run(_store, (records) async {
     final address = walletAddress.toLowerCase();
-    final all = await _all();
-    final current = _decode(all[address]);
+    final all = await _all(records);
+    final current = _decode(all, address);
     if (current == null || current.id(chain) != scannedKeys.id(chain)) {
       return null;
     }
     final updated = current.withLegacyUsed(chain, used, rescanned: rescanned);
     if (!identical(updated, current)) {
       all[address] = updated.toJson();
-      await _store.write(storageKey, jsonEncode(all));
+      await records.write(storageKey, jsonEncode(all));
     }
     return updated;
-  }
+  });
 
   /// Drops the wallet's keys and what the Bitcoin page kept for them: the
   /// cached reads and any send awaiting a block.
-  Future<void> forget({required String walletAddress}) async {
-    final keys = await read(walletAddress: walletAddress);
-    final all = await _all();
-    if (all.remove(walletAddress.toLowerCase()) == null) return;
-    if (keys != null) {
-      await BitcoinLocalData(
-        _store,
-      ).forget([for (final chain in BitcoinChain.values) keys.id(chain)]);
-    }
-    await _store.write(storageKey, jsonEncode(all));
-  }
+  Future<void> forget({required String walletAddress}) =>
+      PublicWalletRecords.run(_store, (records) async {
+        final all = await _all(records);
+        final keys = _decode(all, walletAddress.toLowerCase());
+        if (all.remove(walletAddress.toLowerCase()) == null) return;
+        if (keys != null) {
+          await BitcoinLocalData(
+            _store,
+          ).forget([for (final chain in BitcoinChain.values) keys.id(chain)]);
+        }
+        await records.write(storageKey, jsonEncode(all));
+      });
 
-  Future<Map<String, Object?>> _all() async {
-    final raw = await _store.read(storageKey);
+  Future<Map<String, Object?>> _all(SecureKeyValueStore store) async {
+    final raw = await PublicWalletRecords.readValue(store, storageKey);
     if (raw == null) return <String, Object?>{};
     try {
       return jsonDecode(raw) as Map<String, Object?>;
     } on Object {
-      return <String, Object?>{};
+      throw _corrupt;
     }
   }
 }
