@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:bip32/bip32.dart' as bip32;
@@ -230,8 +231,44 @@ void main() {
         ),
         corrupt,
       );
-      await expectLater(keyStore.forget(walletAddress: address), corrupt);
       expect(await store.read(BitcoinKeyStore.storageKey), raw);
+    }
+  });
+
+  test('forgetting a wallet drops its damaged entry, and a document nobody '
+      'can read only with the last wallet', () async {
+    final store = InMemorySecureKeyValueStore();
+    final keyStore = BitcoinKeyStore(store: store);
+    final keys = BitcoinWalletKeys(
+      accounts: BitcoinAccountKey.allFromRoot(_root),
+    );
+    final address = _ethAddress.toLowerCase();
+    await keyStore.remember(walletAddress: '0xother', keys: keys);
+    final other =
+        jsonDecode((await store.read(BitcoinKeyStore.storageKey))!) as Map;
+    for (final damaged in [
+      null,
+      <String, Object?>{'accounts': <Object?>[]},
+    ]) {
+      await store.write(
+        BitcoinKeyStore.storageKey,
+        jsonEncode({...other, address: damaged}),
+      );
+      await keyStore.forget(walletAddress: _ethAddress, lastWallet: false);
+      expect(
+        jsonDecode((await store.read(BitcoinKeyStore.storageKey))!),
+        other,
+      );
+    }
+
+    for (final raw in ['{', '[]', 'null']) {
+      await store.write(BitcoinKeyStore.storageKey, raw);
+      await keyStore.forget(walletAddress: _ethAddress, lastWallet: false);
+      expect(await store.read(BitcoinKeyStore.storageKey), raw);
+
+      await keyStore.forget(walletAddress: _ethAddress, lastWallet: true);
+      await keyStore.remember(walletAddress: _ethAddress, keys: keys);
+      expect(await keyStore.read(walletAddress: _ethAddress), isNotNull);
     }
   });
 
@@ -365,7 +402,7 @@ void main() {
     expect(tracked.txid, 'c' * 64);
     expect(tracked.plan, isNull);
 
-    await keyStore.forget(walletAddress: _ethAddress);
+    await keyStore.forget(walletAddress: _ethAddress, lastWallet: false);
     expect(await keyStore.read(walletAddress: _ethAddress), isNull);
     expect(await local.cachedState(id), isNull);
     expect(await local.pending(id), isNull);

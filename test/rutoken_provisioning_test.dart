@@ -879,6 +879,44 @@ void main() {
     controller.dispose();
   });
 
+  test('damaged Bitcoin records do not stop forgetting a card', () async {
+    final store = InMemorySecureKeyValueStore();
+    final adapter = _ProvisioningAdapter(serial: 'RT-A');
+    final controller = WalletFlowController(
+      store: store,
+      biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+      rutokenNativeAdapter: adapter,
+    );
+    addTearDown(controller.dispose);
+    await controller.loadInitialState();
+    await controller.provisionImportedRutoken(
+      mnemonic: _mnemonic,
+      passphrase: '',
+      pin: '1234',
+    );
+    final first = controller.summary!.address!;
+    adapter.account = const WalletAccountDescriptor(
+      backendId: 'rutoken_nfc',
+      address: _legacyAddress,
+      derivationPath: "m/44'/60'/0'/0/0",
+    );
+    await controller.adoptExistingRutoken(pin: '1234');
+    expect(controller.summary?.address, _legacyAddress);
+    await store.write(BitcoinKeyStore.storageKey, '{');
+
+    // The other card may have records in the same document: it stays as is.
+    await controller.forgetCard(_legacyAddress.toLowerCase());
+    expect(controller.errorMessage, isNull);
+    expect(controller.summary?.address, first);
+    expect(await store.read(BitcoinKeyStore.storageKey), '{');
+
+    await controller.forgetCard(first.toLowerCase());
+    expect(controller.errorMessage, isNull);
+    expect(controller.stage, WalletFlowStage.welcome);
+    expect(controller.summary, isNull);
+    expect(await store.read(BitcoinKeyStore.storageKey), '{}');
+  });
+
   test('forgetting a card takes its biometric PIN with it', () async {
     final store = InMemorySecureKeyValueStore();
     final adapter = _ProvisioningAdapter();

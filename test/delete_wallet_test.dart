@@ -47,6 +47,19 @@ WalletChainSnapshot _snapshot(EvmNetwork network, String address) =>
       recentTransactions: const <RecentTransactionSnapshot>[],
     );
 
+/// The platform store refuses to write the Bitcoin records.
+class _FailingBitcoinStore extends InMemorySecureKeyValueStore {
+  bool failing = false;
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (failing && key == BitcoinKeyStore.storageKey) {
+      throw StateError('store is unavailable');
+    }
+    await super.write(key, value);
+  }
+}
+
 void main() {
   setUp(() => PhoneSecureVault.debugIterationsOverride = 2);
   tearDown(() => PhoneSecureVault.debugIterationsOverride = null);
@@ -156,6 +169,85 @@ void main() {
     restarted.dispose();
     await service.dispose();
   });
+
+  for (final (name, damaged) in <(String, String Function(String))>[
+    ('document', (_) => '{'),
+    ('entry', (address) => '{"$address":{"accounts":[]},"0xother":{}}'),
+    ('empty entry', (address) => '{"$address":null}'),
+  ]) {
+    test('damaged Bitcoin records do not stop the deletion: $name', () async {
+      final store = InMemorySecureKeyValueStore();
+      final service = FakeWalletConnectService();
+      final controller = WalletFlowController(
+        store: store,
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+        walletConnectService: service,
+      );
+      addTearDown(controller.dispose);
+      await controller.loadInitialState();
+      await createPhoneWallet(controller);
+      final address = controller.summary!.address!;
+      final cache = SnapshotCache(store);
+      await cache.write(_snapshot(EvmNetwork.ethereumSepolia, address));
+      await controller.pairWalletConnect(uri: 'wc:demo@2');
+      await pumpEventQueue();
+      await controller.approvePendingProposal();
+      expect(controller.walletConnectSessions, hasLength(1));
+      await store.write(
+        BitcoinKeyStore.storageKey,
+        damaged(address.toLowerCase()),
+      );
+
+      await controller.deletePhoneWallet();
+
+      expect(controller.errorMessage, isNull);
+      expect(controller.stage, WalletFlowStage.welcome);
+      expect(controller.summary, isNull);
+      expect(await store.read(PhoneSecureVault.storageKey), isNull);
+      expect(
+        await cache.read(network: EvmNetwork.ethereumSepolia, address: address),
+        isNull,
+      );
+      expect(controller.walletConnectSessions, isEmpty);
+      final left = jsonDecode((await store.read(BitcoinKeyStore.storageKey))!);
+      expect(
+        left,
+        name == 'entry' ? {'0xother': <String, Object?>{}} : isEmpty,
+      );
+
+      // The next wallet on this phone has Bitcoin again.
+      await createPhoneWallet(controller);
+      expect(controller.errorMessage, isNull);
+      expect(
+        await BitcoinKeyStore(
+          store: store,
+        ).read(walletAddress: controller.summary!.address!),
+        isNotNull,
+      );
+    });
+  }
+
+  test(
+    'a cleanup that fails never leaves the erased wallet on screen',
+    () async {
+      final store = _FailingBitcoinStore();
+      final controller = WalletFlowController(
+        store: store,
+        biometricAuthGateway: const SimulatedBiometricAuthGateway(),
+      );
+      addTearDown(controller.dispose);
+      await controller.loadInitialState();
+      await createPhoneWallet(controller);
+      store.failing = true;
+
+      await controller.deletePhoneWallet();
+
+      expect(await store.read(PhoneSecureVault.storageKey), isNull);
+      expect(controller.stage, WalletFlowStage.welcome);
+      expect(controller.summary, isNull);
+      expect(controller.errorMessage, isNotNull);
+    },
+  );
 
   testWidgets('Settings: the danger zone asks, and a tick arms the button', (
     tester,

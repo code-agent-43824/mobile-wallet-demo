@@ -116,18 +116,36 @@ final class BitcoinKeyStore {
 
   /// Drops the wallet's keys and what the Bitcoin page kept for them: the
   /// cached reads and any send awaiting a block.
-  Future<void> forget({required String walletAddress}) =>
-      PublicWalletRecords.run(_store, (records) async {
-        final all = await _all(records);
-        final keys = _decode(all, walletAddress.toLowerCase());
-        if (all.remove(walletAddress.toLowerCase()) == null) return;
-        if (keys != null) {
-          await BitcoinLocalData(
-            _store,
-          ).forget([for (final chain in BitcoinChain.values) keys.id(chain)]);
-        }
-        await records.write(storageKey, jsonEncode(all));
-      });
+  ///
+  /// Damage never stops this: the wallet itself is already gone. A damaged
+  /// entry goes with its wallet. A document that cannot be read at all may
+  /// hold other wallets, so it is cleared only with the [lastWallet].
+  Future<void> forget({
+    required String walletAddress,
+    required bool lastWallet,
+  }) => PublicWalletRecords.run(_store, (records) async {
+    final address = walletAddress.toLowerCase();
+    final Map<String, Object?> all;
+    try {
+      all = await _all(records);
+    } on VaultFailure {
+      if (lastWallet) await records.write(storageKey, '{}');
+      return;
+    }
+    if (!all.containsKey(address)) return;
+    try {
+      final keys = _decode(all, address);
+      if (keys != null) {
+        await BitcoinLocalData(
+          _store,
+        ).forget([for (final chain in BitcoinChain.values) keys.id(chain)]);
+      }
+    } on VaultFailure {
+      // Without readable keys their cached reads cannot be named.
+    }
+    all.remove(address);
+    await records.write(storageKey, jsonEncode(all));
+  });
 
   Future<Map<String, Object?>> _all(SecureKeyValueStore store) async {
     final raw = await PublicWalletRecords.readValue(store, storageKey);

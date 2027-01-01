@@ -809,7 +809,7 @@ class WalletFlowController extends ChangeNotifier {
       await _rutokenBiometricPinStore?.forgetLegacy(profile.id);
       await provisioning.forgetProfile(cardProfileId);
       // A card's Bitcoin account keys are filed by its address.
-      await BitcoinKeyStore(store: _store).forget(walletAddress: cardProfileId);
+      await _forgetBitcoin(cardProfileId);
       final backend = _rutokenBackend;
       if (backend == null || effectiveBackendId != backend.backendId) {
         return;
@@ -911,15 +911,18 @@ class WalletFlowController extends ChangeNotifier {
       final address = (await _vault.getWalletSummary())?.address;
       await _forgetPhoneTon();
       await _vault.clear();
-      // The Bitcoin account keys come from the same phrase, so they go too.
-      if (address != null) {
-        await BitcoinKeyStore(store: _store).forget(walletAddress: address);
-      }
+      // The phrase is gone. If a cleanup below fails, its error is shown on
+      // the welcome screen, never over the erased wallet.
+      _material = null;
+      _summary = null;
+      _biometricsEnabled = false;
+      _stage = WalletFlowStage.welcome;
+      _forgetAccountQrState();
       if (address != null) {
         await SnapshotCache(_store).forget(address);
+        // The Bitcoin account keys come from the same phrase, so they go too.
+        await _forgetBitcoin(address);
       }
-      _material = null;
-      _forgetAccountQrState();
 
       final card = _rutokenBackend;
       final cardSummary = await card?.getWalletSummary();
@@ -933,14 +936,28 @@ class WalletFlowController extends ChangeNotifier {
       } else {
         await _backendRegistry.selectBackend(_vault.backendId);
         _selectedBackendId = _vault.backendId;
-        _summary = null;
-        _biometricsEnabled = false;
         _biometricsAvailable = await _vault.isBiometricUnlockAvailable();
-        _stage = WalletFlowStage.welcome;
       }
       _errorMessage = null;
       await _closeWalletConnectSessionsOfOtherAccounts();
     });
+  }
+
+  /// Drops the Bitcoin records of a wallet that has just been removed.
+  Future<void> _forgetBitcoin(String address) async {
+    bool lastWallet;
+    try {
+      final cards = await _rutokenProvisioning?.loadProfiles();
+      lastWallet =
+          (cards == null || cards.isEmpty) &&
+          await _vault.getWalletSummary() == null;
+    } on Object {
+      // A wallet list that cannot be read may still name another wallet.
+      lastWallet = false;
+    }
+    await BitcoinKeyStore(
+      store: _store,
+    ).forget(walletAddress: address, lastWallet: lastWallet);
   }
 
   /// Drops public keys, cached reads, pending transfers and dApp sessions
