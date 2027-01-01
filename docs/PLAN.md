@@ -9,7 +9,7 @@
 
 ### Удаление кошелька при повреждённых записях Bitcoin
 
-- [ ] `WalletFlowController.deletePhoneWallet` сначала стирает фразу, затем
+- [~] `WalletFlowController.deletePhoneWallet` сначала стирает фразу, затем
   вызывает `BitcoinKeyStore.forget`. При повреждённых записях вызов даёт
   `vaultCorrupt`, и удаление обрывается. До перезапуска на экране остаётся
   удалённый кошелёк, его кэш и сеансы dApp не очищаются. Решить, что делать
